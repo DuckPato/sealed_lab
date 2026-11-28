@@ -419,6 +419,7 @@ def test_report_tab_draft_sleepers_normal_missing_and_provisional(monkeypatch):
         rt.show()
         rt.refresh_sets(fake_api.list_sets())
         # 1) Normal set (TST): section rendered with robust lists, explanation, and drift table
+        rt.set_mode("draft")                        # (Limited Lab: the Drafting sections show in Draft mode)
         rt.select_set("TST")
         _wait_until(app, lambda: rt.current is not None and not rt.task.running, what="TST report")
         assert "draft_sleepers" in rt._secs
@@ -471,8 +472,8 @@ def test_report_tab_draft_sleepers_normal_missing_and_provisional(monkeypatch):
             lambda: "draft_sleepers" in rt._secs and not rt.task.running,
             what="PRV provisional draft_sleepers",
         )
-        assert rt.message.isVisible()
         assert rt.message.text() == prov.UNAVAILABLE
+        assert not rt.message.isVisible()                       # (Draft mode: the Sealed-report banner is hidden, see Limited Lab)
         assert not rt.refresh_btn.isEnabled()
         sec_p = rt._secs["draft_sleepers"]
         txt_p = " ".join(lab.text() for lab in sec_p.findChildren(QLabel))

@@ -51,6 +51,11 @@ def is_cancelled_exc(exc: BaseException) -> bool:
     return any(c.__name__ == "Cancelled" for c in type(exc).__mro__)
 
 
+def is_busy_exc(exc: BaseException) -> bool:
+    """True for sealed_lab.types.SetBusy (matched by name so fake/real both work)."""
+    return any(c.__name__ == "SetBusy" for c in type(exc).__mro__)
+
+
 _closing = False
 _detached: list[Any] = []          # threads still running when the window closed: kept alive, never destroyed under a run
 
@@ -128,6 +133,9 @@ class Worker(QThread):
         except BaseException as exc:  # noqa: BLE001 - report everything to the UI
             if is_cancelled_exc(exc) or (self.cancel_event.is_set() and isinstance(exc, KeyboardInterrupt)):
                 self.cancelled.emit()
+            elif is_busy_exc(exc):
+                # Expected transient lock while a set is recalculating: treat like cancel wrt errors.log
+                self.error.emit(traceback.format_exc())
             else:
                 tb = traceback.format_exc()
                 record_error(self.label, tb)

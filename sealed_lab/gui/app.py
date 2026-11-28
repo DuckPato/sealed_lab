@@ -1,18 +1,21 @@
-"""sealed_lab GUI entry point."""
+"""Limited Lab (package sealed_lab) GUI entry point."""
 from __future__ import annotations
 
 import os
 import sys
 from typing import Any
 
-from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QTimer
+from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QMainWindow, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMessageBox, QMainWindow, QTabWidget, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from sealed_lab.attribution import CREDIT_TEXT, credit_html
 
 from .datasets_ui import DatasetPanel
 from .deck_search_tab import DeckSearchTab
+from .draft_assistant_tab import DraftAssistantTab
+from .my_events_tab import MyEventsTab
 from .pool_tab import PoolTab
 from .report_tab import ReportTab
 from .sets_tab import SetsTab
@@ -50,7 +53,56 @@ class _CreditLabel(QLabel):
         return QSize(s.width(), max(s.height(), self._bar.sizeHint().height()))
 
 
+MODES = ("sealed", "draft")        # the window's Sealed | Draft switch
+
+
+class _ModeSwitch(QWidget):
+    """The Sealed | Draft switch: two exclusive checkable buttons, left of the tabs (the tab widget's top-left corner)."""
+    changed = Signal(str)
+
+    def __init__(self, bar: QWidget):
+        super().__init__()
+        self._bar = bar
+        self.setObjectName("modeSwitch")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 0, 10, 3)
+        lay.setSpacing(0)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        self.buttons: dict[str, QToolButton] = {}
+        for i, (key, label) in enumerate((("sealed", "Sealed"), ("draft", "Draft"))):
+            b = QToolButton()
+            b.setText(label)
+            b.setCheckable(True)
+            b.setAutoRaise(False)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setObjectName("modeSealed" if key == "sealed" else "modeDraft")
+            b.setProperty("segment", "left" if i == 0 else "right")
+            b.setToolTip("Sealed or Draft: decides what the Report and the Deck Builder show. Sets and Deck Search do not change.")
+            self.group.addButton(b)
+            self.buttons[key] = b
+            lay.addWidget(b)
+            b.clicked.connect(lambda _c=False, k=key: self.changed.emit(k))
+        self.buttons["sealed"].setChecked(True)
+
+    def mode(self) -> str:
+        return "draft" if self.buttons["draft"].isChecked() else "sealed"
+
+    def set_mode(self, mode: str) -> None:
+        self.buttons[mode].setChecked(True)
+
+    def sizeHint(self) -> QSize:
+        s = super().sizeHint()
+        return QSize(s.width(), max(s.height(), self._bar.sizeHint().height()))
+
+    def minimumSizeHint(self) -> QSize:
+        s = super().minimumSizeHint()
+        return QSize(s.width(), max(s.height(), self._bar.sizeHint().height()))
+
+
 class MainWindow(QMainWindow):
+    modeChanged = Signal(str)          # "sealed" | "draft"
+
     def __init__(self, api: Any | None = None, auto_refresh: bool = True, auto_check: bool | None = None,
                  check_delay_ms: int = 800, updater: Any | None = None):
         """`auto_check`: look for new 17lands data in the background after the window shows (default: with `auto_refresh`,
@@ -61,7 +113,7 @@ class MainWindow(QMainWindow):
         self.api = api if api is not None else load_backend()
         self.last_error: tuple[str, str] | None = None
         self._dialogs: list = []
-        self.setWindowTitle("sealed_lab")
+        self.setWindowTitle("Limited Lab")
         self.resize(1400, 900)
         self._restore_geometry()
         self.setAcceptDrops(True)
@@ -74,10 +126,17 @@ class MainWindow(QMainWindow):
         self.pool_tab = PoolTab(self.api)
         self.tabs.addTab(self.sets_tab, "Sets")
         self.report_tab = ReportTab(self.api)
-        self.tabs.addTab(self.pool_tab, "Deck builder")
         self.tabs.addTab(self.report_tab, "Report")          # the written summary first, then the analysis
+        self.tabs.addTab(self.pool_tab, "Deck Builder")
         self.deck_search_tab = DeckSearchTab(self.api)
-        self.tabs.addTab(self.deck_search_tab, "Deck search")      # real decks that played a card
+        self.draft_assistant_tab = DraftAssistantTab(self.api)
+        self.tabs.insertTab(self.tabs.indexOf(self.pool_tab) + 1, self.draft_assistant_tab, "Draft Assistant")   # live pick, pick list, colors so far
+        self.tabs.addTab(self.deck_search_tab, "Deck Search")      # real decks that played a card
+        self.my_events_tab = MyEventsTab(self.api)
+        self.tabs.addTab(self.my_events_tab, "My Events")          # your own Sealed and Draft events, from the Arena log
+        self.mode_switch = _ModeSwitch(self.tabs.tabBar())
+        self.mode_switch.changed.connect(self.set_mode)
+        self.tabs.setCornerWidget(self.mode_switch, Qt.Corner.TopLeftCorner)
         self.credit = _CreditLabel(credit_html(short=True), self.tabs.tabBar())        # 17Lands credit (CC BY 4.0 + their usage guidelines): always visible
         self.credit.setObjectName("dataCredit")
         self.credit.setTextFormat(Qt.TextFormat.RichText)
@@ -109,13 +168,15 @@ class MainWindow(QMainWindow):
         backend = "fake backend" if getattr(self.api, "IS_FAKE", False) else ""
         self._status.setText(backend)
 
-        for tab in (self.sets_tab, self.pool_tab, self.report_tab, self.deck_search_tab):
+        for tab in (self.sets_tab, self.pool_tab, self.report_tab, self.draft_assistant_tab, self.deck_search_tab, self.my_events_tab):
             tab.errorOccurred.connect(self.show_error)
         self.pool_tab.logMessage.connect(self.sets_tab.logMessage)
         self.report_tab.logMessage.connect(self.sets_tab.logMessage)
         self.deck_search_tab.logMessage.connect(self.sets_tab.logMessage)
+        self.draft_assistant_tab.logMessage.connect(self.sets_tab.logMessage)
         self.deck_search_tab.statusMessage.connect(lambda m: self.statusBar().showMessage(m, 12000))
         self.report_tab.statusMessage.connect(lambda m: self.statusBar().showMessage(m, 12000))
+        self.draft_assistant_tab.statusMessage.connect(lambda m: self.statusBar().showMessage(m, 12000))
         self.datasets.logMessage.connect(self.sets_tab.logMessage)
         self.updates.logMessage.connect(self.sets_tab.logMessage)
         self.datasets.errorOccurred.connect(self.show_error)
@@ -125,12 +186,18 @@ class MainWindow(QMainWindow):
         self.sets_tab.setsChanged.connect(self.pool_tab.refresh_sets)
         self.sets_tab.setsChanged.connect(self.report_tab.refresh_sets)
         self.sets_tab.setsChanged.connect(self.deck_search_tab.refresh_sets)
+        self.pool_tab.modeRequested.connect(self.set_mode)
+        self.sets_tab.setsChanged.connect(self.draft_assistant_tab.refresh_sets)
         self.pool_tab.archetypeRequested.connect(self.show_archetype)
         self.pool_tab.similarPoolsRequested.connect(self.show_similar_pools)
+        self.pool_tab.livePickRequested.connect(self.open_live_pick)
         self.pool_tab.poolChanged.connect(self.report_tab.set_pool)            # the Report tab shows what applies to the pool (a section and marks)
         self.pool_tab.poolChanged.connect(self.deck_search_tab.set_current_pool)
         self.pool_tab.bestDeckChanged.connect(self.report_tab.set_best_deck)
         self.deck_search_tab.openInBuilderRequested.connect(self.show_in_builder)
+        self.my_events_tab.logMessage.connect(self.sets_tab.logMessage)
+        self.my_events_tab.statusMessage.connect(lambda m: self.statusBar().showMessage(m, 12000))
+        self.my_events_tab.openInBuilderRequested.connect(self.open_event_in_builder)
         # per-set locking: a calculation blocks only its own set elsewhere (Pool tab builds, dataset downloads); a build of a
         # set holds back that set's calculation in the queue
         self.sets_tab.calcSetChanged.connect(self._on_calc_set)
@@ -141,6 +208,8 @@ class MainWindow(QMainWindow):
         self.sets_tab.downloadRequested.connect(self._show_downloads)
 
         s = new_settings()
+        saved = str(s.value("mode", "sealed") or "sealed")
+        self.set_mode(saved if saved in MODES else "sealed", save=False)
         try:
             self.tabs.setCurrentIndex(min(int(s.value("tab", 0)), self.tabs.count() - 1))      # (an older version had one more tab)
         except (TypeError, ValueError):
@@ -163,6 +232,24 @@ class MainWindow(QMainWindow):
             self._recheck_timer.timeout.connect(lambda: self.check_datasets(manual=False))
             self._recheck_timer.start()
 
+    # ------------------------------------------------------------------ Sealed | Draft
+    def mode(self) -> str:
+        return self._mode
+
+    def set_mode(self, mode: str, save: bool = True) -> None:
+        """Switch the window between Sealed and Draft: the Report and the Deck Builder follow it (Sets and Deck Search do not)."""
+        if mode not in MODES:
+            mode = "sealed"
+        self.mode_switch.set_mode(mode)
+        if save:
+            new_settings().setValue("mode", mode)
+        if mode == getattr(self, "_mode", None):
+            return
+        self._mode = mode
+        self.pool_tab.set_mode(mode)
+        self.report_tab.set_mode(mode)
+        self.modeChanged.emit(mode)
+
     # ------------------------------------------------------------------ new 17lands data
     def check_datasets(self, manual: bool = True) -> None:
         """Look for new / updated 17lands files (background; the panel at the top appears only if there is something)."""
@@ -175,24 +262,38 @@ class MainWindow(QMainWindow):
         self.pool_tab.set_calculating(sets)
         self.report_tab.set_calculating(sets)
         self.deck_search_tab.set_calculating(sets)
+        self.draft_assistant_tab.set_calculating(sets)
         self.datasets.set_locked_sets(sets)
 
     def show_archetype(self, code: str, fmt: str, pair: str) -> None:
-        """The Deck builder's "See in Report" link: Report tab, that set and format, that color pair's block."""
+        """The Deck Builder's "See in Report" link: Report tab, that set and format, that color pair's block."""
+        self.set_mode("sealed")                  # (the archetype blocks are Sealed sections)
         self.tabs.setCurrentWidget(self.report_tab)
         self.report_tab.show_pair(code, fmt, pair)
 
     def show_similar_pools(self, code: str, pool: dict) -> None:
-        """Pool trainer's "Find similar pools" button: switch to Deck search in Similar pools mode for that pool."""
+        """Pool trainer's "Find similar pools" button: switch to Deck Search in Similar pools mode for that pool."""
         self.tabs.setCurrentWidget(self.deck_search_tab)
         self.deck_search_tab.open_similar_for_pool(code, pool)
 
+    def open_live_pick(self) -> None:
+        """The Deck Builder's "Live pick" button: the Draft Assistant tab, on its Live pick part."""
+        self.tabs.setCurrentWidget(self.draft_assistant_tab)
+        self.draft_assistant_tab.tabs.setCurrentWidget(self.draft_assistant_tab.live_panel)
+
     def show_in_builder(self, code: str, fmt: str, text: str) -> None:
-        """Deck search's "Open in Deck builder" button: switch to Deck builder, paste the deck/pool and score it."""
+        """Deck Search's "Open in Deck Builder" button: switch to Deck Builder, paste the deck/pool and score it."""
         self.tabs.setCurrentWidget(self.pool_tab)
         ok = self.pool_tab.load_exported_deck(code, fmt, text, auto_score=True)
         if not ok:
-            self.statusBar().showMessage(f"Loaded decklist into Deck builder (no model calculated for {code} yet)", 10000)
+            self.statusBar().showMessage(f"Loaded decklist into Deck Builder (no model calculated for {code} yet)", 10000)
+
+    def open_event_in_builder(self, code: str, fmt: str, text: str) -> None:
+        """My Events' "Open in Deck Builder": a draft event switches the window to Draft mode, a Sealed one to Sealed; the Deck Builder
+        takes the Sealed format of the same queue and, in Draft mode, uses the draft model when the set has one."""
+        draft = fmt in ("dbo1", "dbo3")
+        self.set_mode("draft" if draft else "sealed")
+        self.show_in_builder(code, {"dbo1": "bo1", "dbo3": "bo3"}.get(fmt, fmt), text)
 
     def _show_downloads(self, items: list) -> None:
         self.datasets.show_items(items)
@@ -208,7 +309,7 @@ class MainWindow(QMainWindow):
             self.sets_tab.logMessage.emit(details)
         else:
             self.sets_tab.logMessage.emit(f"ERROR {short}")
-        box = show_message(self, "sealed_lab", short, details="")
+        box = show_message(self, "Limited Lab", short, details="")
         self._dialogs = [d for d in self._dialogs if d is not None][-4:] + [box]
 
     # ------------------------------------------------------------------ drag & drop anywhere
@@ -249,7 +350,7 @@ class MainWindow(QMainWindow):
             return True
         if QApplication.platformName() == "offscreen":
             return True
-        ans = QMessageBox.question(self, "sealed_lab", "A calculation is running. Closing now cancels it. Close anyway?",
+        ans = QMessageBox.question(self, "Limited Lab", "A calculation is running. Closing now cancels it. Close anyway?",
                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                    QMessageBox.StandardButton.No)
         return ans == QMessageBox.StandardButton.Yes
@@ -267,7 +368,7 @@ class MainWindow(QMainWindow):
             paths = fw.directories() + fw.files()
             if paths:
                 fw.removePaths(paths)
-        ctrls = self.findChildren(TaskController)         # includes the Deck builders' rebuild controllers
+        ctrls = self.findChildren(TaskController)         # includes the Deck Builders' rebuild controllers
         for c in ctrls:
             c.cancel()
         for c in self.findChildren(TaskController):
@@ -276,6 +377,8 @@ class MainWindow(QMainWindow):
         self.pool_tab.wait(8000)
         self.report_tab.wait(8000)
         self.deck_search_tab.wait(8000)
+        self.my_events_tab.wait(8000)
+        self.draft_assistant_tab.wait(8000)
         self.datasets.wait(8000)
         self.updates.wait(8000)
         event.accept()
@@ -297,6 +400,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     _set_windows_app_id()
     app = QApplication.instance() or QApplication(argv)
+    # The display name is "Limited Lab"; these two stay "sealed_lab": they key the saved settings (QSettings) and the app home.
     app.setApplicationName("sealed_lab")
     app.setOrganizationName("sealed_lab")
     if sys.platform.startswith("linux"):

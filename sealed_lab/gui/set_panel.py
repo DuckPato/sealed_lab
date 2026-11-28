@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from . import helptext as H
 from .datasets_ui import human_size
-from .widgets import Collapsible, FlowLayout, make_table, muted, semantic, sized_font
+from .widgets import Collapsible, FlowLayout, empty_state, make_table, muted, semantic, sized_font
 
 FORMAT_NAMES = {"draft": "Draft (Premier / Trad)", "bo1": "Bo1 Sealed", "bo3": "Bo3 Traditional Sealed",
                 "dbo1": "Draft Bo1 (Premier Draft)", "dbo3": "Draft Bo3 (Traditional Draft)"}
@@ -123,6 +123,9 @@ class SetPanel(QScrollArea):
         self.header.setTextFormat(Qt.TextFormat.RichText)
         self.header.setWordWrap(True)
         self.lay.addWidget(self.header)
+        self.empty = empty_state("")                      # "no sets yet" (see show_empty)
+        self.empty.setVisible(False)
+        self.lay.addWidget(self.empty)
 
         self.failed_box = _Box("The last calculation failed")
         self.failed_label = self.failed_box.add_label()
@@ -146,7 +149,7 @@ class SetPanel(QScrollArea):
         self.data_label = self.data_box.add_label()
         self.lay.addWidget(self.data_box)
 
-        self.model_box = _Box("Model")
+        self.model_box = _Box("Sealed model")
         self.model_label = self.model_box.add_label()
         self.lay.addWidget(self.model_box)
 
@@ -196,10 +199,18 @@ class SetPanel(QScrollArea):
 
     def clear(self) -> None:
         self.code = ""
+        self.empty.setVisible(False)
         self.header.setText("<span style='color:gray'>Select a set.</span>")
         for w in (self.pending_box, self.failed_box, self.warn_box, self.data_box, self.model_box, self.draft_box, self.top_box,
                   self.files, self.untracked_box):
             w.setVisible(False)
+
+    def show_empty(self, text: str) -> None:
+        """The empty state: no set is listed at all (the text says what to do)."""
+        self.clear()
+        self.header.setText("")
+        self.empty.setText(text)
+        self.empty.setVisible(True)
 
     def set_status_pill(self, text: str, role: str | None) -> None:
         """Update only the status next to the set code (progress ticks)."""
@@ -253,13 +264,13 @@ class SetPanel(QScrollArea):
         if prov:
             text = "Needs game data: this set has pick data only."
         elif have:
-            text = ("Built: " + ", ".join(FORMAT_NAMES[f] for f in have) + ".  The Deck builder offers them next to Sealed.")
+            text = ("Built: " + ", ".join(FORMAT_NAMES[f] for f in have) + ".  The Deck Builder uses them in Draft mode.")
         elif on and st.has_model:
             text = "Not built yet: press Calculate."
         elif on:
             text = "They are built with the next calculation."
         else:
-            text = "Off: only the Sealed models are built."
+            text = "Off: only the Sealed model is built. Draft mode in the Deck Builder then uses the Sealed model."
         self.draft_label.setText(escape(text) + "<br><span style='color:gray'>" + escape(H.DRAFT_FORMATS_NOTE) + "</span>")
         self.draft_box.setVisible(True)
 

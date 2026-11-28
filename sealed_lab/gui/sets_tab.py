@@ -49,6 +49,8 @@ from .widgets import (
     ElidedLabel,
     FlowLayout,
     LogPane,
+    TabHeader,
+    empty_state,
     make_table,
     row_height,
     muted,
@@ -61,6 +63,8 @@ from .widgets import (
 )
 from .workers import TaskController, is_closing
 
+EMPTY_NO_SETS = ("No sets yet. Download one from 17Lands (Data > Check for new 17lands data), or put 17lands files in the data folder "
+                 "above, one sub-folder per set.")
 SET_COLS = ["Set", "Status", "Games per format", "Built at"]
 RECENCY_ITEMS = [("Auto", "auto"), ("On", "on"), ("Off", "off")]
 MATCHUPS_ITEMS = [("Pooled across sets", "pooled"), ("Auto (this set only)", "auto"), ("On", "on"), ("Off", "off")]
@@ -122,7 +126,7 @@ class QueueStrip(QWidget):
             self.chips[running[0]] = self._chip(f"▶ {running[0]} {running[1]}%", None, "Running now")
             self._run_label = self.chips[running[0]].findChild(QLabel)
         for k, code in enumerate(queued):
-            tip = f"Waiting for {waiting_for} (the deck builder is using it)" if code == waiting_for else f"Remove {code} from the queue"
+            tip = f"Waiting for {waiting_for} (the Deck Builder is using it)" if code == waiting_for else f"Remove {code} from the queue"
             self.chips[code] = self._chip(f"{k + 1}. {code}", code, tip)
         for code, chip in self.chips.items():
             self.lay.addWidget(chip)
@@ -219,11 +223,10 @@ class SetsTab(QWidget):
         root.setSpacing(8)
 
         # the tracked data folder ------------------------------------------------
-        frow = QHBoxLayout()
-        frow.setSpacing(8)
-        frow.addWidget(QLabel("<b>Data folder:</b>"))
+        self.header = TabHeader("Sets")
+        self.header.add(QLabel("Data folder:"))
         self.folder_label = ElidedLabel("", Qt.TextElideMode.ElideMiddle, min_chars=12)     # a long path: "…" in the middle, whole path in the tooltip
-        frow.addWidget(self.folder_label)           # no stretch: it gets its full width when there is room
+        self.header.add(self.folder_label)           # no stretch: it gets its full width when there is room
         self.change_btn = QPushButton("Change…")
         self.open_btn = QPushButton("Open")
         self.rescan_btn = QPushButton("Rescan")
@@ -231,16 +234,12 @@ class SetsTab(QWidget):
         self.open_btn.setToolTip("Show the folder in the file explorer")
         self.rescan_btn.setToolTip("Look for new or changed 17lands files now (this also happens automatically)")
         for b in (self.change_btn, self.open_btn, self.rescan_btn):
-            frow.addWidget(b)
-        frow.addSpacing(10)
+            self.header.add(b)
         self.folder_note = muted(ElidedLabel("17lands files placed here are picked up automatically"))
-        self.scan_label = muted(ElidedLabel(""))
-        self.scan_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        for lab in (self.folder_note, self.scan_label):         # the path and the buttons come first: these two take what is left (and elide)
-            lab.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        frow.addWidget(self.folder_note, 2)
-        frow.addWidget(self.scan_label, 1)
-        root.addLayout(frow)
+        self.scan_label = self.header.status                    # the header's muted status line: the last folder scan
+        self.folder_note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)     # the path and the buttons come first: the note takes what is left (and elides)
+        self.header.add(self.folder_note, 2)
+        root.addWidget(self.header)
         self.change_btn.clicked.connect(self.choose_folder)
         self.open_btn.clicked.connect(self.open_folder)
         self.rescan_btn.clicked.connect(lambda: self.rescan(manual=True))
@@ -748,9 +747,9 @@ class SetsTab(QWidget):
             msg = f"Data folder: {len(rep.added)} new or changed file(s) registered for {', '.join(rep.changed_sets) or 'shared data'}: {names}"
             self.logMessage.emit(msg)
             self.statusMessage.emit(msg)
-            self.scan_label.setText(f"Last scan {time.strftime('%H:%M')}: {len(rep.added)} new file(s) in {', '.join(rep.changed_sets)}")
+            self.header.set_status(f"Last scan {time.strftime('%H:%M')}: {len(rep.added)} new file(s) in {', '.join(rep.changed_sets)}")
         else:
-            self.scan_label.setText(f"Last scan {time.strftime('%H:%M')}: nothing new")
+            self.header.set_status(f"Last scan {time.strftime('%H:%M')}: nothing new")
             if manual:
                 self.statusMessage.emit("Data folder scanned: nothing new")
         for n in rep.notes[:5]:
@@ -872,7 +871,10 @@ class SetsTab(QWidget):
         sc = self.selected_set()
         st = self.status_for(sc)
         if sc is None:
-            self.panel.clear()
+            if self.set_table.rowCount() == 0:
+                self.panel.show_empty(EMPTY_NO_SETS)
+            else:
+                self.panel.clear()
         elif st is not None:
             self._push_draft_option(sc)
             self.panel.show_set(st, self.overviews.get(sc), self.state_of(sc))
@@ -1040,7 +1042,7 @@ class SetsTab(QWidget):
             return
         pick = next((i for i, (c, _o) in enumerate(self.queue) if c != self.pool_busy_set), None)
         if pick is None:
-            self.progress_label.setText(f"Waiting for the deck builder to finish with {self.pool_busy_set}…")
+            self.progress_label.setText(f"Waiting for the Deck Builder to finish with {self.pool_busy_set}…")
             return
         sc, o = self.queue.pop(pick)
         self.running, self.run_frac = sc, 0.0

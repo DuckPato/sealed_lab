@@ -470,7 +470,10 @@ class PileView(QWidget):
         fm = QFontMetrics(self._chip_font(r.width()))
         ph = fm.height() + 2
         top = r.top() + r.height() * PEEK - ph - 1
-        limit = r.left() + 3
+        tf = QFont(self.font())
+        tf.setPointSizeF(max(6.5, r.width() / 15.0))
+        tf.setBold(True)
+        limit = r.left() + 3 + QFontMetrics(tf).horizontalAdvance("abcdefg…") + 10      # (the card name keeps about 8 characters: the badges elide first)
         left = r.right() - r.width() * 0.05
         out: list[dict] = []
 

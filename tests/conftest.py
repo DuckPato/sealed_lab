@@ -47,6 +47,15 @@ HEAVY_TESTS = ("test_layout_clipping.py", "test_calcproc.py", "test_featurize_sp
                "test_gui.py")      # ~8 minutes of screenshots on 12 cores; test_update_ui / test_gui_deck_search still build the window
 
 
+def pytest_configure(config):
+    try:
+        from tests._progress import register_plugin
+
+        register_plugin(config)
+    except Exception:
+        pass
+
+
 def pytest_collection_modifyitems(config, items):
     if not os.environ.get("SEALED_LAB_QUICK_TESTS"):
         return
@@ -73,6 +82,61 @@ def _scratch_app_home(tmp_path_factory):
         _FIXTURE_HOMES.add(os.environ["SEALED_LAB_HOME"])
     yield
     mp.undo()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_real_arena_card_db(tmp_path_factory):
+    """No test reads the real Arena card database (it could name grpIds that tests expect to be unknown): point the override at a
+    file that does not exist for the whole session (tests of the lookup set their own)."""
+    mp = pytest.MonkeyPatch()
+    mp.setenv("SEALED_LAB_ARENA_CARD_DB", str(tmp_path_factory.mktemp("no_card_db") / "missing.mtga"))
+    yield
+    mp.undo()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_blocking_message_boxes():
+    """No test may wait on a person: the GUI tests run on the real desktop platform, where a modal box (the close-while-calculating
+    question, the new-data Download / Later box, an export's "open it now?") would block the whole run until someone clicks it (a
+    full-suite run once stalled an hour that way).  `QMessageBox.exec` returns at once with no button clicked and the static
+    `question` answers Yes; tests that check a box's answer monkeypatch their own."""
+    try:
+        from PySide6.QtWidgets import QMessageBox
+    except ImportError:                                                      # (no Qt: nothing to guard)
+        yield
+        return
+    mp = pytest.MonkeyPatch()
+    mp.setattr(QMessageBox, "exec", lambda self, *a, **k: 0)
+    mp.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    yield
+    mp.undo()
+
+
+@pytest.fixture(autouse=True)
+def _cleanup_closed_qt_windows():
+    """Delete closed top-level Qt widgets after each test once their child QThreads are idle.  GUI fixtures call `w.close()`
+    without WA_DeleteOnClose, so without this ~200 closed MainWindow trees stay alive in QApplication.topLevelWidgets() and later
+    `apply_theme(qapp, ...)` calls re-style all of them (causing multi-minute stalls and multi-GB memory growth in full runs)."""
+    yield
+    try:
+        from PySide6.QtCore import QEvent, QThread
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        return
+    app = QApplication.instance()
+    if app is None:
+        return
+    for w in list(app.topLevelWidgets()):
+        try:
+            if w.isVisible():
+                continue
+            if any(th.isRunning() for th in w.findChildren(QThread)):
+                continue
+            w.deleteLater()
+        except RuntimeError:
+            pass
+    app.sendPostedEvents(None, int(QEvent.Type.DeferredDelete))
+    app.processEvents()
 
 
 @pytest.fixture(autouse=True)

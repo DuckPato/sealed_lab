@@ -1,4 +1,4 @@
-"""The "Deck search" tab (Full Corpus Explorer): query real 17Lands runs, instant corpus analytics,
+"""The "Deck Search" tab (Full Corpus Explorer): query real 17Lands runs, instant corpus analytics,
 similar Sealed pools, mid-run rebuilds, Bo3 sideboarding diffs, and opening-hand / replay card profiles.
 
 Read-only over the set's corpus through `api.deck_search_*` / `api.search_*` (background tasks, one at a time).
@@ -44,6 +44,8 @@ from .widgets import (
     ElidedLabel,
     FlowLayout,
     FloatingCardPreview,
+    TabHeader,
+    empty_state,
     muted,
     new_settings,
     semantic,
@@ -61,7 +63,7 @@ MODEL_SORT_TIP = ("Model score: the set model's score of each real Sealed deck, 
                   "once, which takes a minute or two; after that it is instant.")
 MODES = [
     ("decks", "Decks", "Search and filter real 17Lands decks, with corpus-wide analytics"),
-    ("similar", "Similar pools", "Find real 17Lands Sealed pools closest to your current Deck builder pool"),
+    ("similar", "Similar pools", "Find real 17Lands Sealed pools closest to your current Deck Builder pool"),
     ("rebuilds", "Rebuilds", "Inspect runs where players rebuilt their deck mid-event (including 0–2 rescues)"),
     ("sideboard", "Bo3 sideboarding", "Explore real Game 1 → Game 2/3 Bo3 sideboard swaps by card or matchup"),
 ]
@@ -118,7 +120,7 @@ INTRO = ("Explore real 17Lands decks across the full set corpus.\n\n"
          "Use the date toggles above or open Advanced search for multi-card rules, colors, pilot skill, rank, trophy, and land filters — "
          "or switch modes for Similar pools, Rebuilds, and Bo3 sideboarding.")
 INTRO_SIMILAR = ("Find real 17Lands Sealed pools closest to your own.\n\n"
-                 "Paste or import a Sealed pool on the Deck builder tab, then click Search to see how other pilots built pools like yours.")
+                 "Paste or import a Sealed pool on the Deck Builder tab, then click Search to see how other pilots built pools like yours.")
 INTRO_REBUILDS = ("Inspect real runs where players changed their deck mid-event.\n\n"
                   "Click Search to see rebuilds and 0–2 rescue pivots with visual Cut / Added card diffs (optionally filter by a card).")
 INTRO_SB = ("Explore real Best-of-Three sideboarding decisions (Game 1 → Game 2/3).\n\n"
@@ -349,22 +351,16 @@ class DeckSearchTab(QWidget):
         self.debounce.timeout.connect(lambda: self.request_search("new"))
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
+        root.setContentsMargins(12, 12, 12, 12)
         root.setSpacing(8)
 
         # ---- Row 1: Header bar (Title + Set + Segmented Mode Switcher)
-        head = QHBoxLayout()
-        head.setSpacing(10)
-        title = QLabel("Deck search")
-        title.setFont(sized_font(self.font(), 3, bold=True))
-        head.addWidget(title)
-        head.addSpacing(4)
-        head.addWidget(muted(QLabel("Set")))
+        self.header = TabHeader("Deck Search")
+        self.header.add(QLabel("Set"))
         self.set_combo = ElidedCombo()
         self.set_combo.setToolTip("Sets with data to search")
         self.set_combo.activated.connect(lambda _i: self._apply_set())
-        head.addWidget(self.set_combo)
-        head.addStretch(1)
+        self.header.add(self.set_combo)
 
         self.mode_bar = QFrame()
         self.mode_bar.setProperty("card", True)
@@ -384,8 +380,8 @@ class DeckSearchTab(QWidget):
             self.mode_group.addButton(btn)
             self.mode_buttons[key] = btn
             mbl.addWidget(btn)
-        head.addWidget(self.mode_bar)
-        root.addLayout(head)
+        self.header.add_right(self.mode_bar)
+        root.addWidget(self.header)
 
         # ---- Banner of a pick-file set (provisional model): where its decks come from and what is unavailable
         from sealed_lab import provisional as _pv
@@ -435,7 +431,7 @@ class DeckSearchTab(QWidget):
         self.similar_bar.setProperty("card", True)
         sbl = QHBoxLayout(self.similar_bar)
         sbl.setContentsMargins(10, 6, 10, 6)
-        self.pool_banner = QLabel("Paste or import a Sealed pool on the Deck builder tab to find similar real pools.")
+        self.pool_banner = QLabel("Paste or import a Sealed pool on the Deck Builder tab to find similar real pools.")
         self.pool_banner.setWordWrap(True)
         sbl.addWidget(self.pool_banner, 1)
         self.similar_bar.setVisible(False)
@@ -495,7 +491,7 @@ class DeckSearchTab(QWidget):
         quick_row.addWidget(self._sb_play_wrap)
 
         self.sb_pool_box = QCheckBox("Only cards in my pool")
-        self.sb_pool_box.setToolTip("Restrict sideboard swap plans to cards present in your current Deck builder Sealed pool")
+        self.sb_pool_box.setToolTip("Restrict sideboard swap plans to cards present in your current Deck Builder Sealed pool")
         self.sb_pool_box.toggled.connect(self._on_filter_changed)
         self.sb_pool_box.setVisible(False)
         quick_row.addWidget(self.sb_pool_box)
@@ -504,9 +500,28 @@ class DeckSearchTab(QWidget):
         root.addLayout(quick_row)
 
         # ---- Row 4: Format checkboxes (slim wrap row)
+        fbar = QHBoxLayout()
+        fbar.setContentsMargins(0, 0, 0, 0)
+        fbar.setSpacing(6)
+        self.format_presets = QWidget()                      # quick sets of the event boxes: All / Sealed events / draft events
+        pl = QHBoxLayout(self.format_presets)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(4)
+        self.preset_btns: dict[str, QToolButton] = {}
+        for key, label, tip in (("all", "All", "Tick every event"), ("sealed", "Sealed", "Tick only the Sealed events"),
+                                ("draft", "Draft", "Tick only the draft events")):
+            b = QToolButton()
+            b.setText(label)
+            b.setToolTip(tip)
+            b.setObjectName("formatPreset_" + key)
+            b.clicked.connect(lambda _c=False, k=key: self.apply_format_preset(k))
+            pl.addWidget(b)
+            self.preset_btns[key] = b
+        fbar.addWidget(self.format_presets, 0, Qt.AlignmentFlag.AlignTop)
         self.format_row = QWidget()
         self.format_flow = FlowLayout(self.format_row, spacing=12)
-        root.addWidget(self.format_row)
+        fbar.addWidget(self.format_row, 1)
+        root.addLayout(fbar)
 
         # ---- Collapsible Advanced Search Panel (clean card, hidden by default)
         self.advanced_panel = QFrame()
@@ -632,10 +647,7 @@ class DeckSearchTab(QWidget):
         self.strip.cancelRequested.connect(self.task.cancel)
         root.addWidget(self.strip)
 
-        self.message = QLabel(INTRO)
-        self.message.setWordWrap(True)
-        self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        muted(self.message)
+        self.message = empty_state(INTRO)
         root.addWidget(self.message, 1)
 
         # ---- Main body splitter
@@ -712,8 +724,8 @@ class DeckSearchTab(QWidget):
         self.copy_btn.setToolTip("Copy the deck for Arena's Import button")
         self.copy_btn.clicked.connect(self.copy_deck)
         btns.addWidget(self.copy_btn)
-        self.open_builder_btn = QPushButton("Open in Deck builder")
-        self.open_builder_btn.setToolTip("Send this deck (and Sealed pool when stored) to the Deck builder tab and score it")
+        self.open_builder_btn = QPushButton("Open in Deck Builder")
+        self.open_builder_btn.setToolTip("Send this deck (and Sealed pool when stored) to the Deck Builder tab and score it")
         self.open_builder_btn.clicked.connect(self.open_in_builder)
         btns.addWidget(self.open_builder_btn)
         self.values_box = QCheckBox("Model values")
@@ -858,7 +870,7 @@ class DeckSearchTab(QWidget):
         for c in range(len(cols)):
             hdr.setSectionResizeMode(c, hdr.ResizeMode.ResizeToContents)
         if len(cols) > 1:
-            stretch = 1 if cols[:len(COLUMNS_DECKS)] == COLUMNS_DECKS else (3 if cols is COLUMNS_REBUILDS else 2)
+            stretch = 3 if cols[:len(COLUMNS_DECKS)] == COLUMNS_DECKS else (3 if cols is COLUMNS_REBUILDS else 2)   # (Decks: the Colors column takes the slack, so the Format text stays whole)
             hdr.setSectionResizeMode(stretch, hdr.ResizeMode.Stretch)
 
     def _set_cast_columns(self, on: bool) -> None:
@@ -1173,7 +1185,7 @@ class DeckSearchTab(QWidget):
     def _update_controls(self) -> None:
         ok = self._usable()
         for w in (self.card_edit, self.search_btn, self.advanced_btn, self.min_games, self.share_box, self.sort_combo,
-                  self.format_row, self.skill_combo, self.rank_pick, self.color_pick, self.splash_combo,
+                  self.format_row, self.format_presets, self.skill_combo, self.rank_pick, self.color_pick, self.splash_combo,
                   self.trophy_box, self.min_lands, self.max_lands, self.add_inc_btn, self.add_exc_btn,
                   self.add_pool_btn, self.reset_filters_btn, self.rescue_box, self.pivot_box, self.min_changes,
                   self.sb_my_combo, self.sb_opp_combo, self.sb_play_combo):
@@ -1181,8 +1193,8 @@ class DeckSearchTab(QWidget):
         has_pool = self._has_matching_pool()
         self.sb_pool_box.setEnabled(ok and has_pool)
         self.sb_pool_box.setToolTip(
-            "Restrict sideboard swap plans to cards present in your current Deck builder Sealed pool"
-            if has_pool else "Load a Sealed pool for this set on the Deck builder tab to filter sideboard plans to your pool"
+            "Restrict sideboard swap plans to cards present in your current Deck Builder Sealed pool"
+            if has_pool else "Load a Sealed pool for this set on the Deck Builder tab to filter sideboard plans to your pool"
         )
         for btn in self.mode_buttons.values():
             btn.setEnabled(ok)
@@ -1260,7 +1272,7 @@ class DeckSearchTab(QWidget):
             self.request_search("new")
 
     def set_current_pool(self, set_code: str, pool: dict[int, int]) -> None:
-        """Called when the Deck builder tab's pool changes: store named pool counts for Similar pools mode."""
+        """Called when the Deck Builder tab's pool changes: store named pool counts for Similar pools mode."""
         sc = (set_code or "").upper()
         named: dict[str, int] = {}
         if sc and pool:
@@ -1308,10 +1320,10 @@ class DeckSearchTab(QWidget):
 
     def _refresh_pool_banner(self) -> None:
         if not self._pool_named:
-            self.pool_banner.setText("No pool loaded yet.  Paste or import a Sealed pool on the Deck builder tab, then click Search.")
+            self.pool_banner.setText("No pool loaded yet.  Paste or import a pool on the Deck Builder tab, then click Search.")
         elif self._pool_set != self.set_code():
             self.pool_banner.setText(
-                f"Deck builder currently holds a <b>{self._pool_set}</b> pool ({sum(self._pool_named.values())} cards).  "
+                f"Deck Builder currently holds a <b>{self._pool_set}</b> pool ({sum(self._pool_named.values())} cards).  "
                 f"Switch the Set picker above to <b>{self._pool_set}</b> to search similar pools."
             )
         else:
@@ -1548,6 +1560,20 @@ class DeckSearchTab(QWidget):
             self._format_boxes[ev["event"]] = box
         self._filling = False
 
+    def apply_format_preset(self, kind: str) -> None:
+        """The All / Sealed / Draft buttons: tick every event, only the Sealed events or only the draft events (what a manual tick does too)."""
+        from sealed_lab.config import event_format
+
+        def want(ev: str) -> bool:
+            return kind == "all" or (event_format(ev) == "draft") == (kind == "draft")
+        self._filling = True                                  # (one refresh at the end, not one per box)
+        try:
+            for ev, box in self._format_boxes.items():
+                box.setChecked(want(ev))
+        finally:
+            self._filling = False
+        self._on_filter_changed()
+
     def selected_events(self) -> list[str] | None:
         """None while every format is ticked (no filter), else the ticked event names."""
         if not self._format_boxes:
@@ -1589,7 +1615,7 @@ class DeckSearchTab(QWidget):
             self._show_empty("")
             return
         if self.mode == "similar" and not self._has_matching_pool():
-            self._say("Load a Sealed pool for this set on the Deck builder tab first.", warn=False)
+            self._say("Load a Sealed pool for this set on the Deck Builder tab first.", warn=False)
             return
         self._pending = "more" if kind == "more" and self._pending != "new" else "new"
         self._pump()
@@ -2502,7 +2528,7 @@ class DeckSearchTab(QWidget):
         fmt = "bo1" if r.get("drafted_pool") else str(r.get("fmt") or "bo3")
         text = self.api.deck_search_text(sc, r)
         self.openInBuilderRequested.emit(sc, fmt, text)
-        self.statusMessage.emit(f"Opened {sc} deck in Deck builder")
+        self.statusMessage.emit(f"Opened {sc} deck in Deck Builder")
 
     def wait(self, ms: int = 8000) -> None:
         self.task.wait(ms)

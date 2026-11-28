@@ -3,6 +3,39 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.0 (2026-11-28)
+
+**sealed_lab is now Limited Lab: Sealed and Draft side by side.** Your sets, models, settings and app folder carry over
+unchanged; only the window is new.
+
+- **A Sealed | Draft switch** at the top left of the window (remembered). The Report and the Deck Builder follow it; Sets and
+  Deck Search work the same in both.
+- **Tabs:** Sets, Report, Deck Builder, Draft Assistant, Deck Search, My Events.
+- **Draft Assistant (new tab):**
+  - **Live pick:** reads your current pack from Arena's log (Detailed Logs on) or a pasted pack, and ranks it by card value
+    and by how it fits the colors of your picks so far. It is plain card value plus color fit, not a tested pick policy.
+  - **Pick list:** every card of the set with its value, average pick, how often it is taken when seen early, middle and late,
+    its chance to wheel, and whether drafters take it later or earlier than its value.
+  - **Colors so far:** the colors your current draft's picks commit you to.
+- **My Events (new tab):** your own Sealed and Draft events from the Arena log: date, record, the deck's model score, the
+  deck and the rest of the pool, and "Open in Deck Builder". For a draft, **Picks** reviews every pick: its value, the best
+  card in that pack, its rank in the pack and its color fit.
+  - Arena keeps only its last two sessions, so the app saves each event in a journal in its folder when it reads the log.
+    Picks of drafts older than that cannot be recovered.
+  - Card names come from Arena's own card database on your computer, so brand-new sets are named too.
+- **Report, Draft mode:** value vs pick position, color commitment (how and when drafters settle into colors), and
+  Diamond+ against Bronze–Gold picking. Sets with pick data only show their pick statistics here.
+- **Report, Sealed mode, new sections:** how each archetype wins, named 3-color decks and splashes, and splash economics by
+  number of fixers. Every number is descriptive and comes with its interval.
+- **Archetype dossier:** a printable page per color pair (**Archetype dossier…** in Report, Sealed mode).
+- **Deck Builder:** in Draft mode it offers Draft Bo1 / Bo3; a set without draft models builds with the Sealed model of the
+  same queue and says so (both in the pool panel and on the top strip). A small badge shows the mode. "Live pick" opens the Draft Assistant.
+- **Deck Search:** All / Sealed / Draft buttons next to the event filter.
+- **Arena import:** new sets are named from Arena's card database, also offline.
+- **Fixes:**
+  - Arena log errors never show or log your folder path; a network hiccup no longer leaves cards unnamed for the rest of a draft; Quick Draft and Pick Two drafts are read correctly; several statistics notes were made more precise.
+  - Report hides Sealed-only buttons (Cheat sheet, Archetype dossier, Export) in Draft mode; table columns and card-name badges were widened so labels are no longer cut off.
+
 ## 0.1.12 (2026-11-28)
 
 - **Draft decks (optional, off by default):** a set's settings now offer **"Also build draft models"**. With it on, the next

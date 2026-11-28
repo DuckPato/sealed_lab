@@ -283,6 +283,26 @@ def _pairs(rep: dict) -> str:
     hidden = [r for r in pr.get("rows", []) if r["hidden"]]
     if hidden:
         out.append(note(f"Not shown (fewer than {pr.get('min_decks')} decks): " + ", ".join(r["label"] for r in hidden) + "."))
+    sf = pr.get("splash_fixed") or (rep.get("triads") or {}).get("splash_fixed")
+    if sf and not sf.get("too_few"):
+        sf_shown = [r for r in sf.get("rows", []) if not r.get("hidden")]
+        if sf_shown:
+            out.append("<h4>Splashes &amp; fixed 3-color decks</h4>")
+            out.append(bullets(sf.get("text", [])))
+            tight_sf = [r for r in sf_shown if r["se_pp"] < 3]
+            scale_sf = max(1.5, max(max(abs(r["effect_pp"]), abs(r["effect_pp"]) + 1.96 * r["se_pp"]) for r in tight_sf) * 1.05) if tight_sf else 3.0
+            sf_body = []
+            for r in sf_shown:
+                sf_body.append([
+                    f'<b title="{e(f"{r["n_decks"]:,} decks, {r["n_games"]:,} games")}">{e(r["label"])}</b>',
+                    f"{r['share'] * 100:.1f}%",
+                    effect_bar(r["effect_pp"], scale_sf, r["badge"], f"{pts(r['effect_pp'])} points; {r['range']}"),
+                    val(r["effect_pp"]),
+                    badge(r["badge"], f"{r['label']}: {r['range']}."),
+                    f"{r['n_games']:,}",
+                ])
+            out.append(table([("Deck group", ""), ("Share", ""), ("Win rate against an average deck (points)", ""),
+                              ("", ""), ("How sure?", BADGE_LEGEND), ("Games", "")], sf_body, right=(1, 3, 5)))
     out.append(note(rep["notes"].get("pairs")))
     pd = rep.get("pair_details") or {}
     if pd.get("rows"):

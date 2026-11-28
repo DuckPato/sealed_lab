@@ -5,7 +5,7 @@ Ports the algorithm verified in `scripts/draft_sleepers.py`:
      - Exact plain Draft-stage fit on PremierDraft games (plus two independent draft-ID halves)
        when the set has PremierDraft game data in its corpus;
      - Otherwise `beta_bo1` / `se_bo1` / `exposure_bo1` from `model/cards.parquet` (including
-       provisional pick-only sets, with even/odd bootstrap draws from `draws.npz` as halves
+       provisional pick-only sets, with odd/even bootstrap re-draws from `draws.npz`
        when available).
   2. Pick position (ATA = mean 1-based pick number) and taken-when-seen (`takes / seen`) come
      from the set's registered PremierDraft pick file(s).
@@ -721,7 +721,10 @@ def _load_draft_stage_values(set_code: str, n_jobs: int) -> tuple[pl.DataFrame, 
 
     from sealed_lab.model import cardvalue, castability, design, pipeline
 
-    inp = pipeline.load_inputs(set_code)
+    try:
+        inp = pipeline.load_inputs(set_code)
+    except (OSError, ValueError, KeyError, pl.exceptions.PolarsError):
+        return None
     g = inp.games.filter((pl.col("fmt") == "draft") & (pl.col("event") == "PremierDraft"))
     if g.height < MIN_DRAFT_GAMES:
         return None
@@ -802,7 +805,7 @@ def _load_draft_stage_values(set_code: str, n_jobs: int) -> tuple[pl.DataFrame, 
 
 
 def _load_bo1_model_values(set_code: str) -> tuple[pl.DataFrame, str] | None:
-    """Fallback loader using `model/cards.parquet` `beta_bo1` + optional `draws.npz` halves."""
+    """Fallback loader using `model/cards.parquet` `beta_bo1` + optional `draws.npz` bootstrap re-draws."""
     mdir = config.model_dir(set_code)
     cpath = mdir / "cards.parquet"
     if not cpath.exists():

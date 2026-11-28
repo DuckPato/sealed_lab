@@ -1,5 +1,5 @@
 """Screenshots for GETTING_STARTED.md: the first-time walkthrough (download a set, calculate it, build a deck from a pool, look a
-card up), taken offscreen on the built-in example backend.  The example set "TST" and its cards are invented, so no real data,
+card up, then the Draft mode, the Draft Assistant and My Events), taken offscreen on the built-in example backend.  The example set "TST" and its cards are invented, so no real data,
 folder or name of anyone's appears.  Never touches the real app home or settings.
 
     python scripts/guide_screenshots.py [OUTDIR]          (default guide_images)
@@ -25,7 +25,7 @@ os.environ["SEALED_LAB_HOME"] = str(_TMP / "home")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-SIZE = (1360, 860)
+SIZE = (1400, 900)
 SHOWN_DATA_DIR = r"C:\Users\you\Documents\17lands"     # what the screenshots show instead of the scratch folder
 
 
@@ -220,7 +220,7 @@ def main() -> None:
         pump(app, 0.4)
     shot("10_report_card")
 
-    # 7. Deck search: real decks (here: invented ones) that played the card
+    # 7. Deck search: real decks (here: invented ones) that played the card, with All / Sealed / Draft buttons visible
     win.tabs.setCurrentWidget(win.deck_search_tab)
     ds = win.deck_search_tab
     until(app, lambda: ds.set_combo.count() >= 1 and ds._meta_ok() and not ds.task.running, 30, "deck search ready")
@@ -230,6 +230,87 @@ def main() -> None:
     pump(app, 0.6)
     shot("11_deck_search")
 
+    # 8. Draft mode BEFORE building draft models: Deck Builder shows the fallback note in its pool input panel
+    win.set_mode("draft")
+    pump(app, 0.4)
+    win.tabs.setCurrentWidget(win.pool_tab)
+    if pt.edit_pool_btn.isVisibleTo(pt):
+        pt.edit_pool_btn.click()
+        pump(app, 0.4)
+    until(app, lambda: pt.draft_note.isVisibleTo(pt), 30, "draft fallback note")
+    pump(app, 0.5)
+    shot("12_builder_draft_no_model")
+
+    # 9. Now give TST draft models (as if "Also build draft models" had been on) and build in Draft mode
+    fake_api._models["TST"]["formats"] = ["bo3", "bo1", "dbo3", "dbo1"]
+    if not any(f.kind == "draft" and f.event == "PremierDraft" for f in fake_api._files["TST"]):          # (the pick file: the Draft sections read it)
+        fake_api._files["TST"].append(fake_api._fi("/data/draft_data_public.TST.PremierDraft.csv.gz", "draft", "TST", "PremierDraft", "draft", 37.4))
+    st.refresh()
+    until(app, lambda: not st.busy, what="rescan with draft models")
+    pump(app, 0.6)
+    win.tabs.setCurrentWidget(win.pool_tab)
+    until(app, lambda: pt.fmt_rows["dbo3"].isVisibleTo(pt), 30, "draft formats")
+    pt.fmt_radios["dbo3"].click()
+    pt.build_btn.click()
+    until(app, lambda: pt.result is not None and str(pt.result.fmt) == "dbo3" and not pt.task.running, 60, "draft build")
+    pt.builders[0].wait_idle(5000, swaps=True)
+    pump(app, 0.6)
+    shot("13_builder_draft")
+
+    # 10. Report in Draft mode (also shows the top-left Sealed | Draft switch clearly in Draft mode)
+    win.tabs.setCurrentWidget(win.report_tab)
+    until(app, lambda: rt.current is not None and not rt.task.running, 60, "draft report")
+    pump(app, 0.8)
+    rt._on_nav_clicked(rt.nav.item(0))                      # the first section (the page may have kept its scroll position)
+    pump(app, 0.6)
+    shot("14_report_draft")
+
+    # 11. Draft Assistant: Live pick (pasted pack + picks, no Arena log needed), Pick list, and Colors so far
+    win.tabs.setCurrentWidget(win.draft_assistant_tab)
+    da = win.draft_assistant_tab
+    until(app, lambda: da.set_combo.count() >= 1, 30, "draft assistant sets")
+    lp = da.live_panel
+    da.tabs.setCurrentWidget(lp)
+    # Pick 5 invented TST cards already drafted (3 White + 2 Blue) so color fit is active, and paste an 8-card pack
+    nonlands = [d["name"] for d in fake_api._CARDS.values() if not d["is_land"]]
+    w_cards = [d["name"] for d in fake_api._CARDS.values() if not d["is_land"] and d["colors"] == "W"]
+    u_cards = [d["name"] for d in fake_api._CARDS.values() if not d["is_land"] and d["colors"] == "U"]
+    other_cards = [d["name"] for d in fake_api._CARDS.values() if not d["is_land"] and d["colors"] not in ("W", "U")]
+    picked_sample = w_cards[:3] + u_cards[:2]
+    pack_sample = w_cards[3:5] + u_cards[2:4] + other_cards[:4]
+    if len(pack_sample) < 6:
+        pack_sample = nonlands[:8]
+    lp.manual_section.set_expanded(True)
+    lp.manual_pack_edit.setPlainText("\n".join(pack_sample))
+    lp.manual_picked_edit.setPlainText("\n".join(picked_sample))
+    lp.rank_manual_pack()
+    until(app, lambda: lp.last_result is not None and not lp.rank_task.running, 30, "live pick manual rank")
+    pump(app, 0.6)
+    shot("15_draft_live_pick")
+
+    # Colors so far (populated from the picks ranked in Live pick)
+    da.tabs.setCurrentWidget(da.colors_panel)
+    pump(app, 0.6)
+    shot("16_draft_colors_so_far")
+
+    # Pick list of the set
+    da.tabs.setCurrentWidget(da.pick_list_panel)
+    until(app, lambda: da.pick_list_panel.current is not None and not da.pick_list_panel.task.running, 30, "pick list loaded")
+    pump(app, 0.6)
+    shot("17_draft_pick_list")
+
+    # 12. My Events (the example journal: invented events, with the pick-by-pick review open)
+    win.tabs.setCurrentWidget(win.my_events_tab)
+    me = win.my_events_tab
+    until(app, lambda: me.table.rowCount() >= 1 and not me.task.running, 30, "my events")
+    me.table.selectRow(0)                                   # the Premier Draft, with its pick-by-pick review
+    pump(app, 0.6)
+    me.view_picks_btn.click()
+    until(app, lambda: me.picks_table.rowCount() > 0 and not me.review_task.running, 30, "pick review")
+    pump(app, 0.6)
+    shot("18_my_events")
+
+    win.set_mode("sealed")
     win.close()
     pump(app, 0.2)
 

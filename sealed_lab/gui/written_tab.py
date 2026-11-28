@@ -87,7 +87,7 @@ def card_pattern(names: list[str]) -> tuple[re.Pattern | None, dict[str, str]]:
 
 def _link_cards(body: str, cards: tuple[re.Pattern | None, dict[str, str]] | None, owned: dict[str, int] | None = None) -> str:
     """Card names in the HTML of a sentence become `card:` anchors (never inside a tag); `owned` ({name: copies}): a star in front of the
-    names of cards in the Deck builder's pool."""
+    names of cards in the Deck Builder's pool."""
     if not cards or cards[0] is None:
         return body
     pat, esc = cards
@@ -174,7 +174,7 @@ class _Browser(QTextBrowser):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.ranges: list[tuple[int, int, list[str]]] = []          # (start, end) of each tagged sentence in the document, its fact ids
-        self.owned: dict[str, int] = {}                             # card name -> copies in the Deck builder's pool (tooltip of a starred name)
+        self.owned: dict[str, int] = {}                             # card name -> copies in the Deck Builder's pool (tooltip of a starred name)
         self._hover: tuple[int, int, list[str]] | None = None
         self._press: QPoint | None = None
         self.setOpenLinks(False)
@@ -305,7 +305,7 @@ class SummaryPanel(QWidget):
 
     # ------------------------------------------------------------------ loading
     def set_owned(self, owned: dict[str, int], render: bool = True) -> None:
-        """Mark the names of cards in the Deck builder's pool with a star ({card name: copies}); draws the text again (no new reading) when it changed."""
+        """Mark the names of cards in the Deck Builder's pool with a star ({card name: copies}); draws the text again (no new reading) when it changed."""
         owned = dict(owned or {})
         if owned == self._owned:
             return

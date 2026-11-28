@@ -43,12 +43,12 @@ class UpdatePrompt(QDialog):
 
     def __init__(self, info: Any, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setWindowTitle("sealed_lab update")
+        self.setWindowTitle("Limited Lab update")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.resize(560, 420)
         lay = QVBoxLayout(self)
-        self.heading = QLabel(f"<b>sealed_lab {info.latest}</b> is available (you have {info.current}).")
+        self.heading = QLabel(f"<b>Limited Lab {info.latest}</b> is available (you have {info.current}).")
         lay.addWidget(self.heading)
         self.notes = QPlainTextEdit()
         self.notes.setReadOnly(True)
@@ -111,14 +111,14 @@ class UpdateController(QObject):
         self.auto_action.toggled.connect(lambda on: new_settings().setValue(KEY_AUTO, bool(on)))
         menu.addAction(self.auto_action)
         menu.addSeparator()
-        self.about_action = menu.addAction("About sealed_lab")
+        self.about_action = menu.addAction("About Limited Lab")
         self.about_action.triggered.connect(self.show_about)
 
     def auto_enabled(self) -> bool:
         return _as_bool(new_settings().value(KEY_AUTO), True)
 
     def show_about(self) -> None:
-        self.last_box = show_message(self.window, "About sealed_lab", f"sealed_lab {__version__}\n{PROJECT_URL}\n\n{CREDIT_TEXT}\n\n{WOTC_DISCLAIMER}",
+        self.last_box = show_message(self.window, "About Limited Lab", f"Limited Lab {__version__}\n{PROJECT_URL}\n\n{CREDIT_TEXT}\n\n{WOTC_DISCLAIMER}",
                                      icon=QMessageBox.Icon.Information)
 
     # ------------------------------------------------------------------ check
@@ -153,7 +153,7 @@ class UpdateController(QObject):
         msg = (tb.strip().splitlines() or ["?"])[-1]
         self.logMessage.emit("Update check failed: " + msg)
         if self._manual:
-            self.last_box = show_message(self.window, "sealed_lab update", f"The update check failed: {msg}")
+            self.last_box = show_message(self.window, "Limited Lab update", f"The update check failed: {msg}")
 
     def _on_check_result(self, info: Any) -> None:
         self.info = info
@@ -161,14 +161,14 @@ class UpdateController(QObject):
             self.logMessage.emit("Update check: " + info.error)
             if self._manual:
                 self.statusMessage.emit("Could not check for updates")
-                self.last_box = show_message(self.window, "sealed_lab update", info.error, icon=QMessageBox.Icon.Warning)
+                self.last_box = show_message(self.window, "Limited Lab update", info.error, icon=QMessageBox.Icon.Warning)
             return
         new_settings().setValue(KEY_LAST, datetime.now().isoformat(timespec="seconds"))
         if not info.available:
             self.logMessage.emit(f"Update check: {info.current} is the latest version")
             if self._manual:
                 self.statusMessage.emit(f"You have the latest version ({info.current})")
-                self.last_box = show_message(self.window, "sealed_lab update", f"You have the latest version ({info.current}).",
+                self.last_box = show_message(self.window, "Limited Lab update", f"You have the latest version ({info.current}).",
                                              icon=QMessageBox.Icon.Information)
             return
         self.logMessage.emit(f"Update check: version {info.latest} is available")
@@ -216,8 +216,8 @@ class UpdateController(QObject):
         if not ok:
             self._show_manual_update(info, why)
             return
-        dlg = QProgressDialog(f"Downloading sealed_lab {info.latest}…", "Cancel", 0, 100, self.window)
-        dlg.setWindowTitle("sealed_lab update")
+        dlg = QProgressDialog(f"Downloading Limited Lab {info.latest}…", "Cancel", 0, 100, self.window)
+        dlg.setWindowTitle("Limited Lab update")
         dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.setAutoClose(False)
         dlg.setAutoReset(False)
@@ -232,7 +232,7 @@ class UpdateController(QObject):
         dlg.show()
 
     def _show_manual_update(self, info: Any, why: str) -> None:
-        box = QMessageBox(QMessageBox.Icon.Information, "sealed_lab update",
+        box = QMessageBox(QMessageBox.Icon.Information, "Limited Lab update",
                           f"This copy cannot update itself.\n\n{why}\n\nVersion {info.latest} is on the release page.",
                           QMessageBox.StandardButton.Close, self.window)
         btn = box.addButton("Open release page", QMessageBox.ButtonRole.ActionRole)
@@ -264,12 +264,12 @@ class UpdateController(QObject):
         self._close_progress()
         msg = (tb.strip().splitlines() or ["?"])[-1]
         self.logMessage.emit("Update download failed: " + msg)
-        self.last_box = show_message(self.window, "sealed_lab update", f"The update could not be downloaded:\n{msg}")
+        self.last_box = show_message(self.window, "Limited Lab update", f"The update could not be downloaded:\n{msg}")
 
     def _on_downloaded(self, staged: Any) -> None:
         self._close_progress()
-        box = QMessageBox(QMessageBox.Icon.Question, "sealed_lab update",
-                          f"sealed_lab {self.info.latest} is ready.\n\nsealed_lab will close, update and reopen.",
+        box = QMessageBox(QMessageBox.Icon.Question, "Limited Lab update",
+                          f"Limited Lab {self.info.latest} is ready.\n\nLimited Lab will close, update and reopen.",
                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self.window)
         box.button(QMessageBox.StandardButton.Yes).setText("Update and restart")
         box.button(QMessageBox.StandardButton.No).setText("Not now")
@@ -285,7 +285,7 @@ class UpdateController(QObject):
             up.launch_apply(staged, up.app_dir(), os.getpid())
         except Exception as exc:  # noqa: BLE001
             self.logMessage.emit(f"Update could not be started: {exc}")
-            self.last_box = show_message(self.window, "sealed_lab update", f"The update could not be started: {exc}")
+            self.last_box = show_message(self.window, "Limited Lab update", f"The update could not be started: {exc}")
             return
         self.launched.append((staged, up.app_dir(), os.getpid()))
         self.quit_fn()

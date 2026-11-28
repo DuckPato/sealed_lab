@@ -13,7 +13,7 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -47,12 +47,18 @@ from .widgets import (
     ElidedLabel,
     FloatingCardPreview,
     FlowLayout,
+    ModeBadge,
     PasteEdit,
+    TabHeader,
     WarningBox,
     color_tag,
+    empty_state,
     muted,
     new_settings,
     pct,
+    ModeBadge,
+    TabHeader,
+    empty_state,
     primary_button,
     remember_splitter,
     semantic,
@@ -64,7 +70,7 @@ from .workers import TaskController, fetch_card_info
 
 MAX_FAMILIES = 5       # most deck families shown (sealed_lab.deck.families.MAX_FAMILIES)
 FORMATS = ("bo1", "bo3")                       # the Sealed formats (the Report tab and the cross-set view only ever have these)
-BUILDER_FORMATS = ("bo1", "bo3", "dbo1", "dbo3")      # what the Deck builder can offer (the draft ones only when the set's model has them)
+BUILDER_FORMATS = ("bo1", "bo3", "dbo1", "dbo3")      # what the Deck Builder can offer (the draft ones only when the set's model has them)
 
 
 def fetch_card_values(api: Any, set_code: str, fmt: str) -> dict[int, dict] | None:
@@ -123,14 +129,25 @@ def _accepts_kwarg(fn: Any, name: str) -> bool:
     return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
+class _PoolPasteEdit(PasteEdit):
+    """The pool box: it takes the spare height of the column, but asks for little (the column's other inputs, the draft note included,
+    stay in view at 1400 x 900 instead of scrolling)."""
+
+    def sizeHint(self) -> QSize:
+        return QSize(super().sizeHint().width(), 110)
+
+
 class PoolTab(QWidget):
+    _mode = "sealed"                         # the window's Sealed | Draft switch (set_mode)
     logMessage = Signal(str)
     errorOccurred = Signal(str, str)
     busyChanged = Signal(bool)
     busySetChanged = Signal(str)          # the set being built / scored right now ("" = none)
+    modeRequested = Signal(str)           # an imported draft pool asks the window for Draft mode
     setChanged = Signal(str)              # the set of the pasted pool changed ("" = none)
     archetypeRequested = Signal(str, str, str)   # set, format, color pair: show this archetype on the Report tab (the main window wires it)
-    similarPoolsRequested = Signal(str, object)  # set, {card_id: copies}: open Deck search in Similar pools mode for this pool
+    similarPoolsRequested = Signal(str, object)  # set, {card_id: copies}: open Deck Search in Similar pools mode for this pool
+    livePickRequested = Signal()                 # "Live pick": open the Draft Assistant's live pick
     poolChanged = Signal(str, object)     # (object: a dict with int keys does not survive Qt's own dict conversion)  # set code and {card_id: copies} of the recognised non-basic cards of the pasted pool; ("", {}) when there is none
     bestDeckChanged = Signal(str, str, str)   # set, format, main colors ("WU") of the builder's best deck from this pool; ("", "", "") when there is none
 
@@ -224,9 +241,11 @@ class PoolTab(QWidget):
         ll = QVBoxLayout(top)
         ll.setContentsMargins(0, 0, 8, 0)
         ll.setSpacing(8)
-        head = QLabel("Deck builder")
-        head.setFont(sized_font(self.font(), 3, bold=True))
-        ll.addWidget(head)
+        self.header = TabHeader("Deck Builder")
+        self.mode_badge = ModeBadge(self._mode)                # the window's mode: the formats below are the Sealed or the Draft ones
+        self.header.add(self.mode_badge)
+        self.header.setMinimumHeight(0)                         # (a narrow column: it keeps the pool input and the progress line in view)
+        ll.addWidget(self.header)
         srow = QHBoxLayout()
         self.set_label = QLabel("Set: paste a pool to detect it")
         self.set_label.setTextFormat(Qt.TextFormat.RichText)
@@ -281,10 +300,13 @@ class PoolTab(QWidget):
         self.fmt_note.setWordWrap(True)
         self.fmt_note.setVisible(False)
         fl.addWidget(self.fmt_note)
+        self.draft_note = empty_state(H.DRAFT_FALLBACK_NOTE, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)        # Draft mode, set without draft models: built with the Sealed model
+        self.draft_note.setVisible(False)
+        fl.addWidget(self.draft_note)
         ll.addWidget(fbox)
 
-        self.text = PasteEdit()
-        self.text.setMinimumHeight(110)
+        self.text = _PoolPasteEdit()
+        self.text.setMinimumHeight(80)
         ll.addWidget(self.text, 1)
         self.deck_note = muted(QLabel(""))
         self.deck_note.setWordWrap(True)
@@ -300,7 +322,7 @@ class PoolTab(QWidget):
         self.build_btn = primary_button("Build best decks")
         self.score_btn = QPushButton("Score only")
         self.score_btn.setToolTip("Score the pasted deck (the Deck section) without searching for better builds: fast.  The result opens "
-                                  "in the deck builder, where you can edit it.")
+                                  "in the Deck Builder, where you can edit it.")
         self.import_btn = QPushButton("Import from Arena log")
         self.import_btn.setToolTip("Read the card pool of your most recent Sealed event from Arena's Player.log "
                                    "(needs Options > Account > 'Detailed Logs (Plugin Support)' enabled in Arena; on Linux it is searched for "
@@ -308,10 +330,14 @@ class PoolTab(QWidget):
         self.trainer_btn = QPushButton("Pool trainer")
         self.trainer_btn.setToolTip("Practice building a real top-pilot 17Lands Sealed pool blind (model values hidden), then Reveal & grade "
                                     "your 40-card build against the model's #1 family and the 17Lands pilot's actual deck & record.")
+        self.live_pick_btn = QPushButton("Live pick")
+        self.live_pick_btn.setToolTip("Open the Draft Assistant's Live pick: your current Arena draft pack ranked by card value and color fit")
+        self.live_pick_btn.clicked.connect(self.livePickRequested)
         row.addWidget(self.build_btn)
         row.addWidget(self.score_btn)
         row.addWidget(self.import_btn)
         row.addWidget(self.trainer_btn)
+        row.addWidget(self.live_pick_btn)
         ll.addLayout(row)
         self.lock_note = QLabel("")
         self.lock_note.setWordWrap(True)
@@ -321,7 +347,7 @@ class PoolTab(QWidget):
         self.import_msg.setWordWrap(True)
         self.import_msg.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         ll.addWidget(self.import_msg)
-        self.watch_check = QCheckBox("Watch Arena for new sealed pools")
+        self.watch_check = QCheckBox("Watch Arena for new Sealed pools")
         self.watch_check.setToolTip(H.ARENA_WATCH_HELP)
         self.watch_check.setChecked(self._watch_setting())
         ll.addWidget(self.watch_check)
@@ -361,8 +387,8 @@ class PoolTab(QWidget):
         left.addWidget(self.preview)
         left.setStretchFactor(0, 3)
         left.setStretchFactor(1, 2)
-        left.setSizes([450, 340])                       # the inputs (Build best decks included) are on screen; the card keeps a readable size
-        remember_splitter(left, "pool/left_v3")         # new key: the old saved sizes cut the inputs off
+        left.setSizes([490, 300])                       # the inputs (Build best decks included) are on screen; the card keeps a readable size
+        remember_splitter(left, "pool/left_v4")         # new key: the old saved sizes cut the inputs off
         # the column never gets narrower than its inputs need (buttons, radio texts): scroll area + frame included.  Measured again
         # whenever those inputs change (texts set later, a wider system font), see eventFilter
         self._left_top, self._left_scroll = top, top_scroll
@@ -377,7 +403,7 @@ class PoolTab(QWidget):
         rl.setContentsMargins(8, 0, 0, 0)
         tr = QHBoxLayout()
         self.toggle_input = QToolButton()
-        self.toggle_input.setToolTip("Hide / show the pool input to give the deck builder more room "
+        self.toggle_input.setToolTip("Hide / show the pool input to give the Deck Builder more room "
                                      "(you can also drag the divider)")
         self.toggle_input.clicked.connect(self._toggle_input)
         tr.addWidget(self.toggle_input)
@@ -389,6 +415,13 @@ class PoolTab(QWidget):
         sl = QHBoxLayout(self.pool_strip)
         sl.setContentsMargins(10, 3, 6, 3)
         sl.setSpacing(8)
+        self.strip_badge = ModeBadge(self._mode)                # (the same badge as the title's: the title is out of sight while a result shows)
+        sl.addWidget(self.strip_badge)
+        self.strip_draft_note = muted(QLabel("Sealed model (no draft models for this set)"))     # (the sidebar's draft_note is out of sight while a result shows)
+        self.strip_draft_note.setObjectName("stripDraftNote")
+        self.strip_draft_note.setToolTip(H.DRAFT_FALLBACK_NOTE)
+        self.strip_draft_note.setVisible(False)
+        sl.addWidget(self.strip_draft_note)
         self.pool_strip_label = ElidedLabel("", min_chars=16)
         self.pool_strip_label.setFont(sized_font(self.font(), 0, bold=True))
         sl.addWidget(self.pool_strip_label, 1)
@@ -464,7 +497,7 @@ class PoolTab(QWidget):
         self.trainer_reveal_btn.setToolTip("Unlock model values and grade your deck across the model's 16 bootstrap draws")
         self.trainer_reveal_btn.clicked.connect(self.reveal_trainer)
         self.trainer_similar_btn = QPushButton("Find similar pools")
-        self.trainer_similar_btn.setToolTip("Open Deck search → Similar pools to see how other 17Lands pilots built pools like this one")
+        self.trainer_similar_btn.setToolTip("Open Deck Search → Similar pools to see how other 17Lands pilots built pools like this one")
         self.trainer_similar_btn.clicked.connect(self._open_trainer_similar)
         self.trainer_similar_btn.setVisible(False)
         self.trainer_next_btn = QPushButton("New pool")
@@ -490,8 +523,7 @@ class PoolTab(QWidget):
         self.tabs.setElideMode(Qt.TextElideMode.ElideRight)         # long titles shrink with "…" (the tab's tooltip has the whole title)
         self.tabs.setUsesScrollButtons(False)
         rl.addWidget(self.tabs, 1)
-        self.placeholder = muted(QLabel("Results appear here: the deck families the model cannot tell apart, best first."))
-        self.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.placeholder = empty_state("Results appear here: the deck families the model cannot tell apart, best first.")
         rl.addWidget(self.placeholder, 1)
         self.tabs.setVisible(False)
         split.addWidget(right)
@@ -899,26 +931,58 @@ class PoolTab(QWidget):
         self._emit_best(res.set_code if colors else "", res.fmt if colors else "", colors)
 
     # ------------------------------------------------------------------ format
+    def mode(self) -> str:
+        return self._mode
+
+    def set_mode(self, mode: str) -> None:
+        """The window's Sealed | Draft switch: which formats the Deck Builder offers (the pasted pool stays)."""
+        mode = "draft" if mode == "draft" else "sealed"
+        if mode == self._mode:
+            return
+        self._mode = mode
+        self.mode_badge.set_mode(mode)
+        self.strip_badge.set_mode(mode)
+        self._update_formats()
+        self._update_buttons()
+
+    def _mode_fmt(self, f: str, has_draft: bool) -> str:
+        """`f` mapped into the current mode: Sealed mode shows the Sealed formats; Draft mode the draft ones (the Sealed model of the same
+        queue when the set has no draft models)."""
+        base = f[1:] if f in H.DRAFT_FORMATS else f
+        return "d" + base if self._mode == "draft" and has_draft else base
+
     def _update_formats(self) -> None:
         st = self.statuses.get(self.set_code or "")
         has_draft = st is not None and any(f in st.formats for f in H.DRAFT_FORMATS)
+        show_draft = self._mode == "draft" and has_draft          # (Draft mode without draft models builds with the Sealed ones)
         for f, r in self.fmt_radios.items():
             r.setEnabled(not self.task.running and st is not None and f in st.formats)
-            self.fmt_rows[f].setVisible(f in FORMATS or (has_draft and f in st.formats))
-            self.fmt_labels[f].setText((H.FORMAT_LABELS_WITH_DRAFT if has_draft else H.FORMAT_LABELS)[f])    # ("Sealed" says so only next to Draft)
+            self.fmt_rows[f].setVisible((f in H.DRAFT_FORMATS) == show_draft and (f in FORMATS or (st is not None and f in st.formats)))
+            labels = (H.FORMAT_LABELS_WITH_DRAFT if has_draft
+                      else H.FORMAT_LABELS_DRAFT_FALLBACK if self._mode == "draft" else H.FORMAT_LABELS)   # ("Sealed" says so only next to Draft)
+            self.fmt_labels[f].setText(labels[f])
+        fallback = self._mode == "draft" and st is not None and not has_draft
+        self.draft_note.setVisible(fallback)
+        self.strip_draft_note.setVisible(fallback)
         if st is None:
             return
-        if self._fmt_user and self._fmt_user[0] == self.set_code and self._fmt_available(self._fmt_user[1]):
-            want = self._fmt_user[1]
+        if self._fmt_user and self._fmt_user[0] == self.set_code and self._fmt_available(self._mode_fmt(self._fmt_user[1], has_draft)):
+            want = self._mode_fmt(self._fmt_user[1], has_draft)
+        elif show_draft:
+            opts = [f for f in ("dbo3", "dbo1") if f in st.formats]
+            want = max(opts, key=lambda f: st.n_games.get(f, 0))
         else:
             want = default_format(st) or (self.fmt() if self._fmt_available(self.fmt()) else "bo3")       # (the remembered one is gone: Sealed default)
         if want != self.fmt():
             self.fmt_radios[want].setChecked(True)
-        n = {f: st.n_games.get(f, 0) for f in FORMATS if f in st.formats}
-        if n:
+        shown = H.DRAFT_FORMATS if show_draft else FORMATS
+        n = {f: st.n_games.get(f, 0) for f in shown if f in st.formats}
+        if n and not show_draft:
             self.fmt_note.setText("Games in the data: " + " · ".join(f"{f.upper()} {v:,}" for f, v in n.items())
                                   + ("" if self._fmt_user and self._fmt_user[0] == self.set_code else " — preselected: more data"))
             self.fmt_note.setVisible(True)
+        else:
+            self.fmt_note.setVisible(False)
 
     def _on_format_clicked(self, f: str) -> None:
         self._fmt_user = (self.set_code or "", f)
@@ -1100,6 +1164,8 @@ class PoolTab(QWidget):
             if st is not None and res.draft_fmt in st.formats:
                 self._fmt_user = (res.set_code or "", res.draft_fmt)      # picked as if by hand: it survives the set detection
                 msg += f" It is a draft pool: format {dname} selected."
+                self.modeRequested.emit("draft")                          # (the Draft formats show in Draft mode only)
+                self.set_mode("draft")
                 self._update_formats()
             else:
                 msg += (f" It is a draft pool, but draft models are not built for {res.set_code} (Sets tab: Also build draft models): "
@@ -1146,10 +1212,10 @@ class PoolTab(QWidget):
         if not self.text.toPlainText().strip() and not self.task.running and not self.import_task.running:
             self._watch_offer = None
             self.watch_banner.setVisible(False)
-            self.logMessage.emit(f"Arena: new sealed pool {c.event} ({len(c.pool)} cards): importing it")
+            self.logMessage.emit(f"Arena: new Sealed pool {c.event} ({len(c.pool)} cards): importing it")
             self.import_from_log(key, include_draft=False)
             return
-        self.watch_label.setText(f"New sealed pool in Arena: <b>{escape(c.event)}</b> ({len(c.pool)} cards)")
+        self.watch_label.setText(f"New Sealed pool in Arena: <b>{escape(c.event)}</b> ({len(c.pool)} cards)")
         self.watch_banner.setVisible(True)
         self._update_buttons()
 
@@ -1182,7 +1248,7 @@ class PoolTab(QWidget):
         self._start("score")
 
     def load_exported_deck(self, set_code: str, fmt: str, text: str, auto_score: bool = True) -> bool:
-        """Load an Arena Deck/Sideboard export sent from Deck search, select its set/format, and optionally score it."""
+        """Load an Arena Deck/Sideboard export sent from Deck Search, select its set/format, and optionally score it."""
         sc = (set_code or "").upper()
         if not text.strip():
             return False
@@ -1193,11 +1259,11 @@ class PoolTab(QWidget):
         self.text.setPlainText(text)
         if sc in self.statuses:
             self.set_combo.setVisible(False)
-            self._set_current(sc, "chosen", "opened from Deck search")
+            self._set_current(sc, "chosen", "opened from Deck Search")
             want = fmt if fmt in ("bo1", "bo3") and self._fmt_available(fmt) else None
             if want:
                 self._fmt_user = (sc, want)
-                (self.fmt_bo1 if want == "bo1" else self.fmt_bo3).setChecked(True)
+                self._update_formats()                       # (in Draft mode this maps to the draft format of the same queue, when there is one)
                 self._update_buttons()
             if auto_score and not self.task.running and not self._locked_set() and self._fmt_ok():
                 self.score_only()
@@ -1332,7 +1398,7 @@ class PoolTab(QWidget):
         b.archetype_line = line
         page = QTabWidget()
         page.setDocumentMode(True)
-        page.addTab(b, "Deck builder")
+        page.addTab(b, "Deck Builder")
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)

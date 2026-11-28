@@ -277,7 +277,15 @@ QToolButton:disabled {{ border-color: transparent; }}
 QToolButton:hover {{ background-color: {t['hover']}; border-color: {t['border']}; }}
 QToolButton:pressed, QToolButton:checked {{ background-color: {t['btn_press']}; }}
 QToolButton:focus {{ border-color: {t['accent']}; }}
-QToolButton#foldWeak:checked, QToolButton#foldWeak:pressed {{ background-color: transparent; }}        /* a text link that folds rows, not a pressed button */
+QWidget#modeSwitch QToolButton {{ background-color: {t['btn']}; border: 1px solid {t['border']}; padding: 0.3em 1.1em; font-weight: 600;
+    color: {t['tab_idle']}; }}
+QWidget#modeSwitch QToolButton:hover {{ background-color: {t['btn_hover']}; border-color: {t['accent']}; }}
+QWidget#modeSwitch QToolButton[segment="left"] {{ border-top-right-radius: 0; border-bottom-right-radius: 0; border-top-left-radius: 0.4em; border-bottom-left-radius: 0.4em; }}
+QWidget#modeSwitch QToolButton[segment="right"] {{ border-top-left-radius: 0; border-bottom-left-radius: 0; border-top-right-radius: 0.4em; border-bottom-right-radius: 0.4em; border-left: 0; }}
+QWidget#modeSwitch QToolButton:checked {{ background-color: {t['accent']}; color: white; border-color: {t['accent_press']}; }}
+QLabel#modeBadge {{ background-color: {t['accent_tint']}; color: {t['accent_text']}; border: 1px solid {t['accent']}; border-radius: 0.6em;
+    padding: 0.1em 0.7em; font-weight: 600; }}
+QToolButton#foldWeak:checked,QToolButton#foldWeak:pressed {{ background-color: transparent; }}        /* a text link that folds rows, not a pressed button */
 
 /* ---- tabs: the main ones large, the nested ones lighter; the selected one carries the accent */
 QTabWidget::pane {{ border: 0; border-top: 1px solid {t['border_soft']}; }}
@@ -445,6 +453,82 @@ def primary_button(text: str) -> QPushButton:
     b.setObjectName("primary")
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     return b
+
+
+def empty_state(text: str = "", align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter) -> QLabel:
+    """The one look of "nothing to show here" (no sets yet, no model, no events, no results): a muted, word-wrapped label, centred
+    unless `align` says otherwise, with the object name "emptyState"."""
+    lab = muted(QLabel(text))
+    lab.setObjectName("emptyState")
+    lab.setWordWrap(True)
+    lab.setAlignment(align)
+    lab.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+    return lab
+
+
+class TabHeader(QWidget):
+    """The header row every tab shares: a bold title (the size the Report and the Draft Assistant use), the tab's own controls
+    (`add`), a stretch, a muted right-aligned status line (`set_status`, hidden while empty) and, last, widgets that belong at the right
+    edge (`add_right`).  No margins of its own: the tab's layout (12 px) provides them."""
+
+    SPACING = 10
+
+    def __init__(self, title: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("tabHeader")
+        self.lay = QHBoxLayout(self)
+        self.lay.setContentsMargins(0, 0, 0, 0)
+        self.lay.setSpacing(self.SPACING)
+        self.title = QLabel(title)
+        self.title.setObjectName("tabTitle")
+        self.title.setFont(sized_font(self.font(), 3, bold=True))
+        self.lay.addWidget(self.title)
+        self.lay.addSpacing(4)
+        self.lay.addStretch(1)
+        self.status = muted(ElidedLabel(""))
+        self.status.setObjectName("tabStatus")
+        self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.status.setVisible(False)
+        self.lay.addWidget(self.status)
+        self._at = 2                                   # where the next control goes: after the title and its spacing, before the stretch
+        self.setMinimumHeight(QPushButton("Ag").sizeHint().height())      # the row is as tall as a button, so every tab's title sits at the same height
+
+    def add(self, w: QWidget, stretch: int = 0) -> QWidget:
+        self.lay.insertWidget(self._at, w, stretch)
+        self._at += 1
+        return w
+
+    def add_spacing(self, px: int) -> None:
+        self.lay.insertSpacing(self._at, px)
+        self._at += 1
+
+    def add_right(self, w: QWidget) -> QWidget:
+        self.lay.addWidget(w)
+        return w
+
+    def set_status(self, text: str) -> None:
+        self.status.setText(text)
+        self.status.setVisible(bool(text))
+
+
+class ModeBadge(QLabel):
+    """A small pill naming the window's mode ("Sealed" / "Draft"); coloured from the theme's accent tokens (the "modeBadge" style
+    rule in the application style sheet), so it reads in light and dark."""
+
+    def __init__(self, mode: str = "sealed", parent: QWidget | None = None):
+        super().__init__("", parent)
+        self.setObjectName("modeBadge")
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setToolTip("The window's Sealed | Draft switch (top left) decides what this tab shows")
+        self.set_mode(mode)
+
+    def set_mode(self, mode: str) -> None:
+        self._mode = "draft" if mode == "draft" else "sealed"
+        self.setText("Draft" if self._mode == "draft" else "Sealed")
+        self.setProperty("mode", self._mode)
+
+    def mode(self) -> str:
+        return self._mode
 
 
 class ElidedLabel(QLabel):

@@ -35,6 +35,8 @@ def set_enabled(btn: QPushButton, has_set: bool, available: bool = True) -> None
 
 CHEAT_TIP = ("Save one printable page for this set and format (the best color pairs, the best commons and uncommons of each color, the deck shape "
              "to aim for, play or draw, cards to pick up and to avoid) and open it in your browser: it fits one sheet of paper")
+DOSSIER_TIP = ("Save a standalone, printable per-archetype HTML dossier for this set and format (one tab per color pair and top triad: "
+               "overview, how it wins, core and avoid cards, winning vs losing builds, and Bo3 Game 1 -> Game 2+ shifts) and open it in your browser")
 
 
 def set_cheat_enabled(btn: QPushButton, enabled: bool, every: bool = False, shown: bool = True) -> None:
@@ -43,11 +45,25 @@ def set_cheat_enabled(btn: QPushButton, enabled: bool, every: bool = False, show
     btn.setToolTip(NOT_FOR_ALL if every else CHEAT_TIP if shown else CHEAT_TIP + ".  Available once the report is shown")
 
 
+def set_dossier_enabled(btn: QPushButton, enabled: bool, every: bool = False, shown: bool = True) -> None:
+    """The archetype dossier needs a report on screen; "All sets" and a report that is not there yet keep it disabled with the reason as tooltip."""
+    btn.setEnabled(bool(enabled))
+    btn.setToolTip(NOT_FOR_ALL if every else DOSSIER_TIP if shown else DOSSIER_TIP + ".  Available once the report is shown")
+
+
 def make_cheat_button(tab: Any) -> QPushButton:
     b = QPushButton("Cheat sheet\u2026")
     b.setToolTip(CHEAT_TIP)
     b.setEnabled(False)
     b.clicked.connect(lambda: cheat_sheet(tab))
+    return b
+
+
+def make_dossier_button(tab: Any) -> QPushButton:
+    b = QPushButton("Archetype dossier\u2026")
+    b.setToolTip(DOSSIER_TIP)
+    b.setEnabled(False)
+    b.clicked.connect(lambda: archetype_dossier(tab))
     return b
 
 
@@ -79,6 +95,22 @@ def cheat_sheet(tab: Any) -> str | None:
         path = path.with_suffix(".html")
     new_settings().setValue("export/folder", str(path.parent))
     return str(path) if tab.start_cheat_sheet(code, fmt, str(path)) else None
+
+
+def archetype_dossier(tab: Any) -> str | None:
+    """Ask for a file name (default `<SET>_<format>_dossier.html` in the export folder), build the standalone per-archetype HTML dossier in the
+    background and open it in the browser when saved.  Returns the path asked for, or None when cancelled."""
+    code, fmt = tab.set_code(), tab.fmt()
+    if not code or code == "ALL":
+        return None
+    name, _ = get_save_file_name(tab, f"Archetype dossier {code}", str(Path(default_folder()) / f"{code}_{fmt}_dossier.html"), "HTML page (*.html)")
+    if not name:
+        return None
+    path = Path(name)
+    if not path.suffix:
+        path = path.with_suffix(".html")
+    new_settings().setValue("export/folder", str(path.parent))
+    return str(path) if tab.start_dossier(code, fmt, str(path)) else None
 
 
 def export_set(tab: Any) -> str | None:

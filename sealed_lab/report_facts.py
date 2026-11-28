@@ -71,7 +71,7 @@ def _facts_of_format(fmt: str, rep: dict, facts: list[dict], noclear: list[dict]
     if op:
         if op["badge"] in LIKELY_UP:
             facts.append(_fact(f"PLAY.{fmt}", "play",
-                               f"playing first {R.signed(op['diff_pp'])} points against playing second ({op['wr_play'] * 100:.1f}% against "
+                               f"playing first {R.signed(op['diff_pp'])} points vs playing second ({op['wr_play'] * 100:.1f}% vs "
                                f"{op['wr_draw'] * 100:.1f}% win rate; range {_rng(op['diff_pp'], op['se_pp'])}), {BADGE_WORD[op['badge']]}",
                                _eff_nums(op["diff_pp"], op["se_pp"]) + [op["wr_play"] * 100, op["wr_draw"] * 100], op["badge"], "observed", fmt=fmt,
                                value=_r(op["diff_pp"], 2)))
@@ -81,7 +81,7 @@ def _facts_of_format(fmt: str, rep: dict, facts: list[dict], noclear: list[dict]
         fid = f"PAIR.{fmt}.{r['key']}"
         if r["badge"] in LIKELY_UP:
             facts.append(_fact(fid, "pair",
-                               f"{r['label']} ({r['share'] * 100:.1f}% of decks) {R.signed(r['effect_pp'])} points against an average deck "
+                               f"{r['label']} ({r['share'] * 100:.1f}% of decks) {R.signed(r['effect_pp'])} points vs an average deck "
                                f"(range {_rng(r['effect_pp'], r['se_pp'])}), {BADGE_WORD[r['badge']]}",
                                _eff_nums(r["effect_pp"], r["se_pp"]) + [r["share"] * 100, r["splash_share"] * 100], r["badge"], "observed", fmt=fmt,
                                value=_r(r["effect_pp"], 2)))
@@ -90,14 +90,27 @@ def _facts_of_format(fmt: str, rep: dict, facts: list[dict], noclear: list[dict]
     sp_ = pr.get("splash")
     if sp_:
         if sp_["badge"] in LIKELY_UP:
-            word = "pays off" if sp_["effect_pp"] > 0 else "costs"
+            rel = "higher" if sp_["effect_pp"] > 0 else "lower"
             facts.append(_fact(f"SPLASH.{fmt}", "splash",
-                               f"{sp_['share'] * 100:.0f}% of decks splash; splashing {word} {R.signed(sp_['effect_pp'])} points "
+                               f"{sp_['share'] * 100:.0f}% splash; splashing decks score {abs(sp_['effect_pp']):.1f} points {rel} than non-splashing decks "
                                f"(range {_rng(sp_['effect_pp'], sp_['se_pp'])}), {BADGE_WORD[sp_['badge']]}",
                                _eff_nums(sp_["effect_pp"], sp_["se_pp"]) + [sp_["share"] * 100], sp_["badge"], "observed", fmt=fmt,
                                value=_r(sp_["effect_pp"], 2)))
         else:
             noclear.append(dict(id=f"SPLASH.{fmt}", fmt=fmt, text="splashing a third color"))
+    sf = pr.get("splash_fixed") or (rep.get("triads") or {}).get("splash_fixed") or {}
+    sf_row = sf.get("summary")
+    if sf_row and not sf_row.get("hidden"):
+        fid = f"SPLASH.{fmt}.FIXED"
+        if sf_row["badge"] in LIKELY_UP:
+            facts.append(_fact(fid, "splash",
+                               f"2 colors + splash or 3 colors with fixing ({sf_row['share'] * 100:.0f}% of decks) "
+                               f"{R.signed(sf_row['effect_pp'])} points vs an average deck "
+                               f"(range {_rng(sf_row['effect_pp'], sf_row['se_pp'])}), {BADGE_WORD[sf_row['badge']]}",
+                               _eff_nums(sf_row["effect_pp"], sf_row["se_pp"]) + [sf_row["share"] * 100], sf_row["badge"], "observed", fmt=fmt,
+                               value=_r(sf_row["effect_pp"], 2)))
+        else:
+            noclear.append(dict(id=fid, fmt=fmt, text="2 colors + splash or 3 colors with fixing"))
     ar = (rep.get("archetypes") or {}).get("pairs", [])
     for a in ar:
         sp = a.get("spectrum") or {}
@@ -192,14 +205,14 @@ def _detail_facts(fmt: str, rep: dict, facts: list[dict], noclear: list[dict]) -
                 continue
             if op["badge"] in LIKELY_UP:
                 facts.append(_fact(f"PAIRDET.{fmt}.{key}.PLAY", "pairdet_play",
-                                   f"{lab} decks: playing first {R.signed(op['diff_pp'])} points against playing second ({op['wr_play'] * 100:.1f}% against "
+                                   f"{lab} decks: playing first {R.signed(op['diff_pp'])} points vs playing second ({op['wr_play'] * 100:.1f}% vs "
                                    f"{op['wr_draw'] * 100:.1f}% win rate; range {_rng(op['diff_pp'], op['se_pp'])}), {BADGE_WORD[op['badge']]}",
                                    _eff_nums(op["diff_pp"], op["se_pp"]) + [op["wr_play"] * 100, op["wr_draw"] * 100], op["badge"], "observed", fmt=fmt))
         for s_ in d.get("splash") or []:
             if s_["badge"] in LIKELY_UP and (key, s_["color"]) in big_spl:
-                word = "pays off" if s_["effect_pp"] > 0 else "costs"
+                rel = "higher" if s_["effect_pp"] > 0 else "lower"
                 facts.append(_fact(f"PAIRDET.{fmt}.{key}.SPLASH.{s_['color']}", "pairdet_splash",
-                                   f"{lab} decks: splashing {s_['label'].lower()} {word} {R.signed(s_['effect_pp'])} points ({s_['n_decks']} decks; "
+                                   f"{lab}: decks splashing {s_['label'].lower()} score {abs(s_['effect_pp']):.1f} points {rel} than non-splashing decks ({s_['n_decks']} decks; "
                                    f"range {_rng(s_['effect_pp'], s_['se_pp'])}), {BADGE_WORD[s_['badge']]}",
                                    _eff_nums(s_["effect_pp"], s_["se_pp"]) + [s_["n_decks"]], s_["badge"], "observed", fmt=fmt))
     sd = (rep.get("shape") or {}).get("details") or {}
@@ -208,7 +221,7 @@ def _detail_facts(fmt: str, rep: dict, facts: list[dict], noclear: list[dict]) -
         clear = [r for r in rows if r["badge"] in LIKELY_UP]
         for r in clear:
             facts.append(_fact(f"SHAPEDET.{fmt}.{dim}.{r['key']}", "shapedet",
-                               f"decks with {r['label']} ({r['share'] * 100:.0f}% of decks) {R.signed(r['effect_pp'])} points against an average deck "
+                               f"decks with {r['label']} ({r['share'] * 100:.0f}% of decks) {R.signed(r['effect_pp'])} points vs an average deck "
                                f"(range {_rng(r['effect_pp'], r['se_pp'])}), {BADGE_WORD[r['badge']]}",
                                _eff_nums(r["effect_pp"], r["se_pp"]) + [r["share"] * 100], r["badge"], "observed", fmt=fmt,
                                value=_r(r["effect_pp"], 2)))
@@ -227,7 +240,7 @@ def _detail_facts(fmt: str, rep: dict, facts: list[dict], noclear: list[dict]) -
             facts.append(_fact(fid, "evol_pair",
                                f"{p['label']} decks got {p['verdict']} over the format: {R.signed(p['effect'][0])} points early ({th[0]['from']} to {th[0]['to']}), "
                                f"{R.signed(p['effect'][2])} late ({th[2]['from']} to {th[2]['to']}); change {R.signed(p['change'])} points "
-                               f"(range {_rng(p['change'], p['change_se'])}), {BADGE_WORD[p['change_badge']]}, same direction in both halves of the data",
+                               f"(range {_rng(p['change'], p['change_se'])}), {BADGE_WORD[p['change_badge']]}, same direction in both halves",
                                _eff_nums(p["change"], p["change_se"]) + [p["effect"][0], p["effect"][2]], p["change_badge"], "observed", fmt=fmt))
         else:
             noclear.append(dict(id=fid, fmt=fmt, text=f"{p['label']} decks over the format"))

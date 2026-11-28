@@ -100,6 +100,11 @@ class CourseEntry:
     order: int                           # position in the log (later = more recent)
     last_played: str = ""                # ISO time from the course's own "LastPlayed" attribute ("" if absent)
     completed: bool = False              # the event is over (module Complete / ClaimPrize / ...)
+    course_id: str = ""                  # the course's own "CourseId" ("" if absent)
+    wins: int | None = None              # match wins of the run (win/loss gate); None when the course has no win/loss data
+    losses: int | None = None
+    max_wins: int | None = None          # the gate's limits (MaxWins / MaxLosses) when it states them
+    max_losses: int | None = None
 
 
 # =============================================================================================
@@ -195,6 +200,12 @@ def find_logs(log_dir: str | Path | None = None) -> list[Path]:
     """Existing log files, newest data first (Player.log, then Player-prev.log)."""
     d = Path(log_dir) if log_dir else default_log_dir()
     return [d / n for n in LOG_NAMES if (d / n).is_file()]
+
+
+def find_log(log_dir: str | Path | None = None) -> Path | None:
+    """The newest existing Arena log file (Player.log, else Player-prev.log), or None when absent."""
+    logs = find_logs(log_dir)
+    return logs[0] if logs else None
 
 
 def detailed_logs_state(text_head: str) -> bool | None:
@@ -352,6 +363,8 @@ def _last_played(c: dict, ref: datetime | None) -> str:
                 if d.tzinfo is not None:
                     d = d.astimezone().replace(tzinfo=None)
                 return d.isoformat(timespec="seconds")
+            except (OverflowError, OSError):          # "0001-01-01T00:00:00Z" (Arena's "never") has no local time on Windows
+                return ""
             except ValueError:
                 return _parse_ts(_line_ts(v) or v, ref)
     return ""
@@ -360,6 +373,27 @@ def _last_played(c: dict, ref: datetime | None) -> str:
 def _is_completed(c: dict) -> bool:
     mod = str(c.get("CurrentModule") or "").replace("_", "").replace(" ", "").casefold()
     return bool(mod) and any(mod.startswith(m) for m in _DONE_MODULES)
+
+
+def _int_or_none(v) -> int | None:
+    try:
+        return None if v is None or isinstance(v, bool) else int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _record(c: dict) -> tuple[int | None, int | None, int | None, int | None]:
+    """(wins, losses, max wins, max losses) of a course.  The numbers live in `ModuleInstanceData.WinLossGate` (CurrentWins /
+    CurrentLosses; a missing key means 0 once the gate exists) or, in some logs, directly on the course.  No gate and no
+    top-level counters: (None, None, ...) - nothing is known, which is not the same as 0-0."""
+    mid = c.get("ModuleInstanceData")
+    gate = mid.get("WinLossGate") if isinstance(mid, dict) else None
+    if not isinstance(gate, dict):
+        gate = c if ("CurrentWins" in c or "CurrentLosses" in c) else None
+    if gate is None:
+        return None, None, None, None
+    return (_int_or_none(gate.get("CurrentWins")) or 0, _int_or_none(gate.get("CurrentLosses")) or 0,
+            _int_or_none(gate.get("MaxWins")), _int_or_none(gate.get("MaxLosses")))
 
 
 def pick_sealed(found: list[CourseEntry]) -> CourseEntry | None:
@@ -395,9 +429,11 @@ def scan_courses(text: str, source: str = "", ref: datetime | None = None) -> li
             if not pool:
                 continue
             deck = c.get("CourseDeck") or {}
+            w, l, mw, ml = _record(c)
             out.append(CourseEntry(event=str(c.get("InternalEventName", "")), pool=pool, main=_counts(deck.get("MainDeck")),
                                    side=_counts(deck.get("Sideboard")), timestamp=_course_time(c, ts, ref), source=source,
-                                   order=idx, last_played=_last_played(c, ref), completed=_is_completed(c)))
+                                   order=idx, last_played=_last_played(c, ref), completed=_is_completed(c),
+                                   course_id=str(c.get("CourseId") or ""), wins=w, losses=l, max_wins=mw, max_losses=ml))
     return out
 
 
@@ -561,8 +597,10 @@ def fetch_arena_card(aid: int, http=None) -> tuple[str | None, bool]:
     try:
         if r.status_code == 429:
             return None, True
+        if r.status_code == 404:
+            return None, False                                   # Scryfall does not know this id: definitive
         if r.status_code != 200:
-            return None, False
+            raise RuntimeError(f"Scryfall HTTP {r.status_code}")   # 5xx, 403, 400...: retryable, not "not found"
         return _card_names(json_capped(r)) or None, False
     finally:
         close = getattr(r, "close", None)
@@ -570,15 +608,117 @@ def fetch_arena_card(aid: int, http=None) -> tuple[str | None, bool]:
             close()
 
 
+CARD_DB_ENV = "SEALED_LAB_ARENA_CARD_DB"          # override: the path of the card database file
+_RAW_REL = Path("MTGA_Data") / "Downloads" / "Raw"
+_DB_CACHE: dict = {}                              # {"path": Path | None}: searched once per process
+
+
+def _install_raw_dirs() -> list[Path]:
+    """Folders that may hold Arena's `Raw_CardDatabase_*.mtga`: the standalone and Steam installs (Windows), Steam libraries and
+    Wine prefixes (Linux)."""
+    out: list[Path] = []
+    if sys.platform == "win32":
+        for var in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+            root = os.environ.get(var)
+            if root:
+                out += [Path(root) / "Wizards of the Coast" / "MTGA" / _RAW_REL, Path(root) / "Steam" / "steamapps" / "common" / "MTGA" / _RAW_REL]
+        out += [Path("C:/Program Files/Wizards of the Coast/MTGA") / _RAW_REL]
+    else:
+        home = Path.home()
+        for rel in _STEAM_ROOTS:
+            root = home / rel
+            out.append(root / "steamapps" / "common" / "MTGA" / _RAW_REL)
+            try:
+                vdf = (root / "steamapps" / "libraryfolders.vdf").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            out += [Path(m.replace("\\\\", "\\")) / "steamapps" / "common" / "MTGA" / _RAW_REL for m in re.findall(r'"path"\s+"([^"]+)"', vdf)]
+        for g in _WINE_GLOBS:
+            out += [p / "Program Files" / "Wizards of the Coast" / "MTGA" / _RAW_REL for p in _glob(home, g)]
+    return out
+
+
+def card_db_path() -> Path | None:
+    """Arena's own card database (newest `Raw_CardDatabase_*.mtga`), or None.  `SEALED_LAB_ARENA_CARD_DB` (a file) overrides the search;
+    the search runs once per process."""
+    env = os.environ.get(CARD_DB_ENV)
+    if env:
+        p = Path(env)
+        return p if p.is_file() else None
+    if "path" not in _DB_CACHE:
+        best, best_t = None, -1.0
+        for d in _install_raw_dirs():
+            for f in _glob(d, "Raw_CardDatabase_*.mtga"):
+                try:
+                    t = f.stat().st_mtime
+                except OSError:
+                    continue
+                if t > best_t:
+                    best, best_t = f, t
+        _DB_CACHE["path"] = best
+    return _DB_CACHE["path"]
+
+
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def arena_db_names(grp_ids) -> dict[int, str]:
+    """{grpId: name} from Arena's own card database for the ids it knows (read-only, no lock: Arena may be running).  A double-faced
+    card has one grpId per face, each with its own title: the name is that face's title (the app writes front-face names; the
+    pool lists the front face).  Any problem gives {} (never an exception, no path in the log)."""
+    path = card_db_path()
+    ids = sorted({int(i) for i in grp_ids})
+    if path is None or not ids:
+        return {}
+    import sqlite3
+
+    out: dict[int, str] = {}
+    try:
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True, timeout=2)
+        try:
+            for k in range(0, len(ids), 500):
+                chunk = ids[k:k + 500]
+                rows = con.execute("select c.GrpId, l.Loc, l.Formatted from Cards c join Localizations_enUS l on l.LocId = c.TitleId "
+                                   f"where c.GrpId in ({','.join('?' * len(chunk))})", chunk).fetchall()
+                best: dict[int, tuple[int, str]] = {}
+                for gid, loc, fmt in rows:
+                    loc = _TAG_RE.sub("", str(loc or "")).strip()
+                    if not loc:
+                        continue
+                    rank = 1 if fmt else 0                 # prefer the Formatted = 1 row when there are several
+                    if gid not in best or rank > best[gid][0]:
+                        best[gid] = (rank, loc)
+                out.update({int(g): v[1] for g, v in best.items()})
+        finally:
+            con.close()
+    except Exception as e:  # noqa: BLE001 - optional source
+        log.info("Arena card database could not be read (%s)", type(e).__name__)
+        return {}
+    return out
+
+
 def resolve_ids(grp_ids: list[int], set_code: str | None, offline: bool = False, http=None,
-                sleep: Callable[[float], None] = time.sleep) -> tuple[dict[int, str], list[int], list[str]]:
-    """Names for `grp_ids`: (id -> name, ids still unknown, notes).  Uses the per-set cache, then a set search, then single
-    lookups; every network error just leaves ids unresolved."""
+                sleep: Callable[[float], None] = time.sleep, *,
+                return_retryable: bool = False, skip_local_db: bool = False) -> tuple[dict[int, str], list[int], list[str]] | tuple[dict[int, str], list[int], list[str], list[int]]:
+    """Names for `grp_ids`: (id -> name, ids still unknown, notes).  Uses the per-set cache, then Arena's own card database (a local
+    file: also used offline), then a set search, then single lookups; every network error just leaves ids unresolved.
+
+    When `return_retryable=True`, returns a 4-tuple `(names, unknown, notes, retryable)` where `retryable` lists the unknown ids that
+    failed due to offline mode, a network/server error, a rate limit, or the single-lookup cap (so callers do not permanently cache them
+    as missing).
+    """
     notes: list[str] = []
     want = set(grp_ids)
     sc = (set_code or "").upper()
     known = load_ids(sc) if sc else {}
     names = {i: known[i] for i in want if i in known}
+    if want - set(names) and not skip_local_db:       # skip_local_db: the caller already queried Arena's card database
+        local = arena_db_names(want - set(names))
+        if local:
+            names.update(local)
+            known.update(local)
+            if sc:
+                save_ids(sc, known, searched=False)          # `searched` keeps its value
     if sc and not offline and (want - set(names)) and not _searched(sc):
         try:
             got = fetch_set_ids(sc, http=http, sleep=sleep)
@@ -587,8 +727,9 @@ def resolve_ids(grp_ids: list[int], set_code: str | None, offline: bool = False,
             names = {i: known[i] for i in want if i in known}
         except Exception as e:  # noqa: BLE001 - offline-safe
             notes.append(f"Scryfall set search failed ({type(e).__name__}); using cached ids only")
-            log.info("arena id search failed: %s", e)
+            log.info("arena id search failed (%s)", type(e).__name__)
     missing = sorted(want - set(names))
+    checked_not_found: set[int] = set()
     if missing and not offline and len(missing) <= MAX_FALLBACK:
         added = False
         try:
@@ -603,14 +744,20 @@ def resolve_ids(grp_ids: list[int], set_code: str | None, offline: bool = False,
                     names[aid] = name
                     known[aid] = name
                     added = True
+                else:
+                    checked_not_found.add(aid)
         except Exception as e:  # noqa: BLE001
             notes.append(f"Scryfall lookup failed ({type(e).__name__})")
-            log.info("arena id lookup failed: %s", e)
+            log.info("arena id lookup failed (%s)", type(e).__name__)
         if added and sc:
             save_ids(sc, known, searched=False)
     elif missing and not offline:
         notes.append(f"{len(missing)} unknown card ids: too many for single lookups")
-    return names, sorted(want - set(names)), notes
+    still_unknown = sorted(want - set(names))
+    if return_retryable:
+        retryable = list(still_unknown) if offline else sorted(i for i in still_unknown if i not in checked_not_found)
+        return names, still_unknown, notes, retryable
+    return names, still_unknown, notes
 
 
 _NOT_SETS = {"play", "trad", "bo3", "bo1", "comp", "ladder", "cube", "mwm", "draft", "quick", "event", "open", "prem"}

@@ -34,7 +34,9 @@ owner's computer (`~/.sealed_lab_release/release_ed25519.pem`, passphrase-protec
    features or the simulator (the app refuses a file made for other features): `uv run python tools/make_provisional_transfer.py
    --home <app home>` (read-only on the home; `--sets`, `--n-sets`, `--jobs`; about 10 minutes), then commit the file.
 1. Run the **full** suite locally (about 30 minutes): GitHub only runs the quick subset (`SEALED_LAB_QUICK_TESTS=1` skips the
-   tests that fit models, which take over an hour on a free runner). Then raise `__version__` in `sealed_lab/__init__.py`, add a
+   tests that fit models, which take over an hour on a free runner). While it runs, `python scripts/test_progress.py` shows how
+   far it is and the time left (add `--watch` to refresh every 10 s; set `SEALED_LAB_TEST_PROGRESS` to use another temp path).
+   Then raise `__version__` in `sealed_lab/__init__.py`, add a
    `## X.Y.Z (date)` section at the top of `CHANGELOG.md` (the release workflow uses it as the GitHub release text; GitHub's generated
    notes when the section is missing) and commit.
    **Urgent, narrow fix** (one area, e.g. a changed download address): run that area's tests and a real check instead, release once

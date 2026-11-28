@@ -155,10 +155,18 @@ def main(argv: list[str] | None = None) -> int:
     rf.add_argument("set")
     rf.add_argument("--out", default=None, help="write the JSON to this file and the text next to it (same name, .txt)")
     rf.add_argument("--refresh", action="store_true", help="recompute the reports even if cached")
+    ep = sub.add_parser("evidence-pack", help="compact (<=150 KB) evidence pack with local card context for the report writer (text; --out also writes JSON)")
+    ep.add_argument("set")
+    ep.add_argument("--out", default=None, help="write the JSON to this file and the text next to it (same name, .txt)")
+    ep.add_argument("--refresh", action="store_true", help="recompute reports in memory even if cached (read-only on app cache)")
     ri = sub.add_parser("report-install", help="install a written report (Report tab): refused unless it passes the deterministic checker")
     ri.add_argument("set")
     ri.add_argument("report", help="the report text (Markdown with <!--F:id--> tags)")
     ri.add_argument("facts", help="the facts JSON (cli report-facts --out) the text was written from")
+    ds = sub.add_parser("dossier", help="write a standalone, printable per-archetype HTML dossier")
+    ds.add_argument("set")
+    ds.add_argument("--fmt", default="bo3", choices=["bo3", "bo1"])
+    ds.add_argument("--out", default=None, help="output HTML file path (default: dossier_<SET>.html)")
     sy = sub.add_parser("synth", help="write a synthetic 17lands-format data set")
     sy.add_argument("outdir")
     sy.add_argument("--scale", type=float, default=1.0)
@@ -260,9 +268,31 @@ def _run(args) -> int:
         text = report_facts.render_text(facts)
         if args.out:
             out = Path(args.out)
-            out.write_text(json.dumps(facts, indent=1, ensure_ascii=False), encoding="utf-8")
-            out.with_suffix(".txt").write_text(text, encoding="utf-8")
-            _p(f"Wrote {out} and {out.with_suffix('.txt')} ({len(text.encode('utf-8'))} bytes of text)")
+            if out.suffix.lower() == ".txt":
+                json_path, txt_path = out.with_suffix(".json"), out
+            else:
+                json_path, txt_path = out, out.with_suffix(".txt")
+            json_path.write_text(json.dumps(facts, indent=1, ensure_ascii=False), encoding="utf-8")
+            txt_path.write_text(text, encoding="utf-8")
+            _p(f"Wrote {json_path} and {txt_path} ({len(text.encode('utf-8'))} bytes of text)")
+        else:
+            _p(text)
+        return 0
+    if args.cmd == "evidence-pack":
+        from sealed_lab import evidence_pack
+
+        pack = api.evidence_pack(args.set, refresh=args.refresh, progress=_progress_printer())
+        text = evidence_pack.format_text(pack)
+        if args.out:
+            out = Path(args.out)
+            if out.suffix.lower() == ".txt":
+                json_path, txt_path = out.with_suffix(".json"), out
+            else:
+                json_path, txt_path = out, out.with_suffix(".txt")
+            blob = evidence_pack.dumps_json(pack)
+            json_path.write_text(blob, encoding="utf-8")
+            txt_path.write_text(text, encoding="utf-8")
+            _p(f"Wrote {json_path} ({len(blob.encode('utf-8'))} bytes JSON) and {txt_path} ({len(text.encode('utf-8'))} bytes of text)")
         else:
             _p(text)
         return 0
@@ -275,6 +305,13 @@ def _run(args) -> int:
             _p(f"Not installed: the report fails the checker.\n{e}")
             return 1
         _p(f"Installed the written report of {meta['set']} in {written_report.folder()}")
+        return 0
+    if args.cmd == "dossier":
+        html = api.export_archetype_dossier(args.set, args.fmt)
+        out = Path(args.out) if args.out else Path(f"dossier_{args.set.upper()}.html")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(html, encoding="utf-8")
+        _p(f"Wrote {out} ({len(html.encode('utf-8')) / 1024:.1f} KB)")
         return 0
     if args.cmd == "synth":
         from sealed_lab.synth.generate import generate

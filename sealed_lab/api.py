@@ -55,6 +55,7 @@ def _calculating_elsewhere(set_code: str) -> int | None:
 
 def _forget_card_caches(set_code: str) -> None:
     """Drop the cached card tables of the set (keyed by the table's path: the model's and the corpus's)."""
+    from sealed_lab import draft_stats as _ds
     from sealed_lab import play_rates
 
     sc = set_code.upper()
@@ -63,6 +64,7 @@ def _forget_card_caches(set_code: str) -> None:
             _CARD_INFO_CACHE.pop(str(p), None)
         _NAME_INDEX_CACHE.pop(sc, None)
     play_rates.forget(sc)
+    _ds.forget(sc)
 
 
 def _guard(set_code: str) -> None:
@@ -393,6 +395,13 @@ def _precompute_analysis(set_code: str) -> None:
         play_rates.play_rates_df(set_code, refresh=True)
     except Exception:  # noqa: BLE001 - computed lazily on first Deck builder open instead
         logging.getLogger(__name__).info("could not precompute play rates of %s", set_code, exc_info=True)
+    try:
+        from sealed_lab import splash_economics as _se
+
+        for fmt in _se.FORMATS:
+            _se.splash_economics(set_code, fmt, refresh=True)
+    except Exception:  # noqa: BLE001 - computed lazily on Report tab open instead
+        logging.getLogger(__name__).info("could not precompute splash economics of %s", set_code, exc_info=True)
 
 
 class CalculationError(RuntimeError):
@@ -794,6 +803,17 @@ def set_report(set_code: str, fmt: str = "bo3", refresh: bool = False, progress:
     return report.get_report(set_code.upper(), fmt, model=model, refresh=refresh, progress=progress, cancel=cancel)
 
 
+def evidence_pack(set_code: str, refresh: bool = False, progress: Progress | None = None) -> dict:
+    """Compact (<= 150 KB) evidence pack for the written set report (see `sealed_lab.evidence_pack`): replicated Strong/Likely
+    tables, full `facts`/`noclear` IDs for `report_check`, and local Scryfall `card_context` for referenced cards only.
+    Strictly read-only (never writes caches to app home and never makes network calls)."""
+    from sealed_lab import evidence_pack as EP
+
+    _guard(set_code)
+    _needs_game_data(set_code)
+    return EP.build_evidence_pack(set_code.upper(), refresh=refresh, read_only=True, progress=progress)
+
+
 def mulligan_summary(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:
     """Purely descriptive opening-hand (`candidate_hand_1`) keep / mulligan rates per card from replay data (minimum 200 hands,
     95% Wilson intervals; no win rates or causal labels).  Returns `available=False` for sets without replay data (e.g. ECL, FRA)."""
@@ -813,6 +833,65 @@ def draft_sleepers(set_code: str, refresh: bool = False) -> dict:
 
     _guard(set_code)
     return D.draft_sleepers(set_code.upper(), refresh=refresh)
+
+
+def splash_economics(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:
+    """Observed splash vs no-splash win-rate differences by fixer count (0–2, 3, 4+ fixers), matched on pilot skill,
+    main color pair, and non-splash deck quality, plus split-half-replicated per-fixer-card breakdown."""
+    from sealed_lab import splash_economics as SE
+
+    _guard(set_code)
+    _needs_game_data(set_code)
+    return SE.splash_economics(set_code.upper(), fmt, refresh=refresh)
+
+
+def archetype_wins(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:
+    """Purely descriptive 'How each archetype wins' profile from replay data (short <= 7 vs long >= 11 skill-adjusted
+    win rates with 95% CI, mean winning turn, mana spent T1-4 vs T5+, creatures cast by T4).  Observed in replay games
+    only; the builder does not use these figures.  Returns `available=False` for sets without replay data (e.g. ECL, FRA)."""
+    from sealed_lab import archetype_wins as AW
+
+    _guard(set_code)
+    _needs_game_data(set_code)
+    return AW.archetype_wins(set_code.upper(), fmt, refresh=refresh)
+
+
+def color_commitment(set_code: str, refresh: bool = False) -> dict:
+    """Observed pip-weighted color commitment curve (picks 1..42) and adjusted 'commit early vs stay open' contrast
+    from registered PremierDraft pick files.  Cached portably at `sets/<SET>/model/color_commitment.json`."""
+    from sealed_lab import color_commitment as CC
+
+    _guard(set_code)
+    return CC.color_commitment(set_code.upper(), refresh=refresh)
+
+
+def draft_rank_picks(set_code: str, refresh: bool = False) -> dict:
+    """Purely descriptive Diamond+ vs Bronze–Gold PremierDraft picking differences (Mantel-Haenszel odds ratios stratified by
+    calendar week x pack x pick band, minimum 300 sightings per group).  Describes drafting style only — does NOT predict
+    undervalued cards.  Returns `available=False` when no PremierDraft pick file is available."""
+    from sealed_lab import draft_rank_picks as DRP
+
+    _guard(set_code)
+    return DRP.draft_rank_picks(set_code.upper(), refresh=refresh)
+
+
+def draft_provisional_insights(set_code: str, refresh: bool = False) -> dict:
+    """Descriptive PremierDraft pick statistics (ATA, bucketed TWS, wheel probability) available as soon as a PremierDraft
+    pick file is registered, plus provisional model values and within-rarity value-vs-pick flags once the provisional
+    (or full) model exists."""
+    from sealed_lab import draft_provisional as DP
+
+    _guard(set_code)
+    return DP.draft_provisional_insights(set_code.upper(), refresh=refresh)
+
+
+def draft_stats(set_code: str, fmt: str = "bo1", refresh: bool = False) -> dict:
+    """Descriptive PremierDraft pick statistics (ATA, pick-band taken-when-seen, wheel probability) paired with model card values
+    and value-vs-pick flags (`sealed_lab.draft_stats`).  Returns `available=False` when no PremierDraft pick file or bundled cache exists."""
+    from sealed_lab import draft_stats as D
+
+    _guard(set_code)
+    return D.draft_stats(set_code.upper(), fmt=fmt, refresh=refresh)
 
 
 def deck_archetype(set_code: str, fmt: str, deck: dict[int, int]) -> dict:
@@ -893,6 +972,18 @@ def cheat_sheet(set_code: str, fmt: str = "bo3") -> str:
     if rep.get("too_few"):
         raise ValueError(f"not enough {fmt} games of {sc} for a cheat sheet")
     return cheatsheet.cheat_sheet_html(sc, fmt, rep, card_info(sc), card_values(sc, fmt))
+
+
+def export_archetype_dossier(set_code: str, fmt: str = "bo3") -> str:
+    """Standalone, printable per-archetype HTML dossier for a set and Sealed format (see `sealed_lab.dossier`).
+    Strictly read-only on the corpus, model, and replay shards.  Raises `SetBusy` while the set is being recalculated and
+    ValueError for provisional sets or formats with too few games."""
+    from sealed_lab import dossier
+
+    sc = set_code.upper()
+    _guard(sc)
+    _needs_game_data(sc)
+    return dossier.export_archetype_dossier(sc, fmt)
 
 
 def card_image(set_code: str, name: str, fetch: bool = True) -> str | None:
@@ -1034,6 +1125,96 @@ def import_arena_log(set_code: str | None = None, log_dir: str | None = None, in
 
     return arenalog.import_pool(set_code.upper() if set_code else None, log_dir=log_dir, include_draft=include_draft,
                                 course_key=course_key)
+
+
+def refresh_my_events(log_dir: str | None = None, http=None, sleep=None) -> dict:
+    """Read Arena's logs and merge the Sealed and Draft events they hold into the journal of "My events" (never forgets an event).
+    {added, updated, total, warnings, log_found, detailed_logs, last_refresh}; a missing log or detailed logs being off is a warning."""
+    from sealed_lab import my_events
+
+    return my_events.update_journal(log_dir, online=True, http=http, sleep=sleep)       # unknown card ids: Scryfall, cached, rate limited
+
+
+def my_events() -> list[dict]:
+    """The journal's events, newest first (see `my_events.list_events`), each with `model_score`: the set model's score of the event's
+    deck as the deck scorer gives it (0-100 percentile of real builds), None when the set has no model, the deck is unknown or the
+    model has no such format."""
+    from sealed_lab import my_events as _me
+    from sealed_lab.deck import builder
+
+    events = _me.list_events()
+    for ev in events:
+        sc, text = ev.get("set"), _me.deck_text(ev)
+        if not sc or not text:
+            continue
+        try:
+            if builder.model_stamp(sc.upper()) is not None:
+                ev["model_score"] = float(score_deck(sc, text, ev["fmt"], search=False).deck.score)
+        except Exception:  # noqa: BLE001 - a score is optional
+            logging.getLogger(__name__).debug("model score of event %s failed", ev.get("key"), exc_info=True)
+    return events
+
+
+NO_PICKS_REASON = ("The picks of this draft are no longer in Arena's log: Arena keeps only the last two sessions. "
+                   "Open My Events while or right after drafting to keep them.")
+
+
+def my_event_review(key: str) -> dict:
+    """Pick-by-pick review of a draft event of the journal: {available, reason, rows, values_from, note}.  `rows` are
+    `live_pick.pick_review` rows (card names from the journal's Arena card names); `available` is False with a `reason` when the event
+    is unknown, no draft, has no stored picks, or its set has no model."""
+    from sealed_lab import live_pick
+    from sealed_lab import my_events as _me
+
+    out: dict = dict(available=False, reason="", rows=[], values_from="", note=live_pick.PICK_REVIEW_NOTE)
+    ev = next((e for e in _me.list_events() if e.get("key") == key), None)
+    if ev is None:
+        out["reason"] = "This event is not in your journal."
+    elif ev.get("kind") != "draft":
+        out["reason"] = "Only draft events have picks."
+    elif not ev.get("picks"):
+        out["reason"] = NO_PICKS_REASON
+    elif not ev.get("set"):
+        out["reason"] = "The set of this event is not known."
+    else:
+        try:
+            rows = live_pick.pick_review(ev["set"], ev.get("fmt") or "dbo1", ev["picks"], names=ev.get("names"))
+        except ValueError as e:                            # no model for the set
+            out["reason"] = str(e)
+        except Exception:  # noqa: BLE001 - the review is optional
+            logging.getLogger(__name__).info("pick review of event %s failed", key, exc_info=True)
+            out["reason"] = "The pick review could not be made."
+        else:
+            out.update(available=True, rows=rows, values_from=rows[0].get("values_from", "") if rows else "")
+    return out
+
+
+def live_draft_state(log_path: str | None = None) -> dict:
+    """Latest live draft pack and already-picked cards parsed from MTG Arena's Player.log.
+
+    Reads the log incrementally (tail-capped); resolving unknown Arena card ids may query Scryfall
+    over the network and update the local `arena_ids.json` cache.
+    """
+    from sealed_lab import live_pick
+
+    return live_pick.live_draft_state(log_path=log_path)
+
+
+def rank_draft_pack(
+    set_code: str,
+    pack: list[str | int],
+    picked: list[str | int] | None = None,
+    fmt: str = "bo1",
+    sort: str = "value",
+) -> dict:
+    """Rank a draft pack purely by plain model card value (`beta_<fmt> * 24.75`) and color fit with `picked`.
+
+    No unvalidated mispricing override or learned pick-order policy is applied.
+    """
+    from sealed_lab import live_pick
+
+    _guard(set_code)
+    return live_pick.rank_pack(set_code.upper(), list(pack), list(picked or []), fmt=fmt, sort=sort)
 
 
 def replay_summary(set_code: str, progress: Progress | None = None, cancel: threading.Event | None = None,

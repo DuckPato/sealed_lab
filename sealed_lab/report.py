@@ -35,6 +35,7 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
+from itertools import combinations
 from pathlib import Path
 from typing import Callable
 
@@ -44,15 +45,17 @@ import scipy.sparse as sp
 from scipy.special import expit
 
 from sealed_lab import config
-from sealed_lab.model import design, glm
+from sealed_lab.model import design, glm, mana_sources
 
 log = logging.getLogger(__name__)
 
-REPORT_VERSION = 7                 # bump to invalidate every cached report when the computation or the text changes
+REPORT_VERSION = 8                 # bump to invalidate every cached report when the computation or the text changes
 FORMATS = ("bo1", "bo3")
 PT = 25.0                          # logit -> points of game win rate at 50 % (1 / 4 of a logit, in %)
 MIN_ELIGIBLE = 150                 # decks that could have played a card (colors) before its play rate / value is shown
 MIN_PAIR_DECKS = 40                # decks in a color group before its effect is shown
+MIN_TRIAD_GAMES = 100              # games in a 3-color triad before it is shown as a named group (else folded into "other")
+TOP_TRIADS_MAX = 10                # maximum named 3-color triads shown (ranked by games descending)
 MIN_EXPOSURE = 500.0               # card-games of the format before a card's value is shown at all
 THIN_EXPOSURE = 2000.0             # artifact.LOW_DATA_EXPOSURE: below it the value leans on the model's prior (flagged "limited data", still listed)
 Z_STRONG, Z_LIKELY = 3.0, 2.0
@@ -65,9 +68,18 @@ MIN_SPLASH_ELIG = 50               # off-color pools needed before a card's spla
 SPLASH_RATE_MIN = 0.08             # off-color splash rate needed to highlight a card as splashed
 SPLASH_LIST_MAX = 6                # splashed bombs / splash traps listed
 COLORS = "WUBRG"
+TRIADS: tuple[str, ...] = tuple("".join(t) for t in combinations(COLORS, 3))
 COLOR_NAMES = {"W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green"}
 GROUP_LABELS = {"W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green", "gold": "Multicolor",
                 "colorless": "Colorless", "land": "Lands"}
+SPLASH_FIXED_ORDER = ("two_color", "splash_fixed", "unfixed_tri", "four_plus", "mono")
+SPLASH_FIXED_LABELS = {
+    "two_color": "Two colors (no splash)",
+    "splash_fixed": "2 colors + splash, or 3 colors with fixing",
+    "unfixed_tri": "3+ colors without fixing",
+    "four_plus": "4+ colors with fixing",
+    "mono": "One main color",
+}
 
 BUILDER_USES = {
     "glance": "Background facts only: the builder does not use them.",
@@ -114,12 +126,93 @@ def pair_group(main: str | None) -> str | None:
     return "mono" if len(k) == 1 else k if len(k) == 2 else "tri"
 
 
+def color_group(main: str | None) -> str | None:
+    """Group of a deck by its main colors with named 3-color triads (WUBRG order): one of the 10 pairs ("WU"...),
+    one of the 10 triads ("WUB"...), "mono" (one color), "other" (four or five colors), or None (unknown)."""
+    k = color_key(main)
+    if not k:
+        return None
+    if len(k) == 1:
+        return "mono"
+    if len(k) in (2, 3):
+        return k
+    return "other"
+
+
 def group_label(key: str) -> str:
     if key == "mono":
         return "One main color"
     if key == "tri":
         return "Three or more main colors"
+    if key == "other":
+        return "Other 3+ color"
+    if key in SPLASH_FIXED_LABELS:
+        return SPLASH_FIXED_LABELS[key]
     return "-".join(COLOR_NAMES[c] for c in key)
+
+
+def is_fixer_source(desc: mana_sources.SourceDesc | None) -> bool:
+    """True when a card's `mana_sources.SourceDesc` fixes mana: produces >= 2 colors (dual/tri/any-color/verge/pathway/
+    filter/treasure/multicolor mana rock or dork) or fetches/cycles for a basic land or >= 2 land types.
+    Excludes basic lands and single-color sources."""
+    if desc is None or desc.basic_col:
+        return False
+    if desc.fetch == "basic" or len(desc.fetch) >= 2:
+        return True
+    return bin(desc.mask | desc.cond_second | desc.rmask).count("1") >= 2
+
+
+def fixer_card_ids(cards: pl.DataFrame) -> set[int]:
+    """Card ids in `cards` that fix mana according to `sealed_lab.model.mana_sources.describe_card`."""
+    out: set[int] = set()
+    for r in cards.iter_rows(named=True):
+        d = mana_sources.describe_card(
+            r["name"],
+            r.get("types") or "",
+            r.get("oracle_text") or "",
+            r.get("produces") or "",
+            bool(r["is_land"]),
+            bool(r["is_basic"]),
+            float(r.get("mana_value") or 0.0),
+        )
+        if is_fixer_source(d):
+            out.add(int(r["card_id"]))
+    return out
+
+
+def deck_fixer_counts(set_code: str, deck_keys: pl.DataFrame, cards: pl.DataFrame) -> pl.DataFrame:
+    """Per `deck_key`: `n_fixers` = total copies of mana-fixing cards in the deck (read-only on corpus)."""
+    fids = sorted(fixer_card_ids(cards))
+    dk = deck_keys.select("deck_key").unique()
+    if not fids or dk.is_empty():
+        return dk.with_columns(pl.lit(0, dtype=pl.Int64).alias("n_fixers"))
+    dc = (pl.read_parquet(config.corpus_dir(set_code) / "deck_cards.parquet", columns=["deck_key", "card_id", "n"])
+          .join(dk, on="deck_key", how="semi")
+          .filter(pl.col("card_id").is_in(fids))
+          .group_by("deck_key").agg(pl.col("n").cast(pl.Int64).sum().alias("n_fixers")))
+    return dk.join(dc, on="deck_key", how="left").with_columns(pl.col("n_fixers").fill_null(0))
+
+
+def splash_fixed_group(main: str | None, splash: str | None, n_fixers: int) -> str | None:
+    """Classify a deck under the `splash_fixed` lens:
+      - 'two_color'    : 2 main colors with no splash
+      - 'splash_fixed' : 2 main colors + splash, OR 3 main colors with >= 1 fixer
+      - 'unfixed_tri'  : 3+ main colors with 0 fixers
+      - 'four_plus'    : 4+ main colors with >= 1 fixer
+      - 'mono'         : 1 main color
+    """
+    mk = color_key(main)
+    if not mk:
+        return None
+    sk = "".join(c for c in color_key(splash) if c not in mk)
+    nf = int(n_fixers or 0)
+    if len(mk) == 1:
+        return "mono"
+    if len(mk) == 2:
+        return "splash_fixed" if sk else "two_color"
+    if len(mk) == 3:
+        return "splash_fixed" if nf >= 1 else "unfixed_tri"
+    return "four_plus" if nf >= 1 else "unfixed_tri"
 
 
 def card_group(colors: str | None, is_land: bool) -> str:
@@ -245,16 +338,160 @@ def glance_text(gl: dict, fmt: str) -> list[str]:
 # section 2: color pairs and splash
 # ---------------------------------------------------------------------------------------------
 
-def pairs_section(g: pl.DataFrame) -> dict:
-    g = g.with_columns(pl.col("main_colors").map_elements(pair_group, return_dtype=pl.String).alias("grp"),
+def splash_fixed_text(rows: list[dict]) -> list[str]:
+    """Plain sentences for the `splash_fixed` lens (observed only; Weak results stated as no clear difference)."""
+    out: list[str] = []
+    by = {r["key"]: r for r in rows if not r.get("hidden")}
+    sf = by.get("splash_fixed")
+    if sf is not None:
+        sub = ""
+        if sf.get("n_two_plus_splash") is not None and sf.get("n_tri_fixed") is not None:
+            sub = f" ({sf['n_two_plus_splash']:,} two-color splashes, {sf['n_tri_fixed']:,} fixed three-color decks)"
+        if sf["badge"] != "weak":
+            out.append(
+                f"Decks with 2 colors + splash or 3 colors with fixing ({sf['share'] * 100:.0f}% of decks{sub}): "
+                f"{signed(sf['effect_pp'])} points against an average deck ({sf['badge']})."
+            )
+        else:
+            out.append(
+                f"Decks with 2 colors + splash or 3 colors with fixing ({sf['share'] * 100:.0f}% of decks{sub}) "
+                f"show no clear difference from an average deck."
+            )
+    uf = by.get("unfixed_tri")
+    if uf is not None:
+        if uf["badge"] != "weak":
+            out.append(
+                f"Unfixed 3+ color decks ({uf['share'] * 100:.1f}% of decks, 0 mana fixers): "
+                f"{signed(uf['effect_pp'])} points against an average deck ({uf['badge']})."
+            )
+        else:
+            out.append(
+                f"Unfixed 3+ color decks ({uf['share'] * 100:.1f}% of decks, 0 mana fixers) "
+                f"show no clear difference from an average deck."
+            )
+    return out
+
+
+def splash_fixed_section(g: pl.DataFrame, deck_fixers: pl.DataFrame) -> dict:
+    """Observed `splash_fixed` lens: compares 2-color no-splash decks, `splash_fixed` (2c + splash OR 3c with >= 1 fixer),
+    unfixed 3+ color decks (0 fixers), 4+ color fixed decks, and mono-color decks via skill-adjusted logistic regression."""
+    gf = (g.join(deck_fixers.select("deck_key", "n_fixers"), on="deck_key", how="left")
+          .with_columns(pl.col("n_fixers").fill_null(0).cast(pl.Int64)))
+    gf = gf.with_columns(
+        pl.struct(["main_colors", "splash_colors", "n_fixers"])
+        .map_elements(lambda r: splash_fixed_group(r["main_colors"], r["splash_colors"], r["n_fixers"]), return_dtype=pl.String)
+        .alias("sf_grp"),
+        pl.col("main_colors").map_elements(color_key, return_dtype=pl.String).alias("_mk"),
+        pl.col("splash_colors").map_elements(color_key, return_dtype=pl.String).alias("_sk"),
+    ).filter(pl.col("sf_grp").is_not_null())
+    n_games = gf.height
+    decks = gf.group_by("draft_id", "deck_key").agg(
+        pl.col("sf_grp").first(),
+        pl.col("n_fixers").first(),
+        pl.col("_mk").first(),
+        pl.col("_sk").first(),
+        pl.len().alias("games"),
+    )
+    n_decks = decks.height
+    per = (decks.group_by("sf_grp")
+           .agg(pl.len().alias("n_decks"), pl.col("games").sum().alias("n_games"), pl.col("n_fixers").mean().alias("mean_fixers"))
+           .sort("n_decks", descending=True))
+    sec: dict = dict(n_decks=n_decks, n_games=n_games, min_decks=MIN_PAIR_DECKS, rows=[], summary=None, text=[], note=BUILDER_USES["pairs"])
+    if n_games < 500 or per.height < 2:
+        sec["too_few"] = True
+        return sec
+    keys = per["sf_grp"].to_list()
+    ref = keys[0]
+    others = keys[1:]
+    ix = {k: i for i, k in enumerate(others)}
+    arr = gf["sf_grp"].to_numpy()
+    rows_i = np.nonzero(np.isin(arr, others))[0]
+    cols_i = np.array([ix[k] for k in arr[rows_i]], dtype=np.int64)
+    D = sp.csr_matrix((np.ones(len(rows_i)), (rows_i, cols_i)), shape=(n_games, len(others)))
+    w = {k: float(n) / n_games for k, n in zip(keys, per["n_games"].to_list())}
+
+    def contrasts(k: int, ncol: int) -> np.ndarray:
+        L = np.zeros((len(keys), ncol))
+        for r_, key in enumerate(keys):
+            if key != ref:
+                L[r_, k + ix[key]] += 1.0
+            for h in others:
+                L[r_, k + ix[h]] -= w[h]
+        return L
+
+    coef, enc, _prob, c_rob, _eta = _fit(gf, D, np.full(len(others), 10.0), contrasts)
+    k = enc.k
+    b = {ref: 0.0, **{key: float(coef[k + ix[key]]) for key in others}}
+    mean_b = sum(w[key] * b[key] for key in keys)
+    n_two_plus_splash = int(
+        decks.filter(
+            (pl.col("_mk").str.len_chars() == 2)
+            & (pl.col("sf_grp") == "splash_fixed")
+        ).height
+    )
+    n_tri_fixed = int(
+        decks.filter(
+            (pl.col("_mk").str.len_chars() == 3)
+            & (pl.col("sf_grp") == "splash_fixed")
+        ).height
+    )
+    by_key: dict[str, dict] = {}
+    for r_, key in enumerate(keys):
+        nd = int(per["n_decks"][r_])
+        ng = int(per["n_games"][r_])
+        eff = PT * (b[key] - mean_b)
+        se = PT * float(c_rob[r_])
+        z = eff / se if se > 0 else None
+        row = dict(
+            key=key,
+            label=SPLASH_FIXED_LABELS.get(key, group_label(key)),
+            share=nd / n_decks,
+            n_decks=nd,
+            n_games=ng,
+            mean_fixers=float(per["mean_fixers"][r_]),
+            effect_pp=eff,
+            se_pp=se,
+            z=z,
+            badge=badge_of(z),
+            range=range_text(eff, se),
+            hidden=nd < MIN_PAIR_DECKS,
+        )
+        if key == "splash_fixed":
+            row["n_two_plus_splash"] = n_two_plus_splash
+            row["n_tri_fixed"] = n_tri_fixed
+        by_key[key] = row
+    ordered = [by_key[k_] for k_ in SPLASH_FIXED_ORDER if k_ in by_key] + [v for k_, v in by_key.items() if k_ not in SPLASH_FIXED_ORDER]
+    sec["rows"] = ordered
+    sec["summary"] = by_key.get("splash_fixed")
+    sec["text"] = splash_fixed_text(ordered)
+    return sec
+
+
+def pairs_section(g: pl.DataFrame, *, max_triads: int = TOP_TRIADS_MAX, min_triad_games: int = MIN_TRIAD_GAMES,
+                  deck_fixers: pl.DataFrame | None = None) -> dict:
+    g = g.with_columns(pl.col("main_colors").map_elements(color_group, return_dtype=pl.String).alias("raw_grp"),
                        (pl.col("splash_colors").str.len_chars() > 0).alias("splash"))
-    g = g.filter(pl.col("grp").is_not_null())
+    g = g.filter(pl.col("raw_grp").is_not_null())
     n_games = g.height
+    decks_raw = g.group_by("draft_id", "deck_key").agg(pl.col("raw_grp").first(), pl.col("splash").first(), pl.len().alias("games"))
+    tri_cand = (decks_raw.filter(pl.col("raw_grp").str.len_chars() == 3)
+                .group_by("raw_grp")
+                .agg(pl.len().alias("n_decks"), pl.col("games").sum().alias("n_games"))
+                .filter((pl.col("n_decks") >= MIN_PAIR_DECKS) & (pl.col("n_games") >= min_triad_games))
+                .sort(["n_games", "n_decks", "raw_grp"], descending=[True, True, False]))
+    kept_triads = tri_cand["raw_grp"].to_list()[:max_triads]
+    kept_set = set(kept_triads)
+    g = g.with_columns(
+        pl.when((pl.col("raw_grp").str.len_chars() == 3) & (~pl.col("raw_grp").is_in(kept_triads)))
+        .then(pl.lit("other"))
+        .otherwise(pl.col("raw_grp"))
+        .alias("grp")
+    )
     decks = g.group_by("draft_id", "deck_key").agg(pl.col("grp").first(), pl.col("splash").first(), pl.len().alias("games"))
     n_decks = decks.height
     per = decks.group_by("grp").agg(pl.len().alias("n_decks"), pl.col("splash").mean().alias("splash_share"), pl.col("games").sum().alias("n_games"))
     per = per.sort("n_decks", descending=True)
-    sec: dict = dict(n_decks=n_decks, n_games=n_games, min_decks=MIN_PAIR_DECKS, rows=[], splash=None)
+    sec: dict = dict(n_decks=n_decks, n_games=n_games, min_decks=MIN_PAIR_DECKS, rows=[], triads=[], splash=None, splash_fixed=None)
     if n_games < 500 or per.height < 2:
         sec["too_few"] = True
         return sec
@@ -290,14 +527,19 @@ def pairs_section(g: pl.DataFrame) -> dict:
         eff = PT * (b[key] - mean_b)
         se = PT * float(c_rob[r_])
         z = eff / se if se > 0 else None
-        rows.append(dict(key=key, label=group_label(key), colors=key if len(key) == 2 else "", share=nd / n_decks, n_decks=nd,
+        kind = "pair" if len(key) == 2 else "triad" if len(key) == 3 else key
+        rows.append(dict(key=key, kind=kind, label=group_label(key), colors=key if len(key) in (2, 3) else "", share=nd / n_decks, n_decks=nd,
                          n_games=int(per["n_games"][r_]), splash_share=float(per["splash_share"][r_]),
                          effect_pp=eff, se_pp=se, z=z, badge=badge_of(z), range=range_text(eff, se), hidden=nd < MIN_PAIR_DECKS))
     sec["rows"] = rows
+    by_key = {r["key"]: r for r in rows}
+    sec["triads"] = [by_key[t] for t in kept_triads if t in by_key]
     seff, sse = PT * float(coef[-1]), PT * float(c_rob[len(keys)])
     sz = seff / sse if sse > 0 else None
     sec["splash"] = dict(share=float(decks["splash"].mean()), n_decks=int(decks["splash"].sum()), effect_pp=seff, se_pp=sse, z=sz,
                          badge=badge_of(sz), range=range_text(seff, sse))
+    if deck_fixers is not None:
+        sec["splash_fixed"] = splash_fixed_section(g, deck_fixers)
     return sec
 
 
@@ -318,9 +560,11 @@ def pairs_text(sec: dict) -> list[str]:
         out.append("No color pair clearly beats the others once pilot skill is taken into account.")
     sp_ = sec.get("splash")
     if sp_:
-        pay = ("pays off" if sp_["effect_pp"] > 0 else "costs") if sp_["badge"] != "weak" else "makes no clear difference"
-        tail = f": {signed(sp_['effect_pp'])} points" if sp_["badge"] != "weak" else ""
-        out.append(f"{sp_['share'] * 100:.0f}% of decks splash a third color; splashing {pay}{tail}.")
+        if sp_["badge"] != "weak":
+            rel = "above" if sp_["effect_pp"] > 0 else "below"
+            out.append(f"{sp_['share'] * 100:.0f}% of decks splash a third color; decks that splash score {abs(sp_['effect_pp']):.1f} points {rel} non-splashing decks.")
+        else:
+            out.append(f"{sp_['share'] * 100:.0f}% of decks splash a third color; splashing makes no clear difference.")
     return out
 
 
@@ -592,7 +836,9 @@ def compute_report(set_code: str, fmt: str, model=None, progress: Progress | Non
     out: dict = dict(version=REPORT_VERSION, set_code=set_code, fmt=fmt, built_at=model.meta.get("built_at"), stamp=model_stamp(model),
                      computed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"), notes=dict(BUILDER_USES))
     if g.height < 300:
-        out.update(glance=dict(n_games=g.height, n_decks=0), pairs=dict(rows=[], too_few=True), cards=dict(underrated=[], overrated=[], traps=[], top={}),
+        out.update(glance=dict(n_games=g.height, n_decks=0), pairs=dict(rows=[], triads=[], splash_fixed=None, too_few=True),
+                   triads=dict(rows=[], other=None, min_decks=MIN_PAIR_DECKS, min_games=MIN_TRIAD_GAMES, splash_fixed=None, note=BUILDER_USES["pairs"]),
+                   cards=dict(underrated=[], overrated=[], traps=[], top={}),
                    archetypes=dict(pairs=[]), shape=dict(rows=[], metrics=[]), pair_details=dict(rows=[]), evolution=dict(too_few=True),
                    compare=None, data_notes={},
                    too_few=True, seconds=time.time() - t0)
@@ -601,8 +847,17 @@ def compute_report(set_code: str, fmt: str, model=None, progress: Progress | Non
     out["glance"] = glance_section(g, pools_n)
     out["glance"]["text"] = glance_text(out["glance"], fmt)
     prog(0.35, "Color pairs (adjusted for pilot skill)")
-    out["pairs"] = pairs_section(g)
+    deck_fix = deck_fixer_counts(set_code, g.select("deck_key").unique(), model.cards)
+    out["pairs"] = pairs_section(g, deck_fixers=deck_fix)
     out["pairs"]["text"] = pairs_text(out["pairs"])
+    out["triads"] = dict(
+        rows=out["pairs"].get("triads", []),
+        other=next((r for r in out["pairs"].get("rows", []) if r["key"] == "other"), None),
+        min_decks=MIN_PAIR_DECKS,
+        min_games=MIN_TRIAD_GAMES,
+        splash_fixed=out["pairs"].get("splash_fixed"),
+        note=BUILDER_USES["pairs"],
+    )
     prog(0.5, "Cards players misjudge")
     other = "bo3" if fmt == "bo1" else "bo1"
     g_other = load_games(set_code, other) if other in model.formats else None
@@ -697,6 +952,14 @@ def summary_text(rep: dict) -> str:
         L.append(f"  {r['label']:30s} {r['share'] * 100:5.1f}% of decks  {signed(r['effect_pp'], 2):>6s}  [{r['badge']}]  splash {r['splash_share'] * 100:3.0f}%")
     for t in pr.get("text", []):
         L.append("  - " + t)
+    sf = pr.get("splash_fixed") or (rep.get("triads") or {}).get("splash_fixed") or {}
+    sf_rows = [r for r in sf.get("rows", []) if not r.get("hidden")]
+    if sf_rows:
+        L.append("Splashes & fixed 3-color decks (skill-adjusted, points of game win rate vs an average deck):")
+        for r in sf_rows:
+            L.append(f"  {r['label']:44s} {r['share'] * 100:5.1f}% of decks  {signed(r['effect_pp'], 2):>6s}  [{r['badge']}]  ({r['n_games']} games)")
+        for t in sf.get("text", []):
+            L.append("  - " + t)
     L.append("  [" + rep["notes"]["pairs"] + "]")
     cs = rep.get("cards") or {}
     L.append(f"Cards ({cs.get('n_shown', 0)} of {cs.get('n_cards', 0)} have enough data: >= {cs.get('min_eligible')} decks and >= {cs.get('min_exposure')} card-games):")

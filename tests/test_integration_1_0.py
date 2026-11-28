@@ -1,0 +1,99 @@
+"""Integration checks for `gemini-1.0`: GUI-thread safety and unified Report tab section order."""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+def _wait_until(qapp, pred, timeout: float = 10.0, what: str = "condition"):
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        qapp.processEvents()
+        if pred():
+            qapp.processEvents()
+            return
+        time.sleep(0.005)
+    raise AssertionError(f"timeout waiting for {what}")
+
+
+def test_report_tab_never_computes_on_gui_thread_and_orders_sealed_before_draft(monkeypatch):
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if os.path.isdir(r"C:\Windows\Fonts"):
+        os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
+    os.environ["SEALED_LAB_FAKE_API"] = "1"
+    os.environ["SEALED_LAB_FAKE_DELAY"] = "0.002"
+    cfg = tempfile.mkdtemp(prefix="sealed_lab_int_cfg_")
+    monkeypatch.setenv("SEALED_LAB_SETTINGS", os.path.join(cfg, "settings.ini"))
+
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    from sealed_lab.gui import fake_api, workers
+    from sealed_lab.gui.report_tab import ReportTab
+    from sealed_lab.gui.widgets import apply_theme, new_settings
+
+    monkeypatch.setattr(workers, "_closing", False)
+    app = QApplication.instance() or QApplication([])
+    apply_theme(app, "light")
+    fake_api.reset()
+    new_settings().clear()
+
+    rt = ReportTab(fake_api)
+    try:
+        rt.show()
+        rt.refresh_sets(fake_api.list_sets())
+        rt.select_set("TST")
+        _wait_until(app, lambda: rt.current is not None and not rt.task.running, what="TST report")
+
+        # 1) Limited Lab: the Report shows the Sealed sections in Sealed mode and the Drafting ones in Draft mode, notes last in both
+        sealed_keys = ["summary", "glance", "pairs", "cards", "archetypes", "archetype_wins", "shape", "splash_economics", "mulligans", "evolution", "compare"]
+        draft_keys = ["draft_sleepers", "commitment", "draft_ranks"]
+        keys = list(rt._secs.keys())
+        for k in sealed_keys + ["notes"]:
+            assert k in keys, f"missing section {k} in {keys}"
+        assert not set(draft_keys) & set(keys) and keys[-1] == "notes", f"bad Sealed page: {keys}"
+        for r in range(rt.nav.count()):                                   # nav short names stay concise
+            assert len(rt.nav.item(r).text()) <= 18, rt.nav.item(r).text()
+        rt.set_mode("draft")
+        keys = list(rt._secs.keys())
+        assert keys[-1] == "notes" and set(keys[:-1]) == set(draft_keys), f"bad Draft page: {keys}"
+        for r in range(rt.nav.count()):
+            assert len(rt.nav.item(r).text()) <= 18, rt.nav.item(r).text()
+        rt.set_mode("sealed")
+
+        # 2) Verify rendering with missing per-section caches NEVER calls API on the GUI thread
+        for fn_name in ("mulligan_summary", "splash_economics", "archetype_wins", "draft_sleepers", "color_commitment", "draft_rank_picks"):
+            monkeypatch.setattr(
+                fake_api,
+                fn_name,
+                lambda *a, _n=fn_name, **k: pytest.fail(f"{_n} must never be called on the GUI thread"),
+            )
+        rt.mulligans.clear()
+        rt.splash_econ.clear()
+        rt.arch_wins.clear()
+        rt.draft_sleepers.clear()
+        rt.commitments.clear()
+        rt.draft_ranks.clear()
+        for mode, sec_keys in (("sealed", ("mulligans", "splash_economics", "archetype_wins")),
+                               ("draft", ("draft_sleepers", "commitment", "draft_ranks"))):
+            rt.set_mode(mode)
+            rt.render()
+            app.processEvents()
+            for sec_key in sec_keys:
+                sec = rt._secs[sec_key]
+                txt = " ".join(lab.text() for lab in sec.findChildren(QLabel)).lower()
+                assert "not ready yet" in txt, (sec_key, txt)
+    finally:
+        rt.wait(3000)
+        rt.close()
+        app.processEvents()
+        monkeypatch.setattr(workers, "_closing", False)

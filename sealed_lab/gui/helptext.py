@@ -505,17 +505,23 @@ FORMAT_SEALED_BO3_LABEL = "Sealed (Bo3) — Traditional Sealed: best-of-three, s
 FORMAT_DRAFT_BO1_LABEL = "Draft (Bo1) — Premier Draft: single games, no sideboarding"
 FORMAT_DRAFT_BO3_LABEL = "Draft (Bo3) — Traditional Draft: best-of-three, sideboard between games"
 FORMAT_LABELS = {"bo1": FORMAT_BO1_LABEL, "bo3": FORMAT_BO3_LABEL, "dbo1": FORMAT_DRAFT_BO1_LABEL, "dbo3": FORMAT_DRAFT_BO3_LABEL}
+# Draft mode for a set without draft models: the Sealed rows build the draft pool with the Sealed model of the same queue
+FORMAT_LABELS_DRAFT_FALLBACK = {"bo1": "Bo1 — Premier Draft, scored with the Sealed Bo1 model",
+                                "bo3": "Bo3 — Traditional Draft, scored with the Sealed Bo3 model",
+                                "dbo1": FORMAT_DRAFT_BO1_LABEL, "dbo3": FORMAT_DRAFT_BO3_LABEL}
 FORMAT_LABELS_WITH_DRAFT = {"bo1": FORMAT_SEALED_BO1_LABEL, "bo3": FORMAT_SEALED_BO3_LABEL, "dbo1": FORMAT_DRAFT_BO1_LABEL,
                             "dbo3": FORMAT_DRAFT_BO3_LABEL}
 
 DRAFT_FORMATS_NOTE = ("Draft (Bo1 / Bo3) models are fitted on 17Lands' Premier Draft and Traditional Draft games, to build and score decks "
-                      "from a draft pool.  They are separate from the Sealed models; the Report tab, the cheat sheet and the export stay "
+                      "from a draft pool.  They are separate from the Sealed models; the cheat sheet and the export stay "
                       "Sealed-only, and sideboard / play-draw advice is not available for draft in this version.")
+
+DRAFT_FALLBACK_NOTE = ("No draft models for this set yet: built with the Sealed model. Turn on \"Also build draft models\" in Sets and calculate.")
 
 DRAFT_OPTION_LABEL = "Also build draft models"
 DRAFT_OPTION_TIP = tip(
     "Also build draft models",
-    "Fits extra models on the 17Lands Premier Draft and Traditional Draft games so the Deck builder can build draft pools.  "
+    "Fits extra models on the 17Lands Premier Draft and Traditional Draft games so the Deck Builder can build draft pools.  "
     "The calculation takes longer.  Sealed results do not change.")
 
 FORMAT_HELP = tip(

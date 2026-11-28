@@ -139,9 +139,9 @@ def test_backend_selection():
 
 
 def test_window_structure(win):
-    assert win.windowTitle() == "sealed_lab"
+    assert win.windowTitle() == "Limited Lab"
     assert (win.width(), win.height()) == (1400, 900)
-    assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == ["Sets", "Deck builder", "Report", "Deck search"]     # the Deck score tab is merged; the written report and the analysis are one tab
+    assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == ["Sets", "Report", "Deck Builder", "Draft Assistant", "Deck Search", "My Events"]
     from sealed_lab.attribution import DATASETS_URL, LICENSE_URL
     credit = win.tabs.cornerWidget(Qt.Corner.TopRightCorner)                # 17Lands credit, visible at the top level
     assert credit is win.credit and credit.isVisible() and credit.openExternalLinks()
@@ -971,7 +971,7 @@ def test_pool_build_holds_back_the_same_sets_calculation(win, monkeypatch):
     select_set(win, "TST")
     win.sets_tab.calc_btn.click()
     assert win.sets_tab.running is None and win.sets_tab.queued() == ["TST"]            # waits for the deck builder
-    assert "Waiting for the deck builder" in win.sets_tab.progress_label.text()
+    assert "Waiting for the Deck Builder" in win.sets_tab.progress_label.text()
     wait_until(lambda: win.sets_tab.running == "TST", 30, "calculation starts after the build")
     wait_until(lambda: idle(win), 30, "done")
 
@@ -1355,7 +1355,7 @@ def test_screenshots_sets_tab(win):
 
 def test_report_tab_renders_and_switches_format(win):
     rt = win.report_tab
-    assert win.tabs.tabText(2) == "Report" and win.tabs.widget(2) is rt
+    assert win.tabs.tabText(1) == "Report" and win.tabs.widget(1) is rt
     win.tabs.setCurrentWidget(rt)
     wait_until(lambda: rt.current is not None and not rt.task.running, what="report")
     assert rt.set_code() == "TST" and rt.current["set_code"] == "TST" and rt.fmt() == rt.current["fmt"]
@@ -1501,7 +1501,7 @@ def test_deck_builder_shows_deck_and_rest_of_pool(win):
     build(win)
     pt = win.pool_tab
     res = pt.result
-    assert len(pt.builders) == 3 and pt.tabs.widget(0).tabText(0) == "Deck builder"
+    assert len(pt.builders) == 3 and pt.tabs.widget(0).tabText(0) == "Deck Builder"
     b = pt.builders[0]
     n_deck = sum(c.count for c in res.decks[0].cards)
     assert sum(b.deck.values()) == n_deck == len(b.deck_pile.ids) == 40
@@ -2406,7 +2406,7 @@ def section_top(rt, key):
 
 
 def test_one_report_tab_with_the_summary_as_first_section(win):
-    assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == ["Sets", "Deck builder", "Report", "Deck search"]
+    assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == ["Sets", "Report", "Deck Builder", "Draft Assistant", "Deck Search", "My Events"]
     assert not hasattr(win, "written_tab")
     rt = report_ready(win)
     codes = lambda c: [c.itemData(i) for i in range(c.count())]
@@ -3141,8 +3141,9 @@ def test_cheat_sheet_button_needs_a_report_of_one_set(win):
 
 # --------------------------------------------------------------------------- draft mode (draft formats of the Deck builder)
 
-def enable_draft(win: MainWindow, code: str = "TST", calc: bool = True) -> None:
-    """Switch "Also build draft models" on in the set's panel (and calculate, which builds the fake draft formats)."""
+def enable_draft(win: MainWindow, code: str = "TST", calc: bool = True, draft_mode: bool = True) -> None:
+    """Switch "Also build draft models" on in the set's panel (and calculate, which builds the fake draft formats); the window goes to
+    Draft mode (the Deck Builder shows the draft formats there only) unless `draft_mode` is False."""
     select_set(win, code)
     cb = win.sets_tab.panel.draft_cb
     wait_until(lambda: win.sets_tab.panel.draft_box.isVisibleTo(win.sets_tab.panel) and idle(win), what="the draft option in the panel")
@@ -3152,6 +3153,8 @@ def enable_draft(win: MainWindow, code: str = "TST", calc: bool = True) -> None:
         win.sets_tab.calc_btn.click()
         wait_until(lambda: idle(win) and "dbo1" in fake_api.set_status(code).formats, what="calculate with draft models")
         wait_until(lambda: "dbo1" in win.pool_tab.statuses[code].formats, what="pool tab status")
+    if draft_mode:
+        win.set_mode("draft")
 
 
 def test_draft_option_in_the_set_panel_roundtrips_marks_the_set_pending_and_reaches_the_calculation(win):
@@ -3186,11 +3189,15 @@ def test_deck_builder_lists_draft_formats_only_when_the_model_has_them(win):
     paste(win, fake_api.sample_pool_text())
     assert not pt.fmt_rows["dbo1"].isVisibleTo(pt) and not pt.fmt_rows["dbo3"].isVisibleTo(pt)
     assert pt.fmt_labels["bo1"].text() == "Bo1 — Arena Sealed: single games, no sideboarding"           # today's labels
-    enable_draft(win)
+    enable_draft(win, draft_mode=False)
+    assert not pt.fmt_rows["dbo1"].isVisibleTo(pt) and pt.fmt_rows["bo1"].isVisibleTo(pt)              # Sealed mode: only the Sealed rows
+    win.set_mode("draft")
     assert pt.fmt_rows["dbo1"].isVisibleTo(pt) and pt.fmt_rows["dbo3"].isVisibleTo(pt)
+    assert not pt.fmt_rows["bo1"].isVisibleTo(pt) and not pt.fmt_rows["bo3"].isVisibleTo(pt)
+    win.set_mode("sealed")
     assert pt.fmt_labels["dbo1"].text().startswith("Draft (Bo1)") and pt.fmt_labels["dbo3"].text().startswith("Draft (Bo3)")
     assert pt.fmt_labels["bo1"].text().startswith("Sealed (Bo1)") and pt.fmt_labels["bo3"].text().startswith("Sealed (Bo3)")
-    assert pt.fmt() in ("bo1", "bo3")                                                  # the preselection stays Sealed
+    assert pt.fmt() in ("bo1", "bo3")                                                  # the preselection stays Sealed (Sealed mode)
 
 
 def test_a_draft_deck_says_draft_everywhere_and_degrades_clearly(win):
@@ -3210,6 +3217,7 @@ def test_a_draft_deck_says_draft_everywhere_and_degrades_clearly(win):
             assert b.plan_box.isVisibleTo(b) and "Sealed (Bo3) only" in b.plan_note.text()      # sideboard advice: Sealed only
         else:
             assert not b.plan_box.isVisibleTo(b)
+    win.set_mode("sealed")
     build(win, fmt="bo1")
     assert pt.views[0].m_game.caption.text() == "Game win rate (avg pilot)"             # Sealed captions are unchanged
 
@@ -3263,11 +3271,11 @@ def test_arena_import_of_a_draft_course_preselects_the_draft_format(win):
         assert "draft models are not built for TST" in pt.import_msg.text()
         assert pt.fmt() in ("bo1", "bo3")
         pt.text.clear()
-        enable_draft(win)
+        enable_draft(win, draft_mode=False)                                              # (the import of a draft pool switches the window to Draft)
         pt.import_btn.click()
         wait_until(lambda: not pt.import_task.running and pt.text.toPlainText() != "", what="import")
         wait_until(lambda: pt.set_code == "TST" and pt.fmt() == "dbo1", what="Draft (Bo1) preselected")
-        assert "Draft (Bo1) selected" in pt.import_msg.text()
+        assert "Draft (Bo1) selected" in pt.import_msg.text() and win.mode() == "draft"
         fake_api.arena_log_mode = "draft_trad"
         pt.import_btn.click()
         wait_until(lambda: not pt.import_task.running and pt.fmt() == "dbo3", what="Draft (Bo3) preselected")

@@ -55,6 +55,11 @@ _RANGE_IN_TEXT = re.compile(r"range\s+([+\-\u2212\u2013]?\d+(?:\.\d+)?)\s+to\s+(
 _COUNT_NOUN = re.compile(r"^\s*(?:lands?|creatures?|decks?|games?|turns?|copies|cards?|pools?|two-drops?|mulligans?|sets?)\b", re.I)
 _COMPARES = re.compile(r"^\s*(?:points?\b|percentage\b|(?:more|less|higher|lower|better|worse|fewer|greater|bigger|larger|smaller)\b)", re.I)
 _POINTS_AFTER = re.compile(r"\s*(?:percentage\s+)?points?\b", re.I)
+_INTERP_START = re.compile(r"^Interpretation\s*:", re.I)
+_INTERP_CAUSAL = re.compile(
+    r"\b(?:because|so it wins|so they win|which is why|that is why|that's why|therefore|causes?|caused by|drives?|proves?|explains? why)\b",
+    re.I,
+)
 
 
 def split_sentences(text: str) -> list[tuple[int, str]]:
@@ -188,6 +193,10 @@ def check(text: str, facts: dict, check_length: bool = False) -> list[str]:
         ids = tags_of(s)
         body = plain(s).strip()
         shown = (body[:90] + "...") if len(body) > 90 else body
+        if _INTERP_START.match(body):
+            cm = _INTERP_CAUSAL.search(body)
+            if cm:
+                problems.append(f"line {n}: causal wording '{cm.group(0)}' is forbidden in an Interpretation sentence: {shown}")
         unknown = [i for i in ids if i not in claims and i not in noclear]
         for i in unknown:
             problems.append(f"line {n}: unknown fact id {i}: {shown}")

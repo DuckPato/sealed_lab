@@ -1,0 +1,1800 @@
+"""Live draft pick helper from MTG Arena's Player.log.
+
+Reads the current active draft pack and already-picked cards from Arena's `Player.log`
+(human Premier/Traditional draft `Draft.Notify` + `EventPlayerDraftMakePick` /
+`Draft.MakeHumanDraftPick`, and Quick/Bot draft `DraftPack` / `DraftStatus`), and
+ranks the pack purely by plain model card value (`beta_<fmt> * 24.75`) and transparent
+color fit with your picks so far.
+
+Honesty constraint: this module does NOT apply any unvalidated mispricing override or
+learned pick-order policy. Every ranked payload includes `DISCLAIMER`.
+"""
+from __future__ import annotations
+
+import codecs
+import copy
+import json
+import logging
+import math
+import re
+import threading
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterator
+
+from sealed_lab import config
+from sealed_lab.deck import arena as arena_mod
+from sealed_lab.deck import arenalog
+from sealed_lab.deck.names import NameIndex
+
+log = logging.getLogger(__name__)
+
+PP_SCALE = 24.75
+LOW_DATA_EXPOSURE = 2000.0
+COLORS = "WUBRG"
+COLOR_NAMES = {"W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green"}
+MIN_COLORED_PICKS = 3
+MIN_COMPLETED_POOL = 40
+COMPLETE_DRAFT_PICKS = 42
+
+DISCLAIMER = (
+    "Ranked by plain model card value and color fit with your picks so far. "
+    "This is not a validated pick-order policy."
+)
+PICK_REVIEW_NOTE = (
+    "Compares each pick against plain model card value plus color fit with earlier picks, "
+    "not a validated pick policy — a lower-ranked pick may be a deliberate color, curve, or synergy choice."
+)
+UI_SHORT_NOTE = "Plain card value + color fit only — not a validated draft recommendation rule."
+
+DRAFT_EVENT_RE = re.compile(r"draft", re.IGNORECASE)
+_EXTRA_NOT_SETS = {"bot", "two", "pick", "pod", "pvp", "mtga", "hum"}
+
+_DRAFT_SCAN_KEYS = (
+    "PackCards",
+    "packCards",
+    "DraftPack",
+    "draftPack",
+    "DraftStatus",
+    "PickedCards",
+    "pickedCards",
+    "SelfPack",
+    "SelfPick",
+    "DraftId",
+    "draftId",
+    "GrpIds",
+    "GrpId",
+    "grpIds",
+    "grpId",
+    "CardId",
+    "cardId",
+    "InternalEventName",
+    "EventName",
+    "eventName",
+    "CardPool",
+    "Courses",
+    "Course",
+    "CourseDeck",
+    "EventPlayerDraftMakePick",
+    "MakeHumanDraftPick",
+)
+
+_PICK_PREFIX_RE = re.compile(
+    r"EventPlayerDraftMakePick|MakeHumanDraftPick|BotDraft_DraftPick|Draft\.MakePick",
+    re.IGNORECASE,
+)
+_NOTIFY_PREFIX_RE = re.compile(r"Draft\.Notify|BotDraft", re.IGNORECASE)
+_COMPLETE_STATUS_RE = re.compile(r"complete|finished|ended", re.IGNORECASE)
+
+
+@dataclass
+class LiveDraftState:
+    """Latest draft state parsed from an MTG Arena `Player.log`."""
+
+    event_name: str = ""
+    set_code: str | None = None
+    draft_id: str = ""
+    pack_number: int = 0
+    pick_number: int = 0
+    pack_grp_ids: list[int] = field(default_factory=list)
+    picked_grp_ids: list[int] = field(default_factory=list)
+    completed: bool = False
+    timestamp: str = ""
+    source: str = ""
+    detailed_logs: bool | None = None
+    kind: str = ""  # "human" | "bot" | ""
+
+
+# =============================================================================================
+# Arena Player.log live draft parser
+# =============================================================================================
+
+def _extract_event_set(event_name: str) -> str | None:
+    """Extract a 3-4 letter set code from an Arena draft event name such as `PremierDraft_SOS_20260625`."""
+    if not event_name:
+        return None
+    sc = arenalog.event_set(event_name)
+    if sc is not None:
+        return sc
+    # Fallback when the set is brand-new or not yet in known_set_codes()
+    for part in re.split(r"[_\-\s]+", event_name):
+        low = part.lower()
+        if (
+            re.fullmatch(r"[A-Za-z0-9]{3,4}", part)
+            and not arenalog.SEALED_RE.search(part)
+            and low not in arenalog._NOT_SETS
+            and low not in _EXTRA_NOT_SETS
+            and not arenalog._NOT_SET_RE.fullmatch(part)
+        ):
+            return part.upper()
+    return None
+
+
+def _parse_grp_ids(val: Any) -> list[int]:
+    """Parse Arena grpIds from a comma-separated string, list of ints/strings, or single int/string."""
+    if val is None:
+        return []
+    out: list[int] = []
+    if isinstance(val, int) and not isinstance(val, bool):
+        return [int(val)]
+    if isinstance(val, str):
+        for tok in re.split(r"[\s,;]+", val.strip()):
+            if tok and tok.lstrip("-").isdigit():
+                n = int(tok)
+                if n > 0:
+                    out.append(n)
+        return out
+    if isinstance(val, (list, tuple)):
+        for item in val:
+            if isinstance(item, int) and not isinstance(item, bool) and item > 0:
+                out.append(int(item))
+            elif isinstance(item, str) and item.strip().isdigit():
+                n = int(item.strip())
+                if n > 0:
+                    out.append(n)
+    return out
+
+
+def _as_int(val: Any) -> int | None:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        return int(val)
+    if isinstance(val, str) and val.strip().lstrip("-").isdigit():
+        return int(val.strip())
+    return None
+
+
+def _unwrap_doc(doc: dict, depth: int = 0) -> list[dict]:
+    """Return `doc` plus any nested dict or JSON-encoded string in common Arena wrapper fields."""
+    out = [doc]
+    if depth >= 3:
+        return out
+    for key in ("request", "Request", "payload", "Payload", "params", "Params", "ModulePayload"):
+        sub = doc.get(key)
+        if isinstance(sub, dict):
+            out.extend(_unwrap_doc(sub, depth + 1))
+        elif isinstance(sub, str) and "{" in sub:
+            s = sub.strip()
+            if s.startswith("{"):
+                try:
+                    parsed = json.loads(s)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    out.extend(_unwrap_doc(parsed, depth + 1))
+    return out
+
+
+_ENTRY_START_RE = re.compile(
+    r"^\s*(?:\[UnityCrossThreadLogger\]|<==|==>|\[[A-Za-z]+\]\s*(?:\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})"
+    r"|(?:\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})[T ]?\d{1,2}:\d{2})"
+)
+
+
+def _starts_log_entry(line: str) -> bool:
+    """True when `line` begins a new Arena log entry (so a multi-line JSON block being gathered ended before it)."""
+    return bool(_ENTRY_START_RE.match(line))
+
+
+def _iter_draft_docs(
+    lines: list[str],
+    *,
+    start_idx: int = 0,
+    last_ts: str = "",
+    prev_nonempty: str = "",
+    allow_incomplete: bool = False,
+) -> tuple[list[tuple[int, str, dict, str]], str, str, list[str]]:
+    """Scan `lines` for draft-relevant JSON documents in log order.
+
+    Returns `(docs, last_ts, prev_nonempty, pending_lines)` where `docs` is a list of
+    `(line_idx, prefix, json_doc, ts_str)` and `pending_lines` holds any incomplete trailing
+    multi-line JSON block when `allow_incomplete=True`.
+    """
+    dec = json.JSONDecoder()
+    docs: list[tuple[int, str, dict, str]] = []
+    pending: list[str] = []
+    i, n = 0, len(lines)
+    while i < n:
+        line = lines[i]
+        j = line.find("{")
+        ts = arenalog._line_ts(line if j < 0 else line[:j])
+        if ts:
+            last_ts = ts
+        if j < 0:
+            if line.strip():
+                prev_nonempty = line.strip()
+            i += 1
+            continue
+        prefix = line[:j].strip() or prev_nonempty
+        text = line[j:]
+        used = 1
+        obj = None
+        if any(k in text for k in _DRAFT_SCAN_KEYS) or _PICK_PREFIX_RE.search(prefix) or _NOTIFY_PREFIX_RE.search(prefix):
+            try:
+                obj, _ = dec.raw_decode(text)
+            except ValueError:
+                obj = None
+        if (
+            obj is None
+            and text.rstrip().endswith(("{", "[", ","))
+            and (
+                _PICK_PREFIX_RE.search(prefix)
+                or _NOTIFY_PREFIX_RE.search(prefix)
+                or any(k in lines[m] for m in range(i, min(n, i + 10)) for k in _DRAFT_SCAN_KEYS)
+            )
+        ):
+            buf = [text]
+            depth = text.count("{") - text.count("}")
+            k = 1
+            while depth > 0 and k < arenalog.MAX_JSON_LINES and i + k < n:
+                if _starts_log_entry(lines[i + k]):
+                    break                                   # an unclosed block ends where the next log entry starts
+                buf.append(lines[i + k])
+                depth += lines[i + k].count("{") - lines[i + k].count("}")
+                k += 1
+            if depth > 0 and i + k == n and allow_incomplete and k < arenalog.MAX_JSON_LINES:
+                pending = lines[i:]
+                break
+            try:
+                obj, _ = dec.raw_decode("\n".join(buf))
+                used = k
+            except ValueError:
+                obj = None
+        if isinstance(obj, dict):
+            docs.append((start_idx + i, prefix, obj, last_ts))
+        if line.strip():
+            prev_nonempty = line.strip()
+        i += used
+    return docs, last_ts, prev_nonempty, pending
+
+
+@dataclass
+class _DraftSession:
+    draft_id: str = ""
+    event_name: str = ""
+    kind: str = ""
+    pack_number: int = 0
+    pick_number: int = 0
+    pack_grp_ids: list[int] = field(default_factory=list)
+    bot_picked: list[int] | None = None
+    human_picks: dict[tuple[int, int], list[int]] = field(default_factory=dict)
+    human_pick_order: list[tuple[int, int]] = field(default_factory=list)
+    zero_based: bool | None = None
+    completed: bool = False
+    timestamp: str = ""
+    last_order: int = -1
+    last_kind: str = ""  # "pack" | "pick" | "course"
+    pick_records: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
+    pick_order: list[tuple[int, int]] = field(default_factory=list)
+    last_open_slot: tuple[int, int] | None = None
+
+    def _ensure_slot(self, slot: tuple[int, int]) -> dict[str, Any]:
+        rec = self.pick_records.get(slot)
+        if rec is None:
+            rec = {
+                "pack": int(slot[0]),
+                "pick": int(slot[1]),
+                "pack_cards": [],
+                "picked": None,
+                "picked_all": [],
+                "time": "",
+            }
+            self.pick_records[slot] = rec
+            self.pick_order.append(slot)
+        return rec
+
+    def record_pack(self, slot: tuple[int, int], pack_ids: list[int], ts_iso: str = "") -> None:
+        if slot[0] <= 0 or slot[1] <= 0:
+            return
+        rec = self._ensure_slot(slot)
+        if pack_ids:
+            rec["pack_cards"] = list(pack_ids)
+        if ts_iso and not rec["time"]:
+            rec["time"] = ts_iso
+        self.last_open_slot = slot
+
+    def record_pick_choice(self, slot: tuple[int, int], grp_ids: int | list[int] | None, ts_iso: str = "") -> None:
+        if slot[0] <= 0 or slot[1] <= 0:
+            return
+        rec = self._ensure_slot(slot)
+        if isinstance(grp_ids, int) and not isinstance(grp_ids, bool):
+            ids = [int(grp_ids)]
+        elif isinstance(grp_ids, (list, tuple)):
+            ids = [int(x) for x in grp_ids]
+        else:
+            ids = []
+        if ids:
+            rec["picked"] = ids[0]
+            rec["picked_all"] = list(ids)
+        if ts_iso:
+            rec["time"] = ts_iso
+        if self.last_open_slot == slot and ids:
+            self.last_open_slot = None
+
+    def record_human_pick(self, slot: tuple[int, int], grp_ids: list[int], ts_iso: str = "") -> None:
+        if not grp_ids:
+            return
+        if slot not in self.human_picks:
+            self.human_pick_order.append(slot)
+        self.human_picks[slot] = list(grp_ids)
+        self.record_pick_choice(slot, grp_ids, ts_iso=ts_iso)
+
+    def ordered_pick_records(self) -> list[dict[str, Any]]:
+        slots = sorted(self.pick_records.keys())
+        return [
+            {
+                "pack": int(self.pick_records[sl]["pack"]),
+                "pick": int(self.pick_records[sl]["pick"]),
+                "pack_cards": list(self.pick_records[sl]["pack_cards"]),
+                "picked": int(self.pick_records[sl]["picked"]) if self.pick_records[sl]["picked"] is not None else None,
+                "picked_all": list(self.pick_records[sl].get("picked_all") or []),
+                "time": str(self.pick_records[sl]["time"] or ""),
+            }
+            for sl in slots
+        ]
+
+    def all_picked(self) -> list[int]:
+        if self.bot_picked is not None:
+            return list(self.bot_picked)
+        out: list[int] = []
+        for slot in self.human_pick_order:
+            out.extend(self.human_picks.get(slot, []))
+        return out
+
+
+def _peek_normalized_pack_pick(
+    raw_pack: int | None,
+    raw_pick: int | None,
+    session: _DraftSession,
+    is_self_fields: bool,
+    is_bot: bool,
+    n_picked: int,
+) -> tuple[int, int] | None:
+    """Compute 1-based `(pack, pick)` without mutating `session.zero_based`."""
+    if raw_pack is None and raw_pick is None:
+        return None
+    p = raw_pack if raw_pack is not None else 0
+    k = raw_pick if raw_pick is not None else 0
+    if is_self_fields:
+        return max(1, p) if p > 0 else p + 1, max(1, k) if k > 0 else k + 1
+    if session.zero_based is True or p == 0 or k == 0:
+        return p + 1, k + 1
+    if session.zero_based is False:
+        return p, k
+    if is_bot and 1 <= p <= 2 and n_picked >= 12 * p:
+        return p + 1, k + 1
+    return p, k
+
+
+def _normalize_pack_pick(raw_pack: int | None, raw_pick: int | None, session: _DraftSession,
+                         is_self_fields: bool, is_bot: bool, n_picked: int) -> tuple[int, int]:
+    """Normalize 0-based or 1-based pack/pick numbers to 1-based `(pack_number, pick_number)`."""
+    p = raw_pack if raw_pack is not None else 0
+    k = raw_pick if raw_pick is not None else 0
+    if is_self_fields:
+        return max(1, p) if p > 0 else p + 1, max(1, k) if k > 0 else k + 1
+    if p == 0 or k == 0:
+        session.zero_based = True
+    if session.zero_based is True:
+        return p + 1, k + 1
+    if session.zero_based is False:
+        return p, k
+    # Ambiguous first sighting where both p >= 1 and k >= 1:
+    # In Quick/Bot draft, PickedCards length reveals whether PackNumber is 0-based (e.g. PackNumber=1 with 14 picks -> Pack 2).
+    if is_bot and p >= 1 and p <= 2 and n_picked >= 12 * p:
+        session.zero_based = True
+        return p + 1, k + 1
+    session.zero_based = False
+    return p, k
+
+
+def _infer_set_from_cached_ids(grp_ids: list[int]) -> str | None:
+    """Infer set code from locally cached `APP_HOME/images/<SET>/arena_ids.json` files (offline, zero network)."""
+    want = set(grp_ids)
+    if not want:
+        return None
+    img_root = config.app_home() / "images"
+    if not img_root.is_dir():
+        return None
+    best_code: str | None = None
+    best_hits = 0
+    try:
+        entries = sorted(img_root.iterdir())
+    except OSError:
+        return None
+    for sub in entries:
+        if not sub.is_dir():
+            continue
+        code = config.valid_set_code(sub.name)
+        if code is None:
+            continue
+        known = arenalog.load_ids(code)
+        if not known:
+            continue
+        hits = sum(1 for gid in want if gid in known)
+        if hits > best_hits:
+            best_hits = hits
+            best_code = code
+    min_req = 1 if len(want) == 1 else max(2, len(want) // 3)
+    return best_code if best_hits >= min_req else None
+
+
+def _deck_card_count(course: dict) -> int:
+    deck = course.get("CourseDeck") or {}
+    tot = 0
+    for sec in ("MainDeck", "Sideboard"):
+        for item in deck.get(sec) or []:
+            if isinstance(item, dict):
+                q = _as_int(item.get("quantity"))
+                if q and q > 0:
+                    tot += q
+    return tot
+
+
+@dataclass
+class _IncrementalParserState:
+    """Incremental parser state stored alongside the log tail cache so polls only parse new chunks."""
+
+    sessions: list[_DraftSession] = field(default_factory=list)
+    by_draft_id: dict[str, _DraftSession] = field(default_factory=dict)
+    draft_id_to_event: dict[str, str] = field(default_factory=dict)
+    last_draft_event: str = ""
+    line_idx: int = 0
+    last_ts: str = ""
+    prev_nonempty: str = ""
+    pending_lines: list[str] = field(default_factory=list)
+
+
+def _feed_draft_lines(
+    pstate: _IncrementalParserState,
+    lines: list[str],
+    *,
+    ref: datetime | None = None,
+    allow_incomplete: bool = False,
+) -> None:
+    """Feed new log lines into `pstate` in place (single shared parser for full and incremental reads)."""
+    if pstate.pending_lines:
+        combined = pstate.pending_lines + lines
+        start_idx = pstate.line_idx - len(pstate.pending_lines)
+        pstate.pending_lines = []
+    else:
+        combined = lines
+        start_idx = pstate.line_idx
+    if not combined:
+        return
+
+    docs, last_ts, prev_nonempty, pending = _iter_draft_docs(
+        combined,
+        start_idx=start_idx,
+        last_ts=pstate.last_ts,
+        prev_nonempty=pstate.prev_nonempty,
+        allow_incomplete=allow_incomplete,
+    )
+    pstate.line_idx = start_idx + len(combined)
+    pstate.last_ts = last_ts
+    pstate.prev_nonempty = prev_nonempty
+    pstate.pending_lines = pending
+
+    sessions = pstate.sessions
+    by_draft_id = pstate.by_draft_id
+    draft_id_to_event = pstate.draft_id_to_event
+
+    def get_session(
+        draft_id: str,
+        event_name: str,
+        kind: str,
+        raw_pack: int | None,
+        raw_pick: int | None,
+        is_new_pack: bool,
+        *,
+        is_self_fields: bool = False,
+        picked_ids: list[int] | None = None,
+    ) -> _DraftSession:
+        if draft_id and draft_id in by_draft_id:
+            s = by_draft_id[draft_id]
+            if event_name and not s.event_name:
+                s.event_name = event_name
+            return s
+        if not draft_id and sessions:
+            cur = sessions[-1]
+            same_event = (not event_name) or (not cur.event_name) or (event_name == cur.event_name)
+            same_kind = (not kind) or (not cur.kind) or (kind == cur.kind)
+            restarted = False
+            if kind == "bot" and cur.kind == "bot" and picked_ids is not None:
+                prev_len = len(cur.bot_picked) if cur.bot_picked is not None else len(cur.all_picked())
+                if len(picked_ids) < prev_len:
+                    restarted = True
+                elif len(picked_ids) == 0 and (prev_len > 0 or cur.completed or cur.pack_number > 1 or cur.pick_number > 1):
+                    restarted = True
+            elif is_new_pack:
+                n_prev = len(picked_ids) if picked_ids is not None else len(cur.all_picked())
+                norm = _peek_normalized_pack_pick(
+                    raw_pack,
+                    raw_pick,
+                    cur,
+                    is_self_fields=is_self_fields,
+                    is_bot=(kind == "bot"),
+                    n_picked=n_prev,
+                )
+                if norm == (1, 1) and (cur.completed or cur.pack_number > 1 or cur.pick_number > 1):
+                    restarted = True
+            if same_event and same_kind and not restarted:
+                if event_name and not cur.event_name:
+                    cur.event_name = event_name
+                return cur
+        s = _DraftSession(draft_id=draft_id, event_name=event_name, kind=kind)
+        sessions.append(s)
+        if draft_id:
+            by_draft_id[draft_id] = s
+        return s
+
+    for line_idx, prefix, root_doc, ts_raw in docs:
+        ts_iso = arenalog._parse_ts(ts_raw, ref) if ts_raw else ""
+        unwrapped = _unwrap_doc(root_doc)
+
+        # 1) Track draft event names & Course / CardPool completion signals
+        # (Skip registering draft_id_to_event from bare MakePick messages so unknown-DraftId picks don't self-register.)
+        is_pick_line_pre = bool(_PICK_PREFIX_RE.search(prefix))
+        doc_event = ""
+        doc_draft_id = ""
+        for d in unwrapped:
+            ev = d.get("InternalEventName") or d.get("EventName") or d.get("eventName")
+            if isinstance(ev, str) and DRAFT_EVENT_RE.search(ev):
+                doc_event = ev
+                if not is_pick_line_pre:
+                    pstate.last_draft_event = ev
+            did = d.get("DraftId") or d.get("draftId") or d.get("CourseId") or d.get("courseId")
+            if isinstance(did, str) and did:
+                doc_draft_id = did
+        if doc_draft_id and doc_event and not is_pick_line_pre:
+            draft_id_to_event[doc_draft_id] = doc_event
+            if doc_draft_id in by_draft_id and not by_draft_id[doc_draft_id].event_name:
+                by_draft_id[doc_draft_id].event_name = doc_event
+
+        for course in arenalog._courses_in(root_doc):
+            ev = str(course.get("InternalEventName") or "")
+            if not DRAFT_EVENT_RE.search(ev):
+                continue
+            pstate.last_draft_event = ev
+            for sub in _unwrap_doc(course):
+                did = sub.get("DraftId") or sub.get("draftId") or sub.get("CourseId") or sub.get("courseId")
+                if isinstance(did, str) and did:
+                    draft_id_to_event[did] = ev
+                    if did in by_draft_id and not by_draft_id[did].event_name:
+                        by_draft_id[did].event_name = ev
+            pool_ids = arenalog._pool_ids(course)
+            deck_n = _deck_card_count(course)
+            done = arenalog._is_completed(course) or len(pool_ids) >= MIN_COMPLETED_POOL or deck_n >= MIN_COMPLETED_POOL
+            if done and sessions:
+                c_set = _extract_event_set(ev)
+                for s in reversed(sessions):
+                    s_set = _extract_event_set(s.event_name)
+                    if (s.event_name and s.event_name == ev) or (c_set and s_set == c_set) or not s.event_name:
+                        if line_idx >= s.last_order:
+                            s.completed = True
+                            if not s.event_name:
+                                s.event_name = ev
+                            if pool_ids and len(pool_ids) > len(s.all_picked()):
+                                s.bot_picked = list(pool_ids)
+                        break
+
+        # 2) Human / Premier / Traditional Draft pack: Draft.Notify / PackCards
+        handled_pack = False
+        for d in unwrapped:
+            if "PackCards" in d or "packCards" in d:
+                pack_raw = d.get("PackCards") if "PackCards" in d else d.get("packCards")
+                pack_ids = _parse_grp_ids(pack_raw)
+                did = str(d.get("DraftId") or d.get("draftId") or doc_draft_id or "")
+                ev = str(
+                    d.get("EventName")
+                    or d.get("InternalEventName")
+                    or d.get("eventName")
+                    or doc_event
+                    or draft_id_to_event.get(did)
+                    or pstate.last_draft_event
+                    or ""
+                )
+                is_self = any(k in d for k in ("SelfPack", "SelfPick", "selfPack", "selfPick"))
+                rp = _as_int(
+                    d.get("SelfPack")
+                    if "SelfPack" in d
+                    else d.get("selfPack")
+                    if "selfPack" in d
+                    else d.get("PackNumber")
+                    if "PackNumber" in d
+                    else d.get("packNumber")
+                )
+                rk = _as_int(
+                    d.get("SelfPick")
+                    if "SelfPick" in d
+                    else d.get("selfPick")
+                    if "selfPick" in d
+                    else d.get("PickNumber")
+                    if "PickNumber" in d
+                    else d.get("pickNumber")
+                )
+                s = get_session(did, ev, "human", rp, rk, is_new_pack=True, is_self_fields=is_self)
+                pnum, knum = _normalize_pack_pick(rp, rk, s, is_self_fields=is_self, is_bot=False, n_picked=len(s.all_picked()))
+                s.pack_number = pnum
+                s.pick_number = knum
+                s.pack_grp_ids = pack_ids
+                s.record_pack((pnum, knum), pack_ids, ts_iso=ts_iso)
+                s.completed = False
+                s.last_order = line_idx
+                s.last_kind = "pack"
+                if ts_iso:
+                    s.timestamp = ts_iso
+                handled_pack = True
+                break
+        if handled_pack:
+            continue
+
+        # 3) Quick / Bot Draft pack: DraftPack / DraftStatus
+        for d in unwrapped:
+            if "DraftPack" in d or "draftPack" in d or ("DraftStatus" in d and ("PickedCards" in d or "pickedCards" in d)):
+                pack_raw = d.get("DraftPack") if "DraftPack" in d else d.get("draftPack")
+                pack_ids = _parse_grp_ids(pack_raw)
+                picked_raw = d.get("PickedCards") if "PickedCards" in d else d.get("pickedCards")
+                picked_ids = _parse_grp_ids(picked_raw) if picked_raw is not None else None
+                status = str(d.get("DraftStatus") or "")
+                did = str(d.get("DraftId") or d.get("draftId") or doc_draft_id or "")
+                ev = str(
+                    d.get("EventName")
+                    or d.get("InternalEventName")
+                    or d.get("eventName")
+                    or doc_event
+                    or draft_id_to_event.get(did)
+                    or pstate.last_draft_event
+                    or ""
+                )
+                rp = _as_int(d.get("PackNumber") if "PackNumber" in d else d.get("packNumber"))
+                rk = _as_int(d.get("PickNumber") if "PickNumber" in d else d.get("pickNumber"))
+                s = get_session(did, ev, "bot", rp, rk, is_new_pack=bool(pack_ids), picked_ids=picked_ids)
+                prev_bot = list(s.bot_picked) if s.bot_picked is not None else []
+                n_prev = len(picked_ids) if picked_ids is not None else len(s.all_picked())
+                # If PickedCards grew by 1 (multiset difference) since the last open pack and no explicit pick line
+                # was logged, infer the chosen card for the previous open pack slot (verifying it was in the open pack).
+                if picked_ids is not None and s.last_open_slot is not None:
+                    prev_rec = s.pick_records.get(s.last_open_slot)
+                    if prev_rec is not None and prev_rec["picked"] is None:
+                        added = list((Counter(picked_ids) - Counter(prev_bot)).elements())
+                        if len(added) == 1:
+                            cand = int(added[0])
+                            if not prev_rec["pack_cards"] or cand in prev_rec["pack_cards"]:
+                                s.record_pick_choice(s.last_open_slot, [cand], ts_iso=ts_iso)
+                if rp is not None or rk is not None:
+                    pnum, knum = _normalize_pack_pick(rp, rk, s, is_self_fields=False, is_bot=True, n_picked=n_prev)
+                    s.pack_number = pnum
+                    s.pick_number = knum
+                    if pack_ids:
+                        s.record_pack((pnum, knum), pack_ids, ts_iso=ts_iso)
+                if picked_ids is not None:
+                    s.bot_picked = picked_ids
+                if pack_ids or not _COMPLETE_STATUS_RE.search(status):
+                    s.pack_grp_ids = pack_ids
+                s.completed = bool(_COMPLETE_STATUS_RE.search(status)) or (not pack_ids and len(s.all_picked()) >= MIN_COMPLETED_POOL)
+                s.last_order = line_idx
+                s.last_kind = "pack"
+                if ts_iso:
+                    s.timestamp = ts_iso
+                handled_pack = True
+                break
+        if handled_pack:
+            continue
+
+        # 4) Human / Bot MakePick messages
+        is_pick_line = bool(_PICK_PREFIX_RE.search(prefix))
+        for d in unwrapped:
+            has_pick_key = any(k in d for k in ("GrpIds", "GrpId", "grpIds", "grpId")) or (
+                is_pick_line and any(k in d for k in ("CardId", "cardId"))
+            )
+            if not has_pick_key:
+                continue
+            pick_ids = (
+                _parse_grp_ids(d.get("GrpIds"))
+                or _parse_grp_ids(d.get("grpIds"))
+                or _parse_grp_ids(d.get("GrpId"))
+                or _parse_grp_ids(d.get("grpId"))
+                or _parse_grp_ids(d.get("CardId"))
+                or _parse_grp_ids(d.get("cardId"))
+            )
+            if not pick_ids:
+                continue
+            did = str(d.get("DraftId") or d.get("draftId") or doc_draft_id or "")
+            ev = str(
+                d.get("EventName")
+                or d.get("InternalEventName")
+                or d.get("eventName")
+                or doc_event
+                or draft_id_to_event.get(did)
+                or pstate.last_draft_event
+                or ""
+            )
+            rp = _as_int(d.get("Pack") if "Pack" in d else d.get("PackNumber") if "PackNumber" in d else d.get("pack"))
+            rk = _as_int(d.get("Pick") if "Pick" in d else d.get("PickNumber") if "PickNumber" in d else d.get("pick"))
+            if did:
+                s = by_draft_id.get(did)
+                if s is None:
+                    if sessions and not sessions[-1].draft_id:
+                        cur = sessions[-1]
+                        same_event = (not ev) or (not cur.event_name) or (ev == cur.event_name)
+                        if same_event:
+                            s = cur
+                            s.draft_id = did
+                            by_draft_id[did] = s
+                            if ev and not s.event_name:
+                                s.event_name = ev
+                    if s is None and did in draft_id_to_event:
+                        kind = "bot" if "BotDraft" in prefix else "human"
+                        s = get_session(did, ev, kind, rp, rk, is_new_pack=False)
+                    if s is None:
+                        continue  # drop pick with unknown DraftId (no phantom 1-pick draft)
+            else:
+                s = sessions[-1] if sessions else None
+                if s is None:
+                    continue
+            if rp is not None and rk is not None:
+                slot = _normalize_pack_pick(rp, rk, s, is_self_fields=False, is_bot=(s.kind == "bot"), n_picked=len(s.all_picked()))
+            else:
+                pnum = max(1, s.pack_number)
+                knum = max(1, s.pick_number)
+                existing = s.pick_records.get((pnum, knum))
+                if existing is not None and existing["picked"] is not None:
+                    knum += 1
+                    s.pack_number = pnum
+                    s.pick_number = knum
+                slot = (pnum, knum)
+            if s.bot_picked is not None:
+                # Quick/Bot draft manual pick before next DraftStatus arrives
+                s.bot_picked = list(s.bot_picked) + pick_ids
+                s.record_pick_choice(slot, pick_ids, ts_iso=ts_iso)
+            else:
+                s.record_human_pick(slot, pick_ids, ts_iso=ts_iso)
+            s.last_order = line_idx
+            s.last_kind = "pick"
+            if ts_iso:
+                s.timestamp = ts_iso
+            # Detect completion when picking the final card of Pack 3 or >= 42 total picks
+            total_picked = len(s.all_picked())
+            if (s.pack_number >= 3 and len(s.pack_grp_ids) == 1) or total_picked >= COMPLETE_DRAFT_PICKS:
+                s.completed = True
+            break
+
+
+def _parse_draft_sessions(text: str, ref: datetime | None = None) -> list[_DraftSession]:
+    """Single shared Arena Player.log draft parser used by both `parse_live_draft` and `draft_picks`."""
+    if not text:
+        return []
+    pstate = _IncrementalParserState()
+    _feed_draft_lines(pstate, text.splitlines(), ref=ref, allow_incomplete=False)
+    return pstate.sessions
+
+
+def _state_from_sessions(sessions: list[_DraftSession]) -> LiveDraftState | None:
+    if not sessions:
+        return None
+    latest = sessions[-1]
+    picked = latest.all_picked()
+    sc = _extract_event_set(latest.event_name)
+    if sc is None:
+        sc = _infer_set_from_cached_ids(latest.pack_grp_ids + picked)
+    return LiveDraftState(
+        event_name=latest.event_name,
+        set_code=sc,
+        draft_id=latest.draft_id,
+        pack_number=latest.pack_number,
+        pick_number=latest.pick_number,
+        pack_grp_ids=list(latest.pack_grp_ids),
+        picked_grp_ids=picked,
+        completed=latest.completed,
+        timestamp=latest.timestamp,
+        kind=latest.kind,
+    )
+
+
+def parse_live_draft(text: str, ref: datetime | None = None) -> LiveDraftState | None:
+    """Parse the latest draft state (current pack + picks so far) from Arena `Player.log` text.
+
+    Returns `None` if no live draft pack message is present in `text`.
+    """
+    return _state_from_sessions(_parse_draft_sessions(text, ref=ref))
+
+
+def draft_picks(text: str, ref: datetime | None = None) -> list[dict[str, Any]]:
+    """Extract pick-by-pick histories for every draft found in Arena `Player.log` text (finished or not).
+
+    Uses the same `_parse_draft_sessions` parser as `parse_live_draft`.
+    Each returned dict has:
+      - `event`: InternalEventName (str)
+      - `set`: 3–4 letter set code (str | None)
+      - `draft_id`: Arena draft or course id if present, else None
+      - `picks`: list in 1-based `(pack, pick)` order of
+        `{"pack": int, "pick": int, "pack_cards": [grpId, ...], "picked": grpId | None, "time": iso}`
+    """
+    sessions = _parse_draft_sessions(text, ref=ref)
+    out: list[dict[str, Any]] = []
+    for s in sessions:
+        recs = s.ordered_pick_records()
+        all_ids: list[int] = []
+        for r in recs:
+            all_ids.extend(r["pack_cards"])
+            if r["picked"] is not None:
+                all_ids.append(r["picked"])
+        sc = _extract_event_set(s.event_name)
+        if sc is None:
+            sc = _infer_set_from_cached_ids(all_ids)
+        out.append(
+            {
+                "event": s.event_name,
+                "set": sc,
+                "draft_id": s.draft_id if s.draft_id else None,
+                "picks": recs,
+            }
+        )
+    return out
+
+
+_TAIL_LOCK = threading.RLock()
+_TAIL_CACHE: dict[Path, dict[str, Any]] = {}
+_SESSION_UNKNOWN_IDS: set[tuple[str, int]] = set()
+_HEAD_CHECK_BYTES = 4096
+
+
+def reset_tail_cache() -> None:
+    """Clear the incremental log-tail buffer and session unknown-id cache (mainly for tests)."""
+    with _TAIL_LOCK:
+        _TAIL_CACHE.clear()
+        _SESSION_UNKNOWN_IDS.clear()
+
+
+def _split_complete_lines(buf: str) -> tuple[list[str], str]:
+    """Split `buf` into complete newline-terminated lines plus any trailing partial line."""
+    nl = buf.rfind("\n")
+    if nl < 0:
+        return [], buf
+    return buf[: nl + 1].splitlines(), buf[nl + 1 :]
+
+
+def _read_and_update_tail(
+    path: Path,
+    *,
+    max_bytes: int = arenalog.MAX_LOG_READ_BYTES,
+) -> tuple[dict[str, Any], datetime, int]:
+    """Read only bytes appended since the previous poll of `path` and advance its incremental parser.
+
+    Verifies inode, size, and the first 4 KB of the file so in-place truncation followed by growth
+    triggers a full bounded re-read. Uses an incremental UTF-8 decoder so multi-byte characters split
+    across chunk boundaries are never corrupted.
+    """
+    resolved = path.resolve()
+    st = resolved.stat()
+    size = int(st.st_size)
+    ino = int(getattr(st, "st_ino", 0) or 0)
+    mtime_ns = int(getattr(st, "st_mtime_ns", 0) or 0)
+    mtime = datetime.fromtimestamp(st.st_mtime)
+
+    with _TAIL_LOCK:
+        entry = _TAIL_CACHE.get(resolved)
+        if entry is not None and entry["max_bytes"] == max_bytes and size >= entry["offset"] and (
+            entry["ino"] == 0 or ino == 0 or entry["ino"] == ino
+        ):
+            with resolved.open("rb") as fh:
+                head_now = fh.read(_HEAD_CHECK_BYTES)
+                prev_head: bytes = entry["head"]
+                head_ok = head_now[: len(prev_head)] == prev_head
+                if head_ok:
+                    delta_len = size - entry["offset"]
+                    if delta_len == 0 and mtime_ns == entry["mtime_ns"]:
+                        return entry, mtime, 0
+                    if delta_len == 0:
+                        entry["mtime_ns"] = mtime_ns
+                        return entry, mtime, 0
+                    if len(prev_head) < _HEAD_CHECK_BYTES and len(head_now) > len(prev_head):
+                        entry["head"] = head_now
+                    read_from = entry["offset"] if delta_len <= max_bytes else max(0, size - max_bytes)
+                    fh.seek(read_from)
+                    raw = fh.read(size - read_from)
+                    if read_from == entry["offset"]:
+                        chunk = entry["decoder"].decode(raw, final=False)
+                        complete_lines, partial = _split_complete_lines(entry["partial_line"] + chunk)
+                        entry["partial_line"] = partial
+                        if complete_lines:
+                            _feed_draft_lines(entry["parser"], complete_lines, ref=mtime, allow_incomplete=True)
+                    else:
+                        # Huge burst exceeded max_bytes: reset decoder & parser on the fresh tail slice
+                        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                        chunk = decoder.decode(raw, final=False)
+                        nl = chunk.find("\n")
+                        fresh = chunk[nl + 1 :] if nl >= 0 else chunk
+                        pstate = _IncrementalParserState()
+                        complete_lines, partial = _split_complete_lines(fresh)
+                        if complete_lines:
+                            _feed_draft_lines(pstate, complete_lines, ref=mtime, allow_incomplete=True)
+                        entry["decoder"] = decoder
+                        entry["parser"] = pstate
+                        entry["partial_line"] = partial
+                    detailed = entry["detailed"]
+                    if detailed is None and entry["offset"] < arenalog.LOG_HEAD_BYTES:
+                        # Only the head of the file matters for the Detailed Logs header: keep just that, not the tail.
+                        head_text = (entry["head_text"] + chunk)[: arenalog.LOG_HEAD_BYTES] if read_from == entry["offset"] else ""
+                        detailed = arenalog.detailed_logs_state(head_text)
+                        entry["head_text"] = head_text if detailed is None and len(head_text) < arenalog.LOG_HEAD_BYTES else ""
+                    entry["offset"] = size
+                    entry["ino"] = ino
+                    entry["mtime_ns"] = mtime_ns
+                    entry["detailed"] = detailed
+                    return entry, mtime, len(raw)
+
+        # First read, file shrank/rotated, or head bytes mismatched: full bounded read + fresh parser
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        with resolved.open("rb") as fh:
+            head_raw = fh.read(arenalog.LOG_HEAD_BYTES)
+            head_check = head_raw[:_HEAD_CHECK_BYTES]
+            if size <= max_bytes:
+                rest = fh.read(max(0, size - len(head_raw)))
+                raw = head_raw + rest
+                text = decoder.decode(raw, final=False)
+                head_text = text[: arenalog.LOG_HEAD_BYTES]
+                bytes_read = len(raw)
+            else:
+                fh.seek(max(0, size - max_bytes))
+                raw = fh.read(max_bytes)
+                chunk = decoder.decode(raw, final=False)
+                nl = chunk.find("\n")
+                text = chunk[nl + 1 :] if nl >= 0 else chunk
+                head_text = head_raw.decode("utf-8", errors="replace")
+                bytes_read = len(raw) + len(head_raw)
+        detailed = arenalog.detailed_logs_state(head_text)
+        pstate = _IncrementalParserState()
+        complete_lines, partial = _split_complete_lines(text)
+        if complete_lines:
+            _feed_draft_lines(pstate, complete_lines, ref=mtime, allow_incomplete=True)
+        entry = {
+            "offset": size,
+            "ino": ino,
+            "mtime_ns": mtime_ns,
+            "head": head_check,
+            "max_bytes": max_bytes,
+            "head_text": head_text if detailed is None and len(head_text) < arenalog.LOG_HEAD_BYTES else "",
+            "detailed": detailed,
+            "decoder": decoder,
+            "parser": pstate,
+            "partial_line": partial,
+        }
+        _TAIL_CACHE[resolved] = entry
+        return entry, mtime, bytes_read
+
+
+def _read_log_incremental(
+    path: Path,
+    *,
+    max_bytes: int = arenalog.MAX_LOG_READ_BYTES,
+) -> tuple[bool | None, datetime, int]:
+    """Read only bytes appended since the previous poll of `path` (resetting if truncated/rotated).
+
+    Returns `(detailed_logs_state, mtime, bytes_read)`; the parsed state lives in the tail cache entry (no text is kept).
+    """
+    entry, mtime, bytes_read = _read_and_update_tail(path, max_bytes=max_bytes)
+    return entry["detailed"], mtime, bytes_read
+
+
+def _parse_tail_state(
+    path: Path,
+    *,
+    max_bytes: int = arenalog.MAX_LOG_READ_BYTES,
+) -> tuple[LiveDraftState | None, bool | None, datetime, int]:
+    """Incrementally read `path` and return `(LiveDraftState | None, detailed, mtime, bytes_read)`
+    without re-parsing earlier chunks of the log."""
+    detailed, mtime, bytes_read = _read_log_incremental(path, max_bytes=max_bytes)
+    resolved = path.resolve()
+    with _TAIL_LOCK:
+        entry = _TAIL_CACHE.get(resolved)
+        if entry is None:                    # cache cleared by another thread between the read and here: next poll re-reads
+            return None, detailed, mtime, bytes_read
+        pstate: _IncrementalParserState = entry["parser"]
+        partial: str = entry["partial_line"]
+        if partial.strip():
+            # Non-mutating parse of a trailing partial line (no trailing newline yet)
+            snap = copy.deepcopy(pstate)
+            _feed_draft_lines(snap, [partial], ref=mtime, allow_incomplete=False)
+            state = _state_from_sessions(snap.sessions)
+        else:
+            state = _state_from_sessions(pstate.sessions)
+    return state, detailed, mtime, bytes_read
+
+
+def _resolve_log_path(log_path: str | Path | None) -> Path | None:
+    if log_path is None:
+        return arenalog.find_log()
+    p = Path(log_path)
+    if p.is_dir():
+        return arenalog.find_log(p)
+    return p if p.is_file() else None
+
+
+def read_live_draft(log_path: str | Path | None = None, *, max_bytes: int = arenalog.MAX_LOG_READ_BYTES) -> LiveDraftState | None:
+    """Read and parse the latest live draft state from Arena's `Player.log` (incremental tail-capped read).
+
+    Returns `None` when the log file is missing, unreadable, or contains no draft messages.
+    """
+    path = _resolve_log_path(log_path)
+    if path is None:
+        return None
+    try:
+        state, detailed, _mtime, _nbytes = _parse_tail_state(path, max_bytes=max_bytes)
+    except OSError as exc:
+        log.info("cannot read Arena log (%s: %s)", type(exc).__name__, exc.strerror or "read error")
+        return None
+    if state is None:
+        return None
+    state.source = path.name
+    state.detailed_logs = detailed
+    return state
+
+
+def live_draft_state(log_path: str | Path | None = None, *, offline: bool = False, http=None) -> dict[str, Any]:
+    """Read the Arena log incrementally and resolve pack & picked grpIds to card names.
+
+    Resolving unknown Arena card ids may query Scryfall over the network and update `arena_ids.json`;
+    ids that were genuinely looked up and not found are cached for the session so subsequent polls skip
+    the network (while still checking local caches and Arena's local card database).
+    """
+    path = _resolve_log_path(log_path)
+    if path is None:
+        return {
+            "available": False,
+            "reason": "Arena log not found. Start Arena once with Detailed Logs (Plugin Support) enabled (Options > Account).",
+            "source": "",
+            "detailed_logs": None,
+            "event_name": "",
+            "set_code": None,
+            "draft_id": "",
+            "pack_number": 0,
+            "pick_number": 0,
+            "pack_grp_ids": [],
+            "pack_cards": [],
+            "picked_grp_ids": [],
+            "picked_cards": [],
+            "unknown_ids": [],
+            "completed": False,
+            "timestamp": "",
+            "warnings": [],
+        }
+    try:
+        state, detailed, _mtime, _nbytes = _parse_tail_state(path, max_bytes=arenalog.MAX_LOG_READ_BYTES)
+    except OSError as exc:
+        err_msg = exc.strerror or type(exc).__name__
+        log.info("cannot read Arena log (%s: %s)", type(exc).__name__, err_msg)
+        return {
+            "available": False,
+            "reason": f"Arena log could not be read ({err_msg}).",
+            "source": path.name,
+            "detailed_logs": None,
+            "event_name": "",
+            "set_code": None,
+            "draft_id": "",
+            "pack_number": 0,
+            "pick_number": 0,
+            "pack_grp_ids": [],
+            "pack_cards": [],
+            "picked_grp_ids": [],
+            "picked_cards": [],
+            "unknown_ids": [],
+            "completed": False,
+            "timestamp": "",
+            "warnings": [],
+        }
+    if state is None:
+        if detailed is False:
+            reason = (
+                "Arena is not writing detailed logs. Enable Options > Account > "
+                "'Detailed Logs (Plugin Support)' in Arena and restart it."
+            )
+        else:
+            reason = "No active draft pack found in Player.log yet. Start or join a draft in Arena, or paste a pack manually."
+        return {
+            "available": False,
+            "reason": reason,
+            "source": path.name,
+            "detailed_logs": detailed,
+            "event_name": "",
+            "set_code": None,
+            "draft_id": "",
+            "pack_number": 0,
+            "pick_number": 0,
+            "pack_grp_ids": [],
+            "pack_cards": [],
+            "picked_grp_ids": [],
+            "picked_cards": [],
+            "unknown_ids": [],
+            "completed": False,
+            "timestamp": "",
+            "warnings": [],
+        }
+    all_ids = state.pack_grp_ids + state.picked_grp_ids
+    sc_key = (state.set_code or "").upper()
+
+    # Always check local per-set cache and Arena's local card database first, even for session-cached unknown ids.
+    known_local = arenalog.load_ids(sc_key) if sc_key else {}
+    id_names: dict[int, str] = {int(g): known_local[int(g)] for g in all_ids if int(g) in known_local}
+    missing_local = sorted({int(g) for g in all_ids if int(g) not in id_names})
+    if missing_local:
+        db_hits = arenalog.arena_db_names(missing_local)
+        if db_hits:
+            id_names.update(db_hits)
+            if sc_key:
+                merged = dict(known_local)
+                merged.update(db_hits)
+                arenalog.save_ids(sc_key, merged, searched=False)
+    if id_names:
+        with _TAIL_LOCK:
+            for g in id_names:
+                _SESSION_UNKNOWN_IDS.discard((sc_key, int(g)))
+
+    still_missing = [int(g) for g in all_ids if int(g) not in id_names]
+    with _TAIL_LOCK:
+        cached_unk = [g for g in still_missing if (sc_key, g) in _SESSION_UNKNOWN_IDS]
+        to_resolve = [g for g in still_missing if (sc_key, g) not in _SESSION_UNKNOWN_IDS]
+
+    unknown_new: list[int] = []
+    notes: list[str] = []
+    if to_resolve:
+        net_names, unknown_new, notes, retry_list = arenalog.resolve_ids(
+            to_resolve, state.set_code, offline=offline, http=http, return_retryable=True, skip_local_db=True
+        )
+        retryable = set(retry_list)
+        id_names.update(net_names)
+        if not offline and unknown_new:
+            definitive = [g for g in unknown_new if int(g) not in retryable]
+            if definitive:
+                with _TAIL_LOCK:
+                    for g in definitive:
+                        _SESSION_UNKNOWN_IDS.add((sc_key, int(g)))
+    unknown = sorted(set(unknown_new) | set(cached_unk))
+    pack_cards = [id_names.get(g, str(g)) for g in state.pack_grp_ids]
+    picked_cards = [id_names.get(g, str(g)) for g in state.picked_grp_ids]
+    warnings = list(notes)
+    if unknown:
+        warnings.append(
+            f"{len(unknown)} Arena card id(s) could not be translated to names: "
+            + ", ".join(str(x) for x in unknown[:8])
+            + ("..." if len(unknown) > 8 else "")
+        )
+    return {
+        "available": True,
+        "reason": "",
+        "source": path.name,
+        "detailed_logs": detailed,
+        "event_name": state.event_name,
+        "set_code": state.set_code,
+        "draft_id": state.draft_id,
+        "pack_number": state.pack_number,
+        "pick_number": state.pick_number,
+        "pack_grp_ids": list(state.pack_grp_ids),
+        "pack_cards": pack_cards,
+        "picked_grp_ids": list(state.picked_grp_ids),
+        "picked_cards": picked_cards,
+        "unknown_ids": unknown,
+        "completed": state.completed,
+        "timestamp": state.timestamp,
+        "warnings": warnings,
+    }
+
+
+# =============================================================================================
+# Safe plain value + color-fit ranker (NO unvalidated pick-order policy)
+# =============================================================================================
+
+def _clean_card_query(raw: str) -> str:
+    """Normalize a manual card line like '1 Lightning Strike (SOS) 12' or 'Lightning Strike' -> 'Lightning Strike'."""
+    s = raw.strip()
+    if not s:
+        return ""
+    parsed = arena_mod.card_name_of_line(s)
+    if parsed:
+        return parsed
+    return arena_mod.clean_card_name(s)
+
+
+def _card_pips(row: dict[str, Any]) -> dict[str, int]:
+    """Return {W/U/B/R/G: pip count} from a card row (falls back to 1 per color letter if pip_* columns absent)."""
+    pips: dict[str, int] = {}
+    has_pip_cols = any(f"pip_{c}" in row for c in COLORS)
+    cols = str(row.get("colors") or "")
+    for c in COLORS:
+        if has_pip_cols:
+            v = int(row.get(f"pip_{c}") or 0)
+        else:
+            v = 1 if c in cols else 0
+        if v > 0:
+            pips[c] = v
+    if not pips and cols:
+        for c in COLORS:
+            if c in cols:
+                pips[c] = 1
+    return pips
+
+
+def summarize_picked_colors(picked_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize W/U/B/R/G distribution and plain card values across already-picked cards.
+
+    Identifies top 2 colors once >= 3 colored picks exist.
+    """
+    counts = {c: 0 for c in COLORS}
+    pips = {c: 0 for c in COLORS}
+    val_sums = {c: 0.0 for c in COLORS}
+    val_cnts = {c: 0 for c in COLORS}
+    colorless_count = 0
+    colorless_val_sum = 0.0
+    land_count = 0
+    land_val_sum = 0.0
+    total_val_sum = 0.0
+    picked_cards: list[dict[str, Any]] = []
+    n_colored = 0
+    for row in picked_rows:
+        beta = row.get("beta")
+        vpp = (
+            round(float(beta) * PP_SCALE, 2)
+            if (beta is not None and math.isfinite(float(beta)))
+            else None
+        )
+        if vpp is not None:
+            total_val_sum += vpp
+        is_land = bool(row.get("is_land"))
+        cols_str = str(row.get("colors") or "")
+        picked_cards.append(
+            {
+                "name": str(row.get("name") or ""),
+                "colors": cols_str,
+                "is_land": is_land,
+                "mana_value": float(row.get("mana_value") or 0.0),
+                "rarity": str(row.get("rarity") or ""),
+                "value_pp": vpp,
+            }
+        )
+        if is_land:
+            land_count += 1
+            if vpp is not None:
+                land_val_sum += vpp
+            continue
+        card_cols = [c for c in COLORS if c in cols_str]
+        if not card_cols:
+            colorless_count += 1
+            if vpp is not None:
+                colorless_val_sum += vpp
+            continue
+        n_colored += 1
+        cpips = _card_pips(row)
+        for c in card_cols:
+            counts[c] += 1
+            pips[c] += max(1, cpips.get(c, 1))
+            if vpp is not None:
+                val_sums[c] += vpp
+                val_cnts[c] += 1
+    total_pips = sum(pips.values())
+    shares = {c: (pips[c] / total_pips if total_pips > 0 else 0.0) for c in COLORS}
+    values_pp = {c: round(val_sums[c], 2) for c in COLORS}
+    mean_values_pp = {c: (round(val_sums[c] / val_cnts[c], 2) if val_cnts[c] > 0 else None) for c in COLORS}
+    pool_open = n_colored < MIN_COLORED_PICKS
+    if pool_open:
+        top_colors: list[str] = []
+    else:
+        present = [c for c in COLORS if counts[c] > 0]
+        present.sort(key=lambda c: (-pips[c], -counts[c], COLORS.index(c)))
+        top_colors = present[:2]
+    if pool_open:
+        label = (
+            f"Open pool ({len(picked_rows)} pick{'s' if len(picked_rows) != 1 else ''}, "
+            f"{n_colored} colored — color fit activates at {MIN_COLORED_PICKS} colored picks)"
+        )
+    else:
+        names = " / ".join(COLOR_NAMES[c] for c in top_colors)
+        label = f"Top colors: {names} ({''.join(top_colors)})"
+    return {
+        "n_picked": len(picked_rows),
+        "n_colored": n_colored,
+        "counts": counts,
+        "pips": pips,
+        "shares": shares,
+        "values_pp": values_pp,
+        "mean_values_pp": mean_values_pp,
+        "colorless_count": colorless_count,
+        "colorless_value_pp": round(colorless_val_sum, 2),
+        "land_count": land_count,
+        "land_value_pp": round(land_val_sum, 2),
+        "total_value_pp": round(total_val_sum, 2),
+        "picked_cards": picked_cards,
+        "top_colors": top_colors,
+        "pool_open": pool_open,
+        "label": label,
+    }
+
+
+def classify_color_fit(row: dict[str, Any], pool_summary: dict[str, Any]) -> tuple[str, int, str]:
+    """Classify a pack card's color fit relative to `pool_summary`.
+
+    Returns `(label, fit_score, detail)`:
+      - `"Colorless / Land"` (score 3): land or colorless card; always fits.
+      - `"On-color"` (score 3): pool is open (< 3 colored picks) or all card colors are in `top_colors`.
+      - `"Partial / Splash"` (score 2): shares at least 1 color with `top_colors`, OR has a single off-color pip when only 1 top color is set.
+      - `"Off-color"` (score 1): none of the card's colors are in `top_colors`.
+    """
+    is_land = bool(row.get("is_land"))
+    card_cols = [c for c in COLORS if c in str(row.get("colors") or "")]
+    if is_land or not card_cols:
+        if is_land:
+            produces = str(row.get("produces") or "")
+            top = set(pool_summary["top_colors"])
+            hit = [c for c in COLORS if c in produces and c in top]
+            detail = f"Land producing {'/'.join(hit)}" if hit else "Land (fits any color pair)"
+        else:
+            detail = "Colorless spell (fits any color pair)"
+        return "Colorless / Land", 3, detail
+
+    if pool_summary["pool_open"]:
+        return "On-color", 3, "Early pick (< 3 colored picks so far — pool is still open)"
+
+    top_set = set(pool_summary["top_colors"])
+    card_set = set(card_cols)
+    if card_set <= top_set:
+        return "On-color", 3, f"Matches your top colors ({''.join(pool_summary['top_colors'])})"
+
+    shared = [c for c in card_cols if c in top_set]
+    off = [c for c in card_cols if c not in top_set]
+    cpips = _card_pips(row)
+    off_pips = sum(cpips.get(c, 1) for c in off)
+    if shared:
+        return (
+            "Partial / Splash",
+            2,
+            f"Shares {'/'.join(shared)} with {''.join(pool_summary['top_colors'])}; needs {off_pips} off-color pip(s) ({'/'.join(off)})",
+        )
+    detail = f"No colors in {''.join(pool_summary['top_colors'])}"
+    if len(off) == 1 and off_pips == 1:
+        detail += f" (single {COLOR_NAMES[off[0]]} pip)"
+    return "Off-color", 1, detail
+
+
+def _format_ci(lo: float | None, hi: float | None) -> str:
+    if lo is None or hi is None:
+        return "—"
+    return f"{lo:+.1f} to {hi:+.1f}"
+
+
+def rank_pack_from_rows(
+    set_code: str,
+    card_rows: list[dict[str, Any]],
+    pack_cards: list[str | int],
+    picked_cards: list[str | int] | None = None,
+    *,
+    fmt: str = "bo1",
+    sort: str = "value",
+    provisional: bool = False,
+    arena_ids: dict[int, str] | None = None,
+) -> dict[str, Any]:
+    """Pure, testable pack ranker over a list of per-card dicts (used by both the real model loader and `fake_api`)."""
+    import polars as pl
+
+    sc = set_code.upper()
+    sort_mode = sort if sort in ("value", "color_fit") else "value"
+    by_id: dict[int, dict[str, Any]] = {int(r["card_id"]): r for r in card_rows}
+    idx_df = pl.DataFrame(
+        {
+            "card_id": [int(r["card_id"]) for r in card_rows],
+            "name": [str(r["name"]) for r in card_rows],
+            "is_basic": [bool(r.get("is_basic")) for r in card_rows],
+        }
+    ) if card_rows else pl.DataFrame({"card_id": [], "name": [], "is_basic": []})
+    name_index = NameIndex(idx_df) if card_rows else None
+    aid_map = dict(arena_ids or {})
+
+    def resolve_item(item: str | int) -> tuple[dict[str, Any] | None, str]:
+        if isinstance(item, int) and not isinstance(item, bool):
+            # Prefer Arena grpId mapping when the integer is in arena_ids; else model card_id.
+            if item in aid_map and name_index is not None:
+                m = name_index.match(aid_map[item])
+                if m.ok and m.card_id in by_id:
+                    return by_id[m.card_id], str(by_id[m.card_id]["name"])
+            if item in by_id:
+                return by_id[item], str(by_id[item]["name"])
+            return None, aid_map.get(item, f"Arena #{item}")
+        raw = str(item or "").strip()
+        if not raw:
+            return None, ""
+        if raw.isdigit():
+            return resolve_item(int(raw))
+        q = _clean_card_query(raw)
+        if name_index is not None and q:
+            m = name_index.match(q)
+            if m.ok and m.card_id in by_id:
+                return by_id[m.card_id], str(by_id[m.card_id]["name"])
+        return None, q or raw
+
+    picked_rows: list[dict[str, Any]] = []
+    for item in picked_cards or []:
+        r, _nm = resolve_item(item)
+        if r is not None:
+            picked_rows.append(r)
+
+    pool_summary = summarize_picked_colors(picked_rows)
+
+    ranked: list[dict[str, Any]] = []
+    unmatched: list[str] = []
+    for item in pack_cards:
+        row, display_name = resolve_item(item)
+        if not display_name:
+            continue
+        if row is None:
+            unmatched.append(display_name)
+            ranked.append(
+                {
+                    "rank": 0,
+                    "card_id": None,
+                    "name": display_name,
+                    "colors": "",
+                    "mana_value": None,
+                    "rarity": "",
+                    "is_land": False,
+                    "value_pp": None,
+                    "se_pp": None,
+                    "ci_lo": None,
+                    "ci_hi": None,
+                    "ci_text": "—",
+                    "exposure": 0.0,
+                    "low_data": True,
+                    "color_fit": "Unknown",
+                    "fit_score": 0,
+                    "color_fit_detail": "Card not found in this set's model",
+                    "known": False,
+                }
+            )
+            continue
+
+        beta = row.get("beta")
+        se = row.get("se")
+        expo = float(row.get("exposure") or 0.0)
+        val_pp = float(beta) * PP_SCALE if (beta is not None and math.isfinite(float(beta))) else None
+        se_pp = float(se) * PP_SCALE if (se is not None and math.isfinite(float(se)) and float(se) >= 0.0) else None
+        ci_lo = (val_pp - 1.96 * se_pp) if (val_pp is not None and se_pp is not None) else None
+        ci_hi = (val_pp + 1.96 * se_pp) if (val_pp is not None and se_pp is not None) else None
+        low_data = bool(expo < LOW_DATA_EXPOSURE)
+        fit_label, fit_score, fit_detail = classify_color_fit(row, pool_summary)
+        ranked.append(
+            {
+                "rank": 0,
+                "card_id": int(row["card_id"]),
+                "name": str(row["name"]),
+                "colors": str(row.get("colors") or ""),
+                "mana_value": float(row.get("mana_value") or 0.0),
+                "rarity": str(row.get("rarity") or ""),
+                "is_land": bool(row.get("is_land")),
+                "value_pp": None if val_pp is None else round(val_pp, 2),
+                "se_pp": None if se_pp is None else round(se_pp, 2),
+                "ci_lo": None if ci_lo is None else round(ci_lo, 2),
+                "ci_hi": None if ci_hi is None else round(ci_hi, 2),
+                "ci_text": _format_ci(ci_lo, ci_hi),
+                "exposure": round(expo, 1),
+                "low_data": low_data,
+                "color_fit": fit_label,
+                "fit_score": fit_score,
+                "color_fit_detail": fit_detail,
+                "known": True,
+            }
+        )
+
+    def _sort_key(c: dict[str, Any]):
+        known = 1 if (c["known"] and c["value_pp"] is not None) else 0
+        val = float(c["value_pp"]) if c["value_pp"] is not None else -1e9
+        fit = int(c["fit_score"])
+        if sort_mode == "color_fit":
+            return (-known, -fit, -val, c["name"])
+        return (-known, -val, -fit, c["name"])
+
+    ranked.sort(key=_sort_key)
+    for i, c in enumerate(ranked, 1):
+        c["rank"] = i
+
+    return {
+        "set_code": sc,
+        "fmt": fmt,
+        "sort": sort_mode,
+        "provisional": bool(provisional),
+        "disclaimer": DISCLAIMER,
+        "pool_summary": pool_summary,
+        "cards": ranked,
+        "unmatched": unmatched,
+    }
+
+
+def _load_model_rows(set_code: str, fmt: str) -> tuple[str, list[dict[str, Any]], bool, dict[int, str]]:
+    """Read `model/cards.parquet`, `model/meta.json`, and local `arena_ids` read-only for `rank_pack` and `pick_review`."""
+    import polars as pl
+
+    sc = set_code.upper()
+    mdir = config.model_dir(sc)
+    cards_path = mdir / "cards.parquet"
+    meta_path = mdir / "meta.json"
+    if not cards_path.exists() or not meta_path.exists():
+        raise ValueError(f"Set {sc} has no calculated model yet. Calculate it on the Sets tab first.")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    formats = list(meta.get("formats") or [])
+    if fmt not in formats:
+        raise ValueError(f"Format {fmt!r} is not available for {sc} (available: {', '.join(formats) or 'none'}).")
+    df = pl.read_parquet(cards_path)
+    beta_col = f"beta_{fmt}"
+    se_col = f"se_{fmt}"
+    expo_col = f"exposure_{fmt}"
+    if beta_col not in df.columns:
+        raise ValueError(f"Model card table for {sc} is missing column {beta_col!r}.")
+
+    rows: list[dict[str, Any]] = []
+    for r in df.iter_rows(named=True):
+        entry: dict[str, Any] = {
+            "card_id": int(r["card_id"]),
+            "name": str(r["name"]),
+            "colors": str(r.get("colors") or ""),
+            "mana_value": float(r.get("mana_value") or 0.0),
+            "rarity": str(r.get("rarity") or ""),
+            "is_land": bool(r.get("is_land")),
+            "is_basic": bool(r.get("is_basic")),
+            "produces": str(r.get("produces") or ""),
+            "beta": r.get(beta_col),
+            "se": r.get(se_col) if se_col in df.columns else None,
+            "exposure": float(r.get(expo_col) or 0.0) if expo_col in df.columns else 0.0,
+        }
+        for c in COLORS:
+            pk = f"pip_{c}"
+            if pk in df.columns:
+                entry[pk] = int(r.get(pk) or 0)
+        rows.append(entry)
+
+    arena_ids = arenalog.load_ids(sc)
+    return sc, rows, bool(meta.get("provisional")), arena_ids
+
+
+def rank_pack(
+    set_code: str,
+    pack_cards: list[str | int],
+    picked_cards: list[str | int] | None = None,
+    fmt: str = "bo1",
+    sort: str = "value",
+) -> dict[str, Any]:
+    """Rank a draft pack by plain model card value (`beta_<fmt> * 24.75`) and color fit with `picked_cards`.
+
+    Reads `model/cards.parquet` and `model/meta.json` read-only. Never modifies the model or applies any
+    unvalidated pick-order policy.
+    """
+    sc, rows, is_prov, arena_ids = _load_model_rows(set_code, fmt)
+    return rank_pack_from_rows(
+        sc,
+        rows,
+        pack_cards,
+        picked_cards or [],
+        fmt=fmt,
+        sort=sort,
+        provisional=is_prov,
+        arena_ids=arena_ids,
+    )
+
+
+def pick_review_from_rows(
+    set_code: str,
+    fmt: str,
+    picks: list[dict[str, Any]],
+    card_rows: list[dict[str, Any]],
+    *,
+    provisional: bool = False,
+    arena_ids: dict[int, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Pure, testable pick-by-pick review against plain model card value and color fit with prior picks.
+
+    Compares each pick's plain value against the highest-value card in that pack and records the
+    color-fit label from `rank_pack_from_rows` given the picks made before it. Not a validated pick policy.
+    """
+    sc = set_code.upper()
+    aid_map = dict(arena_ids or {})
+    picked_so_far: list[str | int] = []
+    out: list[dict[str, Any]] = []
+
+    for entry in picks:
+        pnum = int(entry.get("pack") or 0)
+        knum = int(entry.get("pick") or 0)
+        ts = str(entry.get("time") or "")
+        pack_cards = list(entry.get("pack_cards") or [])
+        picked_item = entry.get("picked")
+        has_pack = len(pack_cards) > 0
+
+        # Evaluate the pack via rank_pack_from_rows using only picks made BEFORE this pick
+        eval_items: list[str | int] = list(pack_cards) if has_pack else ([picked_item] if picked_item is not None else [])
+        ranked_pack = (
+            rank_pack_from_rows(
+                sc,
+                card_rows,
+                eval_items,
+                picked_so_far,
+                fmt=fmt,
+                sort="value",
+                provisional=provisional,
+                arena_ids=aid_map,
+            )
+            if eval_items
+            else {
+                "pool_summary": summarize_picked_colors([]),
+                "cards": [],
+            }
+        )
+        ranked_cards = ranked_pack.get("cards") or []
+        pool_before = ranked_pack.get("pool_summary") or {}
+
+        best_card: str | None = None
+        best_val: float | None = None
+        if has_pack:
+            for c in ranked_cards:
+                if c.get("known") and c.get("value_pp") is not None:
+                    best_card = str(c["name"])
+                    best_val = float(c["value_pp"])
+                    break
+
+        picked_card_info: dict[str, Any] | None = None
+        if picked_item is not None:
+            # Resolve picked_item's canonical name or card_id to match it inside ranked_cards
+            single = rank_pack_from_rows(
+                sc,
+                card_rows,
+                [picked_item],
+                picked_so_far,
+                fmt=fmt,
+                sort="value",
+                provisional=provisional,
+                arena_ids=aid_map,
+            )
+            p_single = (single.get("cards") or [None])[0]
+            if has_pack and p_single is not None:
+                # Match the picked card in ranked_cards (by card_id if known, else by name) to read its pack rank
+                p_cid = p_single.get("card_id")
+                p_name = p_single.get("name")
+                matched = None
+                for c in ranked_cards:
+                    if p_cid is not None and c.get("card_id") == p_cid:
+                        matched = c
+                        break
+                    if p_cid is None and c.get("name") == p_name:
+                        matched = c
+                        break
+                picked_card_info = matched if matched is not None else p_single
+                picked_rank = int(matched["rank"]) if (matched is not None and matched.get("known")) else None
+            else:
+                picked_card_info = p_single
+                picked_rank = None
+        else:
+            picked_rank = None
+
+        picked_name = str(picked_card_info["name"]) if picked_card_info is not None else None
+        picked_val = (
+            float(picked_card_info["value_pp"])
+            if (picked_card_info is not None and picked_card_info.get("value_pp") is not None)
+            else None
+        )
+        value_diff = (
+            round(picked_val - best_val, 2)
+            if (picked_val is not None and best_val is not None)
+            else None
+        )
+
+        out.append(
+            {
+                "pack": pnum,
+                "pick": knum,
+                "time": ts,
+                "picked": picked_item,
+                "picked_name": picked_name,
+                "picked_value_pp": picked_val,
+                "best_card": best_card,
+                "best_value_pp": best_val,
+                "value_diff_pp": value_diff,
+                "rank_in_pack": picked_rank,
+                "pack_size": len(pack_cards),
+                "color_fit": str(picked_card_info["color_fit"]) if picked_card_info is not None else None,
+                "color_fit_detail": str(picked_card_info["color_fit_detail"]) if picked_card_info is not None else "",
+                "top_colors_before": list(pool_before.get("top_colors") or []),
+                "low_data": bool(picked_card_info.get("low_data")) if picked_card_info is not None else False,
+                "provisional": bool(provisional),
+                "note": PICK_REVIEW_NOTE,
+            }
+        )
+
+        if picked_item is not None:
+            picked_so_far.append(picked_item)
+
+    return out
+
+
+def _known_ids(rows: list[dict[str, Any]], arena_ids: dict[int, str], picks: list[dict[str, Any]]) -> dict[Any, bool]:
+    """For every card of the picks (grpId or name): whether the model has a value for it (resolved once, as `rank_pack_from_rows` does)."""
+    import polars as pl
+
+    by_id = {int(r["card_id"]): r for r in rows}
+    idx = NameIndex(pl.DataFrame({"card_id": [int(r["card_id"]) for r in rows], "name": [str(r["name"]) for r in rows],
+                                  "is_basic": [bool(r.get("is_basic")) for r in rows]})) if rows else None
+
+    def row_of(item: Any) -> dict[str, Any] | None:
+        if isinstance(item, int) and not isinstance(item, bool):
+            if item in arena_ids and idx is not None:
+                m = idx.match(arena_ids[item])
+                if m.ok and m.card_id in by_id:
+                    return by_id[m.card_id]
+            return by_id.get(item)
+        q = _clean_card_query(str(item or "").strip())
+        if idx is not None and q:
+            m = idx.match(q)
+            if m.ok and m.card_id in by_id:
+                return by_id[m.card_id]
+        return None
+
+    out: dict[Any, bool] = {}
+    for e in picks:
+        for item in list(e.get("pack_cards") or []) + ([e["picked"]] if e.get("picked") is not None else []):
+            if item in out:
+                continue
+            r = row_of(item)
+            b = None if r is None else r.get("beta")
+            out[item] = b is not None and math.isfinite(float(b))
+    return out
+
+
+def pick_review(set_code: str, fmt: str, picks: list[dict[str, Any]], names: dict[int, str] | None = None) -> list[dict[str, Any]]:
+    """Review a draft's pick history (`picks` from `draft_picks`) for Bo1 or Bo3 against plain card value and color fit.
+
+    `fmt` may be "dbo1" / "dbo3": the draft model's values when the set's model has that format, else the Sealed twin's (bo1 / bo3);
+    every row says which in `values_from` ("Draft Bo1", "Sealed Bo1 (no draft model)").  `names` ({grpId: name}) is merged into the
+    Arena id -> name map (the journal knows names the id cache does not).  Each row also has `n_known` / `n_unknown`: the cards of its
+    pack with / without a model value.  The model and the known-card lookup are built once per call.
+
+    Reads `model/cards.parquet` and `model/meta.json` read-only. Keeps the honesty note: compares against
+    plain card value plus color fit only, not a validated pick policy.
+    """
+    if fmt not in ("bo1", "bo3", "dbo1", "dbo3"):
+        raise ValueError(f"format must be 'bo1', 'bo3', 'dbo1' or 'dbo3', got {fmt!r}")
+    used = fmt
+    from_label = ("Draft " if fmt.startswith("d") else "Sealed ") + "Bo" + fmt[-1]
+    try:
+        sc, rows, is_prov, arena_ids = _load_model_rows(set_code, fmt)
+    except ValueError:
+        if not fmt.startswith("d"):
+            raise
+        used = fmt[1:]                                    # dbo1 -> bo1: still no model at all means this error is the one shown
+        sc, rows, is_prov, arena_ids = _load_model_rows(set_code, used)
+        from_label = f"Sealed Bo{fmt[-1]} (no draft model)"
+    aid = dict(arena_ids)
+    aid.update({int(k): str(v) for k, v in (names or {}).items() if v})
+    known = _known_ids(rows, aid, picks)
+    out = pick_review_from_rows(sc, used, picks, rows, provisional=is_prov, arena_ids=aid)
+    for row, e in zip(out, picks):
+        pack = list(e.get("pack_cards") or [])
+        row["n_known"] = sum(1 for c in pack if known.get(c))
+        row["n_unknown"] = len(pack) - row["n_known"]
+        row["values_from"] = from_label
+    return out

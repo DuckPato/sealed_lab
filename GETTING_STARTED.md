@@ -1,172 +1,321 @@
-# Getting started with sealed_lab
+# Getting started with Limited Lab
 
-A walk through the app for your first evening with it: get the data for a set, build the best deck from a Sealed pool, then learn
-the set and look up a card. It takes about 15 minutes, plus the time the app needs to calculate the set.
+Limited Lab is a desktop app for Magic: The Gathering Arena **Limited** (Sealed and Draft). It learns from
+[17Lands](https://www.17lands.com/public_datasets) public data so you can see what wins in a set, build strong decks from a pool,
+get a second opinion while you draft, search real decks, and review your own events.
 
-Not installed yet? Follow **Install** in the [README](README.md) first. Every detail of every tab is in the [GUIDE](GUIDE.md).
+Not installed yet? Follow **Install** in [README.md](README.md) first. Every detail of every setting is in [GUIDE.md](GUIDE.md).
 
-> The screenshots use the app's built-in example: a made-up set called **TST** with invented cards, drawn as colored placeholders.
-> With a real set you see the real card names and images.
+> The pictures below use the app's built-in example: an invented set called **TST** with colored placeholder cards and a sample
+> folder path (`C:\Users\you\Documents\17lands`). With a real set you see real card names and card art.
 
-The app has four tabs:
+---
+
+## What's new in Limited Lab
+
+If you are upgrading from **sealed_lab**, nothing is lost: your sets, models, data folder, and settings carry over as they are.
+Only the window is new, putting Sealed and Draft side by side:
+
+- **Sealed | Draft switch** at the top left of the window. The **Report** and **Deck Builder** follow it.
+- **Draft Assistant** (new tab): live pack ranking (**Live pick**), full set **Pick list**, and **Colors so far**.
+- **My Events** (new tab): a journal of your own Sealed and Draft events from Arena's log, including a pick-by-pick review for drafts.
+- **Report in Draft mode**, plus new Sealed sections (how each archetype wins, named 3-color decks, splash fixers, and printable
+  Archetype dossiers).
+- **Deck Search** quick **All / Sealed / Draft** buttons next to the event filters.
+
+---
+
+## Three words used throughout the app
+
+- **Bo1 / Bo3:** *Best of 1* (one game per match, no sideboarding) and *Best of 3* / Traditional (matches of up to three games,
+  with sideboarding between games).
+- **Pool:** all the cards you can build your 40-card deck from (the 6 packs you opened in Sealed, or the cards you drafted in Draft).
+- **Pick:** choosing one card from a pack during a draft. *Pick data* is 17Lands' record of what drafters took from each pack.
+
+---
+
+## The Sealed | Draft switch and the six tabs
+
+At the top left of the window sits the **Sealed | Draft** switch. The app remembers your choice. It controls two tabs:
+
+- **Report** switches between the Sealed sections and the Draft sections.
+- **Deck Builder** switches between Sealed formats and Draft formats (a small badge next to its title shows which mode is active).
+
+The other four tabs stay the same in both modes: **Sets** and **Deck Search** cover both formats, **Draft Assistant** is always for
+drafts, and **My Events** shows both with its own filter.
 
 | Tab | What it is for |
 |---|---|
-| **Sets** | Get 17Lands data for a set and let the app learn from it. Done once per set. |
-| **Deck builder** | Paste your pool, get the best decks, fine-tune one. |
-| **Report** | What wins in the set, in plain language, plus a table of every card. |
-| **Deck search** | Real 17Lands decks: the ones that played a card, pools like yours, rebuilds. |
+| **Sets** | Download 17Lands data for a set and calculate its model. Done once per set. |
+| **Report** | Plain-language breakdown of what wins in the set, plus a table of every card. Follows Sealed \| Draft. |
+| **Deck Builder** | Paste or import a pool, get the best decks, edit them live, test opening hands, or practice in Pool trainer. Follows Sealed \| Draft. |
+| **Draft Assistant** | While you draft: **Live pick** pack ranker, full set **Pick list**, and **Colors so far**. |
+| **Deck Search** | Search real 17Lands decks by card, filter by All / Sealed / Draft, find similar pools, and inspect rebuilds. |
+| **My Events** | Your own Sealed and Draft events from Arena's log, saved in a local journal, with a pick-by-pick draft review. |
 
-**Tip:** hover over any number in the app to see what it means and how sure the app is about it.
-
----
-
-## 1. First time: get the data for a set (Sets tab)
-
-The app learns from [17Lands](https://www.17lands.com/public_datasets)' public game data. You do this once per set, and again when
-you want fresher data.
-
-**Ready-made sets: nothing to do.** The newest sets come with the app, already calculated. They show **Ready (ready-made)** in the
-Sets tab the first time you start it, so you can go straight to step 2. Each app update brings fresher versions of them. Download
-and calculate only the sets you want that aren't ready-made, or if you want newer data than the app came with. Once you register
-your own files for a set, it becomes a set you calculate yourself.
-
-**1.1 Pick the set.** The list shows the sets 17Lands has. A greyed one, like *TST* here, has no data on your computer yet. Click it,
-then click **Download…**.
-
-![Sets tab at first start: the set is greyed and its panel offers Download](guide_images/01_sets_first_start.png)
-
-**1.2 Download.** A panel opens at the top of the window with the set's files. Keep them all ticked and click **Download selected**.
-They are large (often a few hundred MB), so this can take a while. Leave the data folder as it is unless you have a reason to change
-it.
-
-![The download panel listing the set's 17Lands files](guide_images/02_download_panel.png)
-
-**1.3 Calculate.** The set now shows *Recalculation pending*. Click **Calculate**: the app studies the games and builds its model of
-the set.
-
-![The set after download, waiting for Calculate](guide_images/03_sets_calculate.png)
-
-The bar at the bottom shows the progress. It takes several minutes, depending on the set and your computer. You can keep using the
-other tabs for sets that are already calculated, and you can queue several sets.
-
-![A set being calculated, with the progress bar at 62%](guide_images/04_sets_calculating.png)
-
-**1.4 Ready.** When the status turns green (*Ready*), the set can be used everywhere in the app. The panel on the right shows how
-many games the model learned from and how well it predicts results it had not seen.
-
-![The set is ready: games per format and the model's checks](guide_images/05_sets_ready.png)
-
-**A brand-new set with only pick data.** 17Lands often publishes a new set's pick (draft) files some days before its game data,
-and its Sealed data in particular. For such a set, **Calculate** builds a *provisional* model from the drafted decks in the pick file
-in about a minute. The set then shows **Provisional (pick data)**.
-- **What works:** the Deck builder, with a banner on it. Deck search, over the decks rebuilt from the pick file, except Rebuilds,
-  Similar pools and Bo3 sideboarding.
-- **What waits for game data:** the Report and the Pool trainer.
-- **Caveat:** the provisional values are rougher than a normal model, and win rates read a few points high, so compare decks with
-  each other. When the game data arrives, the set shows *Recalculation pending*. The next **Calculate** replaces the provisional
-  model completely.
-
-**Later:** when 17Lands publishes new data, the same download panel appears by itself when the app starts (or use **Data > Check for
-new 17lands data**). Download, then press **Calculate** again.
+**Tip:** hover over any number in the app to see what it means and how sure the app is.
 
 ---
 
-## 2. Build a deck from a pool (Deck builder tab)
+## Your first 15 minutes
 
-**2.1 Get your pool into the app.** Either way works:
-
-- **Paste it.** In Arena, export your Sealed pool from the deck builder (it copies the card list), then paste it into the big box.
-  To try the app without playing an event, paste any pool, for example a friend's or one from a past event.
-- **Let the app pick it up.** With *Watch Arena for new sealed pools* on and **Detailed Logs** enabled in Arena's account options,
-  a new Sealed pool appears in the app on its own (or click **Import from Arena log**).
-
-The app finds the set from the card names (*Set: TST — detected (58/58 cards matched)*). If it misreads a name, it shows its guess
-in a yellow box for you to confirm.
-
-**2.2 Choose the format.** **Bo1** is Arena Sealed (one game per match, no sideboard). **Bo3** is Traditional Sealed (best of three,
-sideboarding between games). Then click **Build best decks**.
-
-![The pool pasted, the set detected, Bo3 chosen](guide_images/06_builder_pool.png)
-
-**2.3 Read the result.** You get one tab per deck the data can't tell apart, best first:
-`#1 WU+r · 57.3% · P(best) 56%` means White-Blue splashing Red, an expected game win rate of 57.3% for an average player, and the
-best deck in 56% of the app's re-checks. A pool with one clear best deck shows one tab.
-
-![The best deck in the visual deck builder, with the deck on top, the rest of the pool below and the numbers on the right](guide_images/07_builder_best_deck.png)
-
-In each tab:
-
-- The **deck** is on top and the rest of the pool is below. **Drag**, **double-click** or **right-click** a card to move it. Every
-  number on the right updates at once, so you can try your own ideas and see whether they help.
-- The badge on a card is its value: how many points of win rate it adds compared with an average card. Yellow means little data.
-- **⚠ 60%** on a card means your mana casts it on time only 60% of the time. **flex** marks a slot where another card is about as good.
-- Add or remove basic lands with the colored strip beside *Sideboard* or the **Basics − +** buttons.
-- **Undo** and **Reset to build** take you back. **Copy Arena export** copies the deck and sideboard so you can import them in Arena.
-
-**2.4 Why this deck?** The **Details (as generated)** tab lists every card with its value and castability, the simulated mana
-problems (screw, flood) and how much of the win rate comes from the cards, the curve and the mana.
-
-![Details of the build: card values, mana simulation and the win-rate breakdown](guide_images/08_builder_details.png)
-
-**Already built your own deck?** Paste Arena's export with both its *Deck* and *Sideboard* sections. Your deck then gets its own
-first tab, compared with the app's best build. **Score only** rates it without searching.
-
-**Practice: the Pool trainer.**
-1. Click **Pool trainer** to get a real Sealed pool that a strong 17Lands player opened.
-2. Build your deck blind: no values or win rates are shown.
-3. Click **Reveal & grade**. It compares your deck with the model's best deck and with the player's own build, for example
-   *Model #1 beats your deck in 11 of 16 draws*.
-
-**Tricky** mode picks pools where the best deck isn't in the colors the player chose.
+1. **Install** the app using the steps in [README.md](README.md) (`run_windows.bat` on Windows, `bash run_linux.sh` on Ubuntu).
+2. **Check Ready-made sets first.** The newest sets ship already calculated and show **Ready (ready-made)** on the **Sets** tab.
+   For those sets you have nothing to download or calculate — jump straight to **Report** or **Deck Builder**.
+3. **Data folder.** When you do download a set yourself, the app stores 17Lands files in the data folder shown at the top of the
+   **Sets** tab. Leave the default folder unless you want to store large files on another drive.
+4. **First calculation.** Pick a greyed-out set on **Sets**, click **Download…**, then click **Calculate**. While it runs you can
+   keep using any set that is already ready.
 
 ---
 
-## 3. Learn the set (Report tab)
+## 1. Sets tab — get data and calculate models
 
-The Report tab is the set in plain language. The **Summary** comes first, with the headlines, the cards players misjudge and how
-winning decks are built. Below it you find the color pairs, the cards, the archetypes, the winning deck shape, the opening hands
-players keep or mulligan, and how the format changed. The list on the left jumps to a section.
+**What it is for:** managing which sets are on your computer, downloading 17Lands files, and building models from them.
+
+**Typical use:** download a set that is not ready-made (or get newer data for one), then click **Calculate**.
+
+**1.1 Pick a set.** Sets that 17Lands publishes but you do not have yet appear greyed out, like *TST* below. Click one, then click
+**Download…**.
+
+![Sets tab at first start: the Sealed | Draft switch at top left, TST greyed out, and the Download button](guide_images/01_sets_first_start.png)
+
+**1.2 Download.** A panel opens at the top of the window listing the set's 17Lands files. Keep them ticked and click **Download
+selected**. Files are often a few hundred MB, so downloading can take a few minutes.
+
+![Download panel listing the set's 17Lands files and the data folder](guide_images/02_download_panel.png)
+
+**1.3 Calculate.** Once downloaded, the set shows *Recalculation pending*. Click **Calculate** at the bottom left.
+
+![Set after download, waiting for Calculate, with the optional Draft models box on the right](guide_images/03_sets_calculate.png)
+
+A progress bar tracks the run. It takes several minutes depending on set size and your computer. You can queue several sets and
+keep using ready sets in the other tabs.
+
+![Set being calculated with the progress bar at 62%](guide_images/04_sets_calculating.png)
+
+**1.4 Ready.** When the status turns green (*Ready*), the set works across the whole app. The right-hand panel shows game counts,
+hold-out checks, and top cards.
+
+![Set ready: game counts per format, Sealed model checks, and the Draft models option](guide_images/05_sets_ready.png)
+
+**Also build draft models (optional).** On the right panel there is a tick box, **Also build draft models** (off by default):
+- **Off:** Calculate builds only the Sealed model. Draft mode in the Deck Builder still works — it tells you there are no draft
+  models yet and scores your draft pool with the Sealed model.
+- **On:** Calculate also fits models on Premier Draft and Traditional Draft games. Calculation takes about **18% longer**, and
+  Sealed results do not change.
+- **What to expect:** in tests on five sets (`docs/draft_mode2/RESULT.md`), the draft model improved deck choices in **Traditional
+  Draft** by about **+0.22 points** of game win rate, while in **Premier Draft** the difference was **about zero**.
+
+**Brand-new sets with pick data only.** 17Lands often releases a new set's draft pick file a few days before its game files. When
+only pick data is available, **Calculate** builds a **Provisional (pick data)** model in about a minute. The Deck Builder, Deck
+Search (over rebuilt draft decks), and Draft pick statistics work right away with clear provisional banners. Once game files arrive,
+the next **Calculate** replaces the provisional model completely.
+
+When 17Lands publishes fresher data later, the download panel appears at startup (or open **Data > Check for new 17lands data**).
+
+---
+
+## 2. Report tab — learn what wins (Sealed & Draft)
+
+**What it is for:** a plain-language guide to the set, with every claim backed by numbers and uncertainty intervals. It follows the
+**Sealed | Draft** switch.
+
+**Typical use:** read the Summary before your first Sealed or Draft event, jump into sections from the left-hand list, or look up a
+card's value in every format.
+
+### Sealed mode
+
+In **Sealed** mode, the **Summary** comes first: headlines, misjudged cards, and winning deck shape. Below it sit *For your pool*
+(whenever you have a pool loaded in Deck Builder, marking your cards with ★), *Set at a glance*, *Color pairs* (including named
+3-color decks and splashes), *Cards*, *Archetypes*, *How they win*, *Deck shape*, *Splash fixers*, *Opening hands*, *Format
+changes*, *Bo1 vs Bo3*, and *About the numbers*.
 
 - Switch between **Best of 1** and **Best of 3** at the top.
-- Hover a sentence of the summary to see the figures behind it, or click it to jump to them.
-- When you have a pool in the Deck builder, a **For your pool** section shows which color pairs your pool supports, and your cards
-  carry a ★.
-- **Cheat sheet…** prints the essentials on one page.
+- Hover any sentence in the Summary to inspect the numbers behind it, or click it to jump to that section.
+- Use **Cheat sheet…** for a one-page summary, or **Archetype dossier…** to export a printable page per color pair.
 
-![The Report tab, starting with the written summary](guide_images/09_report.png)
+![Report tab in Sealed mode showing the written Summary, left navigation list, and For your pool](guide_images/09_report.png)
+
+To look up one card, expand **More detail: all cards** in the *Cards* section and type its name. You see its play rate, value in
+Bo1 and Bo3, how sure the model is (*How sure?*), and how often it is splashed.
+
+![Report all-cards table filtered to one card](guide_images/10_report_card.png)
+
+### Draft mode
+
+Flip the top-left switch to **Draft** to see the Draft sections:
+- **Draft: value** — cards drafted later or earlier than their value suggests, plus early-vs-late pick drift.
+- **Draft: colors** — how quickly drafters settle into two colors across picks 1–42.
+- **Draft: Diamond+** — cards taken noticeably earlier or later by Diamond+ drafters than by Bronze–Gold drafters.
+
+Sets with pick data only show their provisional pick statistics here too. **Cheat sheet…**, **Archetype dossier…**, and **Export…** are Sealed-only and are hidden in Draft mode.
+
+![Report tab in Draft mode showing value vs pick position and early-vs-late pick drift](guide_images/14_report_draft.png)
 
 ---
 
-## 4. Look up a card
+## 3. Deck Builder tab — build, edit, and practice
 
-**In the Report:** open **More detail: all cards** (in the *Cards* section) and type the card's name in the search box. Its row shows
-how often it is played, its value in each format and how sure the app is (*How sure?*). Hover or click the name to see the card.
+**What it is for:** finding the strongest 40-card decks from a Sealed or Draft pool, testing edits live, dealing sample opening
+hands, and practicing on real pools. It follows the **Sealed | Draft** switch.
 
-![The all-cards table in the Report, searched for one card](guide_images/10_report_card.png)
+**Typical use:** paste or import a pool, click **Build best decks**, inspect the top families, and adjust cards or lands while
+watching the numbers update.
 
-**In real decks (Deck search tab):** type a card name and press **Search** to list the 17Lands decks that played it, best results
-first. Click one to see the whole deck, and **Copy deck** to take it to Arena. It is the quickest way to see how a strange card
-is actually used.
+### Sealed mode
 
-- **Narrow the search.** The filters at the top narrow it by colors (exactly these, or including these), splash, land count,
-  pilot rank and skill, date, and trophy runs. A card can also be excluded, or found in pools where players *drafted* it but
-  left it out of the deck.
-- **Sort by Model score** to rank the decks by the set's model: the same number the Deck builder gives a deck. The first time for
-  a set it takes a minute or two, then it is instant. Ready-made sets come with the scores.
-- **Corpus insights** sums up the decks found per color pair: games, win rate, how strong their pilots were, and their model
-  scores. Click a pair to filter to it.
-- **More ways to search** sit beside the card search:
-  - **Similar pools** finds real Sealed pools closest to the one in your Deck builder.
-  - **Rebuilds** shows runs where the player changed their deck partway through the event.
+**3.1 Load your pool.** Export your pool from Arena and paste it into the box, or click **Import from Arena log**. Turn on
+**Watch Arena for new Sealed pools** to pull in new Sealed pools automatically while Arena runs. The app detects the set from card
+names and flags any misread name in yellow. Pick **Bo1** or **Bo3**, then click **Build best decks**.
 
-![Deck search: the decks that played a card, with the selected deck on the right](guide_images/11_deck_search.png)
+![Deck Builder in Sealed mode with a pasted pool, set detected, and Bo3 selected](guide_images/06_builder_pool.png)
+
+**3.2 Inspect and edit.** You get one tab per deck family the data cannot separate, best first. For example,
+`#1 WU+r · 57.3% · P(best) 56%` means White-Blue splashing Red, 57.3% expected game win rate for an average player, and top choice
+in 56% of the model's re-checks.
+
+- The **deck** is on top; the rest of your pool (**Sideboard**) is below. Drag, double-click, or right-click any card to move it.
+- Each card badge shows its value in points vs an average card (yellow means little data). **⚠ 60%** warns of mana trouble;
+  **flex** marks a replaceable slot.
+- Adjust basic lands with the colored strip or the **Basics − +** buttons. Use **Undo**, **Reset to build**, or **Copy Arena
+  export** when ready.
+
+![Visual Deck Builder showing the top deck, sideboard, basic land strip, and live win-rate metrics](guide_images/07_builder_best_deck.png)
+
+**3.3 Check the math.** Open **Details (as generated)** for every card's value and castability, the simulated mana screw/flood and
+mulligan rates, and the breakdown of win rate into cards, curve/structure, and mana.
+
+![Details tab showing per-card values, castability, mana simulation, and win-rate breakdown](guide_images/08_builder_details.png)
+
+**Already built your own deck?** Paste an Arena export that includes both *Deck* and *Sideboard*. Your build opens in its own tab
+next to the model's best deck, or click **Score only** to rate it without searching.
+
+### Draft mode
+
+Flip the switch to **Draft** to build from a drafted pool.
+
+- **Without draft models:** if **Also build draft models** was off when the set was calculated, the Deck Builder tells you clearly
+  in the pool panel — and, once a deck is built and the pool panel hides, shows **Sealed model (no draft models for this set)** on
+  the top strip — while scoring your draft pool with the Sealed model of the same Bo1/Bo3 queue.
+
+![Deck Builder in Draft mode for a set without draft models, showing the fallback note](guide_images/12_builder_draft_no_model.png)
+
+- **With draft models:** once draft models are built, the tab offers **Draft Bo1** and **Draft Bo3** and builds directly with the
+  draft model.
+
+![Deck Builder in Draft mode with draft models built, showing the Draft badge and Draft Bo3 build](guide_images/13_builder_draft.png)
+
+### Pool trainer and Opening hands
+
+- **Pool trainer:** click **Pool trainer** to get a real Sealed pool opened by a strong 17Lands player. You build blind (all values
+  hidden), then click **Reveal & grade** to compare your build against the model's best deck and the original player's deck. Turn
+  on **Tricky** for pools where the best colors differ from what the player built.
+- **Opening hands (`Sample hand…`, or `Ctrl+H`):** inside any built deck tab, click **Sample hand…** in the right-hand mana panel
+  to deal random 7-card opening hands from your deck exactly as it stands (using Arena's Bo1 hand smoother in Bo1, or a plain
+  shuffle in Bo3). Practice London mulligans and draw turn by turn up to turn 10 to feel how the mana plays.
+
+---
+
+## 4. Draft Assistant tab — Live pick, Pick list, and Colors so far
+
+**What it is for:** helping you weigh cards during a draft without leaving the app. Choose a set and **Best of 1 / Best of 3** at
+the top; all three sub-tabs share that choice.
+
+**Typical use:** read your active pack from Arena (or paste a pack to test), glance at **Colors so far** to track your pool, and
+check **Pick list** to see what wheels.
+
+- **Live pick:** click **Read Arena log** or tick **Auto-watch Player.log** to follow your live Arena draft automatically (needs
+  Detailed Logs on). You can also open **Paste pack / test manually** to paste a pack and optional picks without Arena running.
+
+![Draft Assistant Live pick sub-tab ranking a pasted 8-card pack with 5 picks so far](guide_images/15_draft_live_pick.png)
+
+- **Colors so far:** summarizes the cards you have picked so far — counts, colored pips, pip share, total and average value per
+  color, and the list of your picks.
+
+![Draft Assistant Colors so far sub-tab showing color counts, pips, values, and picks made so far](guide_images/16_draft_colors_so_far.png)
+
+- **Pick list:** every card in the set in one searchable, filterable table — model value, average pick (**ATA**), taken-when-seen
+  in early, mid, and late picks (**P1–5**, **P6–9**, **P10–14**), **Wheel %**, and whether players draft it later or earlier than
+  its value suggests.
+
+![Draft Assistant Pick list sub-tab showing values, ATA, TWS bands, wheel rates, and Value vs Pick flags](guide_images/17_draft_pick_list.png)
+
+---
+
+## 5. Deck Search tab — real 17Lands decks
+
+**What it is for:** browsing real 17Lands decks to see how specific cards, color pairs, or splashes are actually built and played.
+
+**Typical use:** type a card name, narrow by **All / Sealed / Draft** or date/rank/colors, click a winning run to inspect its deck,
+and copy it to Arena or send it to the Deck Builder.
+
+- Use the **All / Sealed / Draft** buttons next to the event checkboxes to focus on Sealed, Draft, or both at once.
+- Open **Advanced search** to filter by colors (exact or including), splash, land count, pilot rank and skill, trophy runs,
+  excluded cards, or cards drafted and left in the sideboard.
+- Sort by **Model score** to rank decks by the same model score the Deck Builder uses (precomputed for ready-made sets).
+- **Corpus insights** summarizes the matching decks by color pair — click any pair pill to filter to it. When replay data is
+  present, cast counts show how often the searched card was actually cast and its average first cast turn.
+- Switch views at the top right for **Similar pools** (real Sealed pools close to yours), **Rebuilds** (mid-event deck changes),
+  and **Bo3 sideboarding**.
+
+![Deck Search showing All / Sealed / Draft buttons, Corpus insights, matching decks, and the selected deck](guide_images/11_deck_search.png)
+
+---
+
+## 6. My Events tab — your journal and draft pick review
+
+**What it is for:** keeping a history of your own Sealed and Draft events from Arena, with records, deck scores, and a pick-by-pick
+draft review.
+
+**Typical use:** press **Refresh from Arena log** during or right after an event, inspect your deck or send it to the Deck Builder
+(**Open in Deck Builder**), and open **Picks** on any draft to review your choices.
+
+- Use **Show** (**All / Sealed / Draft**) to filter your event list.
+- **Your local journal:** Arena keeps only **2 sessions** of logs before overwriting them. Each time Limited Lab reads the log, it
+  saves your events (cards, event names, records, and draft picks) in its own journal so they stay available later. Open the app
+  while you play or right after, and press **Refresh from Arena log** — events from older sessions that were never read cannot be
+  recovered once Arena rotates its log.
+- **Pick review (`Picks`):** for a draft, lists every pick with the card you took, its value, the highest-value card in that pack,
+  your pick's rank in the pack, and its color fit with your earlier picks.
+
+![My Events tab showing the events journal and the pick-by-pick review of a Premier Draft](guide_images/18_my_events.png)
+
+---
+
+> ### Arena's Detailed Logs (needed for Live pick, My Events, and Arena import)
+>
+> Three features read MTG Arena's log file (`Player.log`): **Live pick**, **My Events**, and **Import from Arena log** in the Deck
+> Builder.
+>
+> 1. In MTG Arena, open **Options > Account**.
+> 2. Tick **Detailed Logs (Plugin Support)**.
+> 3. **Restart Arena** so it starts writing detailed logs.
+>
+> Keep in mind: **Arena keeps only 2 sessions of logs.** Open Limited Lab during or right after playing so **My Events** can save
+> your events and draft picks into its journal before Arena rotates the log. Card names for brand-new sets are read from Arena's
+> local card database on your computer, even offline.
+
+---
+
+> ### What the numbers mean
+>
+> - **Card value (points / pp):** how many percentage points of game win rate a copy adds compared with an average card, for an
+>   average player (for example, `+1.5 pp` means roughly 1.5 percentage points higher game win rate per copy).
+> - **Intervals (95% CI or 80% range):** how sure the estimate is. Narrow intervals mean plenty of data; wide intervals mean more
+>   uncertainty. If an interval crosses zero, the difference is not clear.
+> - **Descriptive, not causal:** Report sections — color pair win rates, splash fixers, opening hands, color commitment, and
+>   Diamond+ picking — describe what happened in 17Lands games and drafts. They do not prove cause and effect, and the Deck Builder
+>   does not use those descriptive tables.
+> - **Live pick and Pick review are not a tested pick policy:** both rank cards by plain model card value plus color fit with your
+>   earlier picks. Nobody has shown that blindly following the top row drafts better decks — a lower-ranked pick can easily be the
+>   right call for curve, colors, or synergy.
 
 ---
 
 ## Where to go next
 
-- Hover anything: every number has an explanation.
-- The [GUIDE](GUIDE.md) explains every tab, setting and number in detail.
-- Something went wrong? See *Something went wrong?* in the [README](README.md).
-- The app updates itself: see **Help > Check for updates…**.
+- Hover over any number or badge in the app for its tooltip.
+- Read [GUIDE.md](GUIDE.md) for full reference documentation of every tab and option.
+- Read [How it works](docs/HOW_IT_WORKS.md) for a plain-language look at how the models and builder are built and tested.
+- Check for app updates anytime under **Help > Check for updates…** — updates never touch your data folder or settings.

@@ -128,34 +128,64 @@ def _copy_cache_file(src: Path, dst: Path) -> None:
 
 
 def _copy_set(code: str, out: Path, with_written: bool) -> dict:
-    from sealed_lab import bundled, config, deck_search, draft_insights, mulligan_summary, play_rates, written_report
+    from sealed_lab import archetype_wins, bundled, color_commitment, config, deck_search, draft_insights, draft_provisional, draft_rank_picks, draft_stats, mulligan_summary, play_rates, provisional, splash_economics, written_report
 
     dest = out / code
     model = config.model_dir(code)
     cd = config.corpus_dir(code)
     shutil.copytree(model, dest / "model")
+    # Remove any legacy derived caches from dest/model (they live under dest/cache now)
+    for legacy_name in (color_commitment.CACHE_FILENAME, draft_rank_picks.CACHE_FILENAME):
+        (dest / "model" / legacy_name).unlink(missing_ok=True)
+    has_local_picks = any(Path(f.path).exists() for f in provisional.pick_files(code))
+
+    # Pick-derived caches are recomputed fresh into dest/cache whenever local pick files exist;
+    # when no local pick files exist, skip them rather than blindly shipping unverified app-home copies.
+    skip_raw_caches = {color_commitment.CACHE_FILENAME, draft_rank_picks.CACHE_FILENAME}
+
     if is_provisional(code):                       # pick-file model: no corpus, no written report, nothing that needs game data
-        # Precompute portable draft value-vs-pick-position summary directly into dest/model (never writes to APP_HOME)
-        ds = draft_insights.draft_sleepers(code, refresh=False, write_dir=dest / "model")
-        if not ds.get("available"):
-            (dest / "model" / "draft_sleepers.json").unlink(missing_ok=True)
+        # 1. Write draft_sleepers BEFORE draft_stats so draft_stats picks up the fresh sleepers file.
+        if has_local_picks:
+            ds = draft_insights.draft_sleepers(code, refresh=True, write_dir=dest / "model")
+            if not ds.get("available"):
+                (dest / "model" / "draft_sleepers.json").unlink(missing_ok=True)
+            ds_res = draft_stats.draft_stats(code, refresh=True, write_dir=dest / "model")
+            if not ds_res.get("available"):
+                (dest / "model" / draft_stats.CACHE_FILENAME).unlink(missing_ok=True)
         (dest / "cache").mkdir()
         for pat in bundled.CACHE_PATTERNS:
             for p in sorted(config.cache_dir(code).glob(pat)):
-                if p.is_file():
+                if p.is_file() and p.name not in skip_raw_caches:
                     _copy_cache_file(p, dest / "cache" / p.name)
         deck_search.model_scores(code, write_dir=dest / "model")       # Deck search of the ready-made set: the draft decks (model/pick_*.parquet) + their model scores
+        # Recompute pick-derived caches directly into dest/cache whenever local pick files exist (never ship stale copies).
+        if has_local_picks:
+            cc = color_commitment.color_commitment(code, refresh=True, write_dir=dest / "cache")
+            if not cc.get("available"):
+                (dest / "cache" / color_commitment.CACHE_FILENAME).unlink(missing_ok=True)
+            drp = draft_rank_picks.draft_rank_picks(code, refresh=True, write_dir=dest / "cache")
+            if not drp.get("available"):
+                (dest / "cache" / draft_rank_picks.CACHE_FILENAME).unlink(missing_ok=True)
+            res = draft_provisional.draft_provisional_insights(code, refresh=True, write_dir=dest / "cache")
+            if not res.get("available"):
+                (dest / "cache" / draft_provisional.CACHE_NAME).unlink(missing_ok=True)
         meta = json.loads((model / "meta.json").read_text(encoding="utf-8"))
         return dict(built_at=meta.get("built_at"))
-    # Precompute portable deck model scores, Sealed play rates, and draft value-vs-pick-position summary directly into the
-    # exported bundle without writing anything into the maintainer's app home.
+
+    # Precompute portable deck model scores, Sealed play rates, draft sleepers, and draft stats directly into dest/model
+    # without writing anything into the maintainer's app home. Write draft_sleepers BEFORE draft_stats.
     if (model / "cards.parquet").exists() and (model / "draws.npz").exists():
         deck_search.model_scores(code, write_dir=dest / "model")
         if all((cd / fn).exists() for fn in ("cards.parquet", "games.parquet", "pools.parquet", "deck_cards.parquet")):
             play_rates.play_rates_df(code, refresh=True, write_dir=dest / "model")
-        ds = draft_insights.draft_sleepers(code, refresh=False, write_dir=dest / "model")
-        if not ds.get("available"):
-            (dest / "model" / "draft_sleepers.json").unlink(missing_ok=True)
+        if has_local_picks:
+            ds = draft_insights.draft_sleepers(code, refresh=True, write_dir=dest / "model")
+            if not ds.get("available"):
+                (dest / "model" / "draft_sleepers.json").unlink(missing_ok=True)
+    if has_local_picks:
+        ds_res = draft_stats.draft_stats(code, refresh=True, write_dir=dest / "model")
+        if not ds_res.get("available"):
+            (dest / "model" / draft_stats.CACHE_FILENAME).unlink(missing_ok=True)
     (dest / "corpus").mkdir(parents=True)
     for p in sorted(cd.glob("*.parquet")):
         shutil.copy2(p, dest / "corpus" / p.name)
@@ -164,14 +194,31 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
     (dest / "cache").mkdir()
     for pat in bundled.CACHE_PATTERNS:
         for p in sorted(config.cache_dir(code).glob(pat)):
-            if p.is_file():
+            if p.is_file() and p.name not in skip_raw_caches:
                 _copy_cache_file(p, dest / "cache" / p.name)
-    # Precompute opening-hand keep/mulligan summaries into dest/cache if replay shards exist (never writes to APP_HOME)
+    # Recompute derived caches directly into dest/cache (never ship stale app-home copies, never write to APP_HOME).
+    if has_local_picks:
+        cc = color_commitment.color_commitment(code, refresh=True, write_dir=dest / "cache")
+        if not cc.get("available"):
+            (dest / "cache" / color_commitment.CACHE_FILENAME).unlink(missing_ok=True)
+        drp = draft_rank_picks.draft_rank_picks(code, refresh=True, write_dir=dest / "cache")
+        if not drp.get("available"):
+            (dest / "cache" / draft_rank_picks.CACHE_FILENAME).unlink(missing_ok=True)
+        dp_res = draft_provisional.draft_provisional_insights(code, refresh=True, write_dir=dest / "cache")
+        if not dp_res.get("available"):
+            (dest / "cache" / draft_provisional.CACHE_NAME).unlink(missing_ok=True)
     for fmt in mulligan_summary.FORMATS:
-        if not (dest / "cache" / f"mulligan_summary_{fmt}.json").exists():
-            res = mulligan_summary.mulligan_summary(code, fmt, refresh=True, write_dir=dest / "cache")
-            if not res.get("available"):
-                (dest / "cache" / f"mulligan_summary_{fmt}.json").unlink(missing_ok=True)
+        res = mulligan_summary.mulligan_summary(code, fmt, refresh=True, write_dir=dest / "cache")
+        if not res.get("available"):
+            (dest / "cache" / f"mulligan_summary_{fmt}.json").unlink(missing_ok=True)
+    for fmt in splash_economics.FORMATS:
+        res = splash_economics.splash_economics(code, fmt, refresh=True, write_dir=dest / "cache")
+        if not res.get("available"):
+            (dest / "cache" / f"splash_economics_{fmt}.json").unlink(missing_ok=True)
+    for fmt in archetype_wins.FORMATS:
+        res = archetype_wins.archetype_wins(code, fmt, refresh=True, write_dir=dest / "cache")
+        if not res.get("available"):
+            (dest / "cache" / f"archetype_wins_{fmt}.json").unlink(missing_ok=True)
     if with_written:
         (dest / "written").mkdir()
         for ext in ("md", "json"):

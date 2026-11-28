@@ -126,7 +126,7 @@ def test_help_menu_entries(make):
     menus = {a.text(): a.menu() for a in w.menuBar().actions() if a.menu()}
     assert "&Help" in menus
     texts = [a.text() for a in menus["&Help"].actions() if a.text()]
-    assert texts == ["Check for updates…", "Check for updates automatically", "About sealed_lab"]
+    assert texts == ["Check for updates…", "Check for updates automatically", "About Limited Lab"]
     assert w.updates.auto_action.isCheckable() and w.updates.auto_action.isChecked()          # default on
     w.updates.auto_action.setChecked(False)
     assert new_settings().value(KEY_AUTO) in (False, "false")

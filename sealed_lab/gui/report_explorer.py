@@ -56,7 +56,7 @@ class ExplorerModel(QAbstractTableModel):
 
     def __init__(self, ex: dict, fmt: str, parent=None):
         super().__init__(parent)
-        self.owned: dict[str, int] = {}                    # card name -> copies in the pool of the Deck builder (a star in the Card column)
+        self.owned: dict[str, int] = {}                    # card name -> copies in the pool of the Deck Builder (a star in the Card column)
         c = {n: i for i, n in enumerate(ex["cols"])}
         self.rows: list[dict] = []
         for r in ex["rows"]:
@@ -265,7 +265,7 @@ class CardExplorer(QWidget):
         self.count.setText(f"{self.proxy.rowCount()} of {self.model.rowCount()} cards")
 
     def set_owned(self, owned: dict[str, int]) -> None:
-        """Mark the cards of the Deck builder's pool with a star in the Card column."""
+        """Mark the cards of the Deck Builder's pool with a star in the Card column."""
         self.model.set_owned(owned)
 
     def row_for(self, proxy_index: QModelIndex) -> dict | None:

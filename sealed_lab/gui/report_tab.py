@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import traceback
+from html import escape
 from itertools import combinations
 from typing import Any
 
@@ -35,14 +36,18 @@ from PySide6.QtWidgets import (
 )
 
 from sealed_lab.cheatsheet import POINTS_PER_LOGIT
+from sealed_lab.types import Cancelled
 
 from . import cross_view, export_ui
 from . import helptext as H
 from .deckbuilder import ImageStore
+from .draft_rank_panel import DraftRankPicksPanel
 from .pool_tab import default_format
+from .provisional_draft_panel import ProvisionalDraftPanel
 from .report_explorer import CardExplorer
 from .widgets import (
     BusyStrip,
+    ModeBadge,
     ColorPips,
     ElidedCombo,
     Collapsible,
@@ -67,7 +72,7 @@ DECK_SPELLS = 23                    # a deck's non-land cards: the "For your poo
 POOL_PAIRS = 4                      # color pairs listed in "For your pool"
 POOL_ROW_WIDTH = 640                # px: the card rows of "For your pool" (a name far from its figures reads badly)
 POOL_BEST = 8                       # best cards of the pool listed
-POOL_HINT = "Load a pool for this set in the Deck builder to see what applies to you."
+POOL_HINT = "Load a pool for this set in the Deck Builder to see what applies to you."
 FLASH_MS = 1500                     # how long a section stays highlighted after a click on a sentence of the summary
 NAV_WIDTH = 176                     # px: the list of sections on the left
 NAV_LINE = 28                       # px below the top of the page: the section whose top is above this line is "in view"
@@ -307,6 +312,33 @@ def wrap_widget(layout) -> QWidget:
     return w
 
 
+# Which window mode (the Sealed | Draft switch) shows each Report section: "sealed", "draft" or "both".  A key that is not here is a Sealed
+# section.  Everything that decides what a mode shows is this table and `sections_for_mode`.
+SECTION_MODES: dict[str, str] = {
+    "draft_sleepers": "draft",
+    "commitment": "draft",
+    "draft_ranks": "draft",
+    "provisional_draft": "draft",
+    "notes": "both",
+}
+NO_DRAFT_SECTIONS = "No Draft sections for this set yet."
+
+
+def section_mode(key: str) -> str:
+    return SECTION_MODES.get(key, "sealed")
+
+
+def sections_for_mode(parts: list, mode: str) -> list:
+    """The page parts that belong to `mode` ("sealed" | "draft"): the sections whose key is mapped to the mode or to "both"; a part that is not
+    a keyed Section (the intro line) is Sealed."""
+    keep = []
+    for w in parts:
+        key = getattr(w, "key", "") if isinstance(w, Section) else ""
+        if section_mode(key) in (mode, "both") if key else mode == "sealed":
+            keep.append(w)
+    return keep
+
+
 class ReportTab(QWidget):
     logMessage = Signal(str)
     statusMessage = Signal(str)
@@ -320,7 +352,12 @@ class ReportTab(QWidget):
         self.calculating: set[str] = set()
         self.reports: dict[tuple[str, str], dict] = {}          # (set, format) -> report; dropped when the set's model is rebuilt
         self.mulligans: dict[tuple[str, str], dict] = {}        # (set, format) -> descriptive opening-hand keep/mulligan summary
+        self._mode = "sealed"                                    # the window's Sealed | Draft switch (set_mode)
         self.draft_sleepers: dict[str, dict] = {}               # set -> descriptive Draft value-vs-pick-position summary
+        self.splash_econ: dict[tuple[str, str], dict] = {}      # (set, format) -> observed splash economics by fixer count
+        self.arch_wins: dict[tuple[str, str], dict] = {}        # (set, format) -> descriptive "How each archetype wins" summary
+        self.commitments: dict[str, dict] = {}                  # set -> observed PremierDraft color commitment curve
+        self.draft_ranks: dict[str, dict] = {}                  # set -> descriptive Diamond+ vs Bronze–Gold PremierDraft picking summary
         self.built: dict[str, str] = {}                          # set -> built_at the cached reports belong to
         self.current: dict | None = None
         self._task_key: tuple[str, str] | None = None            # (set, format) the running report task was started for
@@ -339,7 +376,7 @@ class ReportTab(QWidget):
         self._programmatic = False                               # the scroll bar is being moved by a jump (the list keeps what was clicked)
         self._user_scrolls = 0                                   # how often the user scrolled (a jump is not corrected after that)
         self.summary: SummaryPanel | None = None                 # the written summary on screen (its section is the first one)
-        self._pool: tuple[str, dict[int, int]] = ("", {})        # the Deck builder's pool: set code, {card_id: copies}
+        self._pool: tuple[str, dict[int, int]] = ("", {})        # the Deck Builder's pool: set code, {card_id: copies}
         self._best: tuple[str, str, str] = ("", "", "")          # the builder's best deck from it: set, format, main colors
         self._pool_info: dict[str, dict] = {}                    # set -> card_info (for the pool section and the marks)
         self._pool_vals: dict[tuple[str, str], dict] = {}        # (set, format) -> card_values
@@ -349,7 +386,19 @@ class ReportTab(QWidget):
         self.pool_hint: QLabel | None = None                     # the line under the Summary that asks for a pool
         self.pool_summary: dict = {}                             # what the pool section lists (pairs, good, watch, best), for tests
         self.explorer: CardExplorer | None = None
+        self.provisional_panel: ProvisionalDraftPanel | None = None
+        self.provisional_insights: dict[str, dict] = {}          # set -> draft_provisional_insights payload
+        self._prov_built: dict[str, tuple[bool, str | None]] = {}
+        self._prov_loaded: str | None = None
+        self._prov_task_set: str | None = None
+        self._prov_failed: str | None = None
+        self._prov_tried: set[str] = set()
         self._cheat_path = ""
+        self._dossier_path = ""
+        self.provisional_task = TaskController(self)
+        self.provisional_task.result.connect(self._on_provisional_result)
+        self.provisional_task.error.connect(self._on_provisional_error)
+        self.provisional_task.ended.connect(self._on_provisional_ended)
         self.pool_task = TaskController(self)                    # card table + card values for the pool section (the values load the model)
         self.pool_task.result.connect(self._on_pool_data)
         self.pool_task.error.connect(self._on_pool_error)
@@ -358,6 +407,10 @@ class ReportTab(QWidget):
         self.cheat_task.result.connect(self._on_cheat_result)
         self.cheat_task.error.connect(self._on_cheat_error)
         self.cheat_task.ended.connect(self._update_controls)
+        self.dossier_task = TaskController(self)                 # standalone per-archetype HTML dossier
+        self.dossier_task.result.connect(self._on_dossier_result)
+        self.dossier_task.error.connect(self._on_dossier_error)
+        self.dossier_task.ended.connect(self._update_controls)
         self.task = TaskController(self)
         self.task.started.connect(self._on_started)
         self.task.progress.connect(lambda f, m: self.strip.update_progress(f, m))
@@ -370,10 +423,13 @@ class ReportTab(QWidget):
         root.setContentsMargins(12, 12, 12, 12)
         root.setSpacing(8)
         head = QHBoxLayout()
+        head.setSpacing(10)                                            # (as widgets.TabHeader)
         title = QLabel("Report")
         title.setFont(sized_font(self.font(), 3, bold=True))
         head.addWidget(title)
-        head.addSpacing(10)
+        self.mode_badge = ModeBadge("sealed")                          # the window's Sealed | Draft switch decides the sections
+        head.addWidget(self.mode_badge)
+        head.addSpacing(4)
         head.addWidget(QLabel("Set"))
         self.set_combo = ElidedCombo()
         self.set_combo.setToolTip("Sets with a calculated model")
@@ -397,6 +453,8 @@ class ReportTab(QWidget):
         head.addWidget(self.refresh_btn)
         self.cheat_btn = export_ui.make_cheat_button(self)
         head.addWidget(self.cheat_btn)
+        self.dossier_btn = export_ui.make_dossier_button(self)
+        head.addWidget(self.dossier_btn)
         self.export_btn = export_ui.make_button(self)
         head.addWidget(self.export_btn)
         root.addLayout(head)
@@ -450,8 +508,16 @@ class ReportTab(QWidget):
         sc = self.set_code()
         return (sc, self.fmt()) if sc else None
 
+    @staticmethod
+    def _is_pick_only(st: Any) -> bool:
+        if st is None or getattr(st, "has_model", False):
+            return False
+        fs = getattr(st, "files", None) or []
+        return any(f.kind == "draft" and f.event == "PremierDraft" for f in fs) and not any(f.kind == "game" for f in fs)
+
     def _is_provisional(self, code: str) -> bool:
-        return bool(getattr(self.statuses.get(code), "provisional", False))
+        st = self.statuses.get(code)
+        return bool(getattr(st, "provisional", False)) or self._is_pick_only(st)
 
     def _show_message(self, text: str) -> None:
         self.scroll.setMinimumWidth(0)
@@ -472,22 +538,40 @@ class ReportTab(QWidget):
         export_ui.set_enabled(self.export_btn, bool(self.set_code()), not every)
         shown = self.current is not None and self._loaded_key == self.key() and not self.current.get("too_few") and not self.message.isVisible()
         export_ui.set_cheat_enabled(self.cheat_btn, shown and not self.cheat_task.running, every, shown)
+        export_ui.set_dossier_enabled(self.dossier_btn, shown and not self.dossier_task.running, every, shown)
+        for b in (self.cheat_btn, self.dossier_btn, self.export_btn):
+            b.setVisible(self._mode != "draft")                  # Sealed-only: the cheat sheet, the dossier and the export have no Draft version
 
     # ------------------------------------------------------------------ sets
     def refresh_sets(self, statuses: list) -> None:
-        """The Sets tab's list changed: keep the sets that have a model; a rebuilt model drops that set's cached reports."""
-        self.statuses = {st.set_code: st for st in statuses if st.has_model}
-        if {c: st.built_at for c, st in self.statuses.items()} != self.built:
+        """The Sets tab's list changed: keep sets with a model or PremierDraft pick-only data; a rebuilt model drops cached reports."""
+        self.statuses = {st.set_code: st for st in statuses if st.has_model or self._is_pick_only(st)}
+        if {c: st.built_at for c, st in self.statuses.items() if st.has_model} != {c: b for c, b in self.built.items() if b is not None}:
             self.cross = None                                    # the lessons were made from other models
             if self._loaded_key and self._loaded_key[0] == ALL:
                 self._loaded_key = None
         for code, st in self.statuses.items():
+            prov_key = (bool(st.has_model), st.built_at)
+            if self._prov_built.get(code) not in (None, prov_key):
+                self.provisional_insights.pop(code, None)
+                self._prov_tried.discard(code)
+                if self._prov_loaded == code:
+                    self._prov_loaded = None
+                if self._prov_failed == code:
+                    self._prov_failed = None
+            self._prov_built[code] = prov_key
             if self.built.get(code) not in (None, st.built_at):
                 for k in [k for k in self.reports if k[0] == code]:
                     del self.reports[k]
                 for k in [k for k in self.mulligans if k[0] == code]:
                     del self.mulligans[k]
                 self.draft_sleepers.pop(code, None)
+                for k in [k for k in self.splash_econ if k[0] == code]:
+                    del self.splash_econ[k]
+                for k in [k for k in self.arch_wins if k[0] == code]:
+                    del self.arch_wins[k]
+                self.commitments.pop(code, None)
+                self.draft_ranks.pop(code, None)
                 self._pool_info.pop(code, None)                  # (the card values belong to the old model)
                 for k in [k for k in self._pool_vals if k[0] == code]:
                     del self._pool_vals[k]
@@ -551,7 +635,7 @@ class ReportTab(QWidget):
         self._apply_set()
 
     def show_pair(self, code: str, fmt: str, key: str) -> None:
-        """Open the archetype block of color pair `key` for set `code` and format `fmt` (the Deck builder's link): select the set and format,
+        """Open the archetype block of color pair `key` for set `code` and format `fmt` (the Deck Builder's link): select the set and format,
         load the report if needed, open the block and scroll to it."""
         self.select_set(code)
         if self.set_code() != code:
@@ -732,32 +816,7 @@ class ReportTab(QWidget):
             self._load_cross()
             return
         if self._is_provisional(k[0]):
-            from sealed_lab import provisional as _pv
-
-            sc = k[0]
-            self.current = None
-            if refresh:
-                self.draft_sleepers.pop(sc, None)
-            if sc in self.draft_sleepers:
-                if self._loaded_key != (sc, "provisional"):
-                    self._render_provisional(sc)
-                return
-            self._loaded_key = None
-            self._show_message(_pv.UNAVAILABLE)            # a provisional model (pick data only) has no games to report on
-            dfn = getattr(self.api, "draft_sleepers", None)
-            if dfn is None or self.task.running:
-                return
-            self._task_key = (sc, "provisional")
-
-            def prov_job(progress, cancel):
-                try:
-                    ds = dfn(sc, refresh=refresh)
-                except Exception:  # noqa: BLE001 - descriptive pick section never fails the tab
-                    ds = dict(available=False, set_code=sc, provisional=True,
-                              reason=f"No PremierDraft pick file is available for {sc}.")
-                return dict(_provisional_draft=True, set_code=sc, draft_sleepers=ds)
-
-            self.task.run(prov_job, label=f"drafting {sc}")
+            self._load_provisional(k[0], refresh=refresh)
             return
         if not refresh and k in self.reports:
             self.current = self.reports[k]
@@ -767,15 +826,26 @@ class ReportTab(QWidget):
             return
         if self.task.running:
             return                                           # `_on_ended` starts the wanted one
-        if refresh:
-            self.reports.pop(k, None)
-            self.mulligans.pop(k, None)
-            self.draft_sleepers.pop(k[0], None)
         sc, fm = k
         self._task_key = k
+        # Color commitment and Diamond+ vs Bronze–Gold picks are format-independent, but Refresh still
+        # invokes them with refresh=False so their cache signature detects pick-file or model changes.
+        need_cc = refresh or (sc not in self.commitments)
+        need_drp = refresh or (sc not in self.draft_ranks)
+        need_ds = refresh or (sc not in self.draft_sleepers)
+
+        def _check_cancel(cancel) -> None:
+            if cancel is not None and cancel.is_set():
+                raise Cancelled("Cancelled")
 
         def job(progress, cancel):
+            def _step(msg: str, frac: float) -> None:
+                _check_cancel(cancel)
+                if progress is not None:
+                    progress(frac, msg)
+
             rep = self.api.set_report(sc, fm, refresh=refresh, progress=progress, cancel=cancel)
+            _step("Loading opening-hand summary…", 0.72)
             mull = None
             mfn = getattr(self.api, "mulligan_summary", None)
             if mfn is not None:
@@ -785,14 +855,55 @@ class ReportTab(QWidget):
                     mull = dict(available=False, set_code=sc, fmt=fm, min_hands=200,
                                 reason=f"No replay data is available for {sc}.")
             ds = None
-            dfn = getattr(self.api, "draft_sleepers", None)
-            if dfn is not None:
+            if need_ds:
+                _step("Loading draft value vs pick summary…", 0.78)
+                dfn = getattr(self.api, "draft_sleepers", None)
+                if dfn is not None:
+                    try:
+                        ds = dfn(sc, refresh=refresh)
+                    except Exception:  # noqa: BLE001 - descriptive draft section never fails the report
+                        ds = dict(available=False, set_code=sc,
+                                  reason=f"No PremierDraft pick file is available for {sc}.")
+            _step("Loading splash economics…", 0.84)
+            spl_ec = None
+            sfn = getattr(self.api, "splash_economics", None)
+            if sfn is not None:
                 try:
-                    ds = dfn(sc, refresh=refresh)
-                except Exception:  # noqa: BLE001 - descriptive draft section never fails the report
-                    ds = dict(available=False, set_code=sc,
-                              reason=f"No PremierDraft pick file is available for {sc}.")
-            return dict(_report_bundle=True, report=rep, mulligans=mull, draft_sleepers=ds)
+                    spl_ec = sfn(sc, fm, refresh=refresh)
+                except Exception:  # noqa: BLE001 - descriptive splash economics section never fails the report
+                    spl_ec = dict(available=False, set_code=sc, fmt=fm,
+                                  reason=f"Splash economics data is not available for {sc}.")
+            _step("Loading archetype win profiles…", 0.90)
+            aw = None
+            afn = getattr(self.api, "archetype_wins", None)
+            if afn is not None:
+                try:
+                    aw = afn(sc, fm, refresh=refresh)
+                except Exception:  # noqa: BLE001 - descriptive replay section never fails the report
+                    aw = dict(available=False, set_code=sc, fmt=fm, min_games=200,
+                              reason=f"No replay data is available for {sc}.")
+            cc = None
+            if need_cc:
+                _step("Loading color commitment…", 0.94)
+                cfn = getattr(self.api, "color_commitment", None)
+                if cfn is not None:
+                    try:
+                        cc = cfn(sc, refresh=False)
+                    except Exception:  # noqa: BLE001 - descriptive draft commitment section never fails the report
+                        cc = dict(available=False, set_code=sc,
+                                  reason=f"No PremierDraft pick file is registered for {sc}.")
+            drp = None
+            if need_drp:
+                _step("Loading Diamond+ vs Bronze–Gold picks…", 0.98)
+                drfn = getattr(self.api, "draft_rank_picks", None)
+                if drfn is not None:
+                    try:
+                        drp = drfn(sc, refresh=False)
+                    except Exception:  # noqa: BLE001 - descriptive draft picking section never fails the report
+                        drp = dict(available=False, set_code=sc,
+                                   reason=f"No PremierDraft pick file is available for {sc}.")
+            _check_cancel(cancel)
+            return dict(_report_bundle=True, _refreshed=bool(refresh), report=rep, mulligans=mull, draft_sleepers=ds, splash_econ=spl_ec, arch_wins=aw, color_commitment=cc, draft_ranks=drp)
 
         self.task.run(job, label=f"report {sc} {fm}")
 
@@ -817,15 +928,16 @@ class ReportTab(QWidget):
             self._clear_sections()
             self._pair_widgets = {}
             self.message.setVisible(False)
-            secs: list[Section] = [self._summary_section(hint=False)]
+            secs: list = [self._summary_section(hint=False)]
             for w in cross_view.build_sections(self.cross, self.font(), Section):
                 w.key = w.objectName()
                 w.short = "All sets" if w.key == "cross_intro" else w.title.replace("  ", " ")
                 secs.append(w)
+            secs = self._for_mode(secs)
             for w in secs:
                 self.body_lay.addWidget(w)
             self.body_lay.addStretch(1)
-            self._fill_nav(secs)
+            self._fill_nav([w for w in secs if isinstance(w, Section)])
             self.scroll.setMinimumWidth(0)
             QTimer.singleShot(0, self._apply_pending_focus)
             QTimer.singleShot(0, self._update_controls)
@@ -851,16 +963,43 @@ class ReportTab(QWidget):
             return
         mull = None
         ds = None
+        spl_ec = None
+        aw = None
+        cc = None
+        drp = None
+        refreshed = False
         if rep.get("_report_bundle"):
+            refreshed = bool(rep.get("_refreshed"))
             mull = rep.get("mulligans")
             ds = rep.get("draft_sleepers")
+            spl_ec = rep.get("splash_econ")
+            aw = rep.get("arch_wins")
+            cc = rep.get("color_commitment")
+            drp = rep.get("draft_ranks")
             rep = rep["report"]
         k = (rep["set_code"], rep["fmt"])
+        # Replace cached entries only once the fresh result arrives (never discard before the job finishes)
         self.reports[k] = rep
         if mull is not None:
             self.mulligans[k] = mull
+        elif refreshed:
+            self.mulligans.pop(k, None)
         if ds is not None:
             self.draft_sleepers[rep["set_code"]] = ds
+        if spl_ec is not None:
+            self.splash_econ[k] = spl_ec
+        elif refreshed:
+            self.splash_econ.pop(k, None)
+        if aw is not None:
+            self.arch_wins[k] = aw
+        elif refreshed:
+            self.arch_wins.pop(k, None)
+        if cc is not None:
+            self.commitments[rep["set_code"]] = cc
+        if drp is not None:
+            self.draft_ranks[rep["set_code"]] = drp
+        if refreshed and self._loaded_key == k:
+            self._loaded_key = None
         self.strip.end("Report ready" if not rep.get("cached") else "Ready")
 
     def _on_error(self, tb: str) -> None:
@@ -923,10 +1062,189 @@ class ReportTab(QWidget):
             return
         self.errorOccurred.emit(short_error(tb), tb)
 
+    def mode(self) -> str:
+        return self._mode
+
+    def set_mode(self, mode: str) -> None:
+        """The window's Sealed | Draft switch: the page shows the sections of that mode (the report itself is not recomputed)."""
+        mode = "draft" if mode == "draft" else "sealed"
+        self.mode_badge.set_mode(mode)
+        if mode == self._mode:
+            return
+        self._mode = mode
+        self._update_controls()
+        if self.current is not None:
+            self.render()
+        elif self._loaded_key == (ALL, ""):
+            self.render_cross()
+        elif self._loaded_key is not None and self._loaded_key[1] == "provisional":
+            self._render_provisional(self._loaded_key[0])
+
+    def _for_mode(self, parts: list) -> list:
+        """`parts` filtered to the current mode; Draft mode with no Draft section: a short muted line instead of an empty page."""
+        out = sections_for_mode(parts, self._mode)
+        if self._mode == "draft" and not any(isinstance(w, Section) and section_mode(w.key) == "draft" for w in out):
+            lab = muted(QLabel(NO_DRAFT_SECTIONS))
+            lab.setObjectName("noDraftLine")
+            lab.setWordWrap(True)
+            out.insert(0, lab)
+        return out
+
+    def _load_provisional(self, code: str, refresh: bool = False) -> None:
+        """Show `provisional.UNAVAILABLE` for the Sealed report plus provisional Draft insights (Stage 1 picks-only or Stage 2 provisional model)."""
+        from sealed_lab import provisional as _pv
+
+        self.current = None
+        if refresh:
+            self.provisional_insights.pop(code, None)
+            self.draft_sleepers.pop(code, None)
+            self._prov_tried.discard(code)
+        st = self.statuses.get(code)
+        has_model = bool(getattr(st, "has_model", False))
+        need_ds = has_model and getattr(self.api, "draft_sleepers", None) is not None and code not in self.draft_sleepers
+        if code in self.provisional_insights and not need_ds:
+            if self._prov_loaded != code or self._loaded_key != (code, "provisional"):
+                self._render_provisional(code)
+            return
+        self._loaded_key = None
+        self._show_message(_pv.UNAVAILABLE)
+        pfn = getattr(self.api, "draft_provisional_insights", None)
+        dfn = getattr(self.api, "draft_sleepers", None)
+        if (pfn is None and dfn is None) or self.provisional_task.running or self._prov_failed == code:
+            return
+        self._prov_task_set = code
+
+        def prov_job(progress, cancel):
+            prov_data = None
+            if pfn is not None:
+                try:
+                    prov_data = pfn(code, refresh=refresh)
+                except Exception:  # noqa: BLE001
+                    prov_data = dict(available=False, set_code=code, reason=f"No PremierDraft pick file is available for {code}.")
+            ds_data = None
+            if has_model and dfn is not None:
+                try:
+                    ds_data = dfn(code, refresh=refresh)
+                except Exception:  # noqa: BLE001
+                    ds_data = dict(available=False, set_code=code, provisional=True,
+                                   reason=f"No PremierDraft pick file is available for {code}.")
+            return dict(_provisional_bundle=True, set_code=code, provisional_insights=prov_data, draft_sleepers=ds_data)
+
+        self.provisional_task.run(prov_job, label=f"provisional draft {code}")
+
+    def _render_provisional(self, code: str, data: dict | None = None) -> None:
+        from sealed_lab import provisional as _pv
+
+        self._owned = self._owned_names()
+        self._rendering = True
+        try:
+            self.current = None
+            self._loaded_key = (code, "provisional")
+            self._clear_sections()
+            self._pair_widgets = {}
+            self.message.setText(_pv.UNAVAILABLE)
+            self.message.setVisible(self._mode == "sealed")          # (the Sealed report is what is unavailable: Draft mode shows the Draft sections)
+            self._prov_loaded = code
+            parts: list = []
+            st = self.statuses.get(code)
+            if getattr(st, "has_model", False) and code in self.draft_sleepers:
+                ds_sec = self._draft_sleepers(code)
+                if ds_sec is not None:
+                    parts.append(ds_sec)
+            pdata = data if data is not None else self.provisional_insights.get(code)
+            if pdata and pdata.get("available"):
+                sec = Section("Drafting: pick statistics & wheel rates", key="provisional_draft", short="Draft picks")
+                panel = ProvisionalDraftPanel(pdata, self)
+                panel.cardHovered.connect(self._show_card)
+                panel.cardLeft.connect(self.hover_popup.hide)
+                sec.lay.addWidget(panel)
+                self.provisional_panel = panel
+                parts.append(sec)
+            secs: list[Section] = []
+            for w in self._for_mode(parts):                          # the window's Sealed | Draft switch
+                self.body_lay.addWidget(w)
+                if isinstance(w, Section):
+                    secs.append(w)
+            self.body_lay.addStretch(1)
+            self._fill_nav(secs)
+            self.scroll.setMinimumWidth(0)
+            self._update_controls()
+        finally:
+            self._rendering = False
+
+    def _on_provisional_result(self, payload: object) -> None:
+        if not isinstance(payload, dict) or not payload.get("set_code"):
+            if self._prov_task_set:
+                self._prov_tried.add(self._prov_task_set)
+            return
+        sc = str(payload["set_code"]).upper()
+        self._prov_tried.add(sc)
+        if payload.get("_provisional_bundle"):
+            if payload.get("provisional_insights") is not None:
+                self.provisional_insights[sc] = payload["provisional_insights"]
+            if payload.get("draft_sleepers") is not None:
+                self.draft_sleepers[sc] = payload["draft_sleepers"]
+        else:
+            self.provisional_insights[sc] = payload
+        if self.set_code() == sc and self._is_provisional(sc):
+            self._render_provisional(sc)
+
+    def _on_provisional_error(self, tb: str) -> None:
+        self._prov_failed = self._prov_task_set
+        if self._prov_task_set:
+            self._prov_tried.add(self._prov_task_set)
+        log.error("provisional draft insights failed\n%s", tb)
+
+    def _on_provisional_ended(self) -> None:
+        sc = self.set_code()
+        if (
+            sc
+            and self._is_provisional(sc)
+            and sc not in self.provisional_insights
+            and sc not in self._prov_tried
+            and sc != self._prov_failed
+            and self.isVisible()
+        ):
+            self._load_provisional(sc)
+
+    # ------------------------------------------------------------------ archetype dossier
+    def start_dossier(self, code: str, fmt: str, path: str) -> bool:
+        """Build the standalone per-archetype HTML dossier in the background and save it as `path`."""
+        if self.dossier_task.running:
+            return False
+        self._dossier_path = path
+        api = self.api
+        ok = self.dossier_task.run(lambda progress, cancel: api.export_archetype_dossier(code, fmt), label=f"dossier {code} {fmt}")
+        self._update_controls()
+        return ok
+
+    def _on_dossier_result(self, page: object) -> None:
+        from pathlib import Path
+
+        path = Path(self._dossier_path)
+        try:
+            html = str(page)
+            path.write_text(html, encoding="utf-8")
+        except OSError as e:
+            self.errorOccurred.emit(f"Could not save the archetype dossier: {e}", "")
+            return
+        msg = f"Saved the archetype dossier to {path} ({len(html.encode('utf-8')) / 1024:.0f} KB)"
+        self.logMessage.emit(msg)
+        self.statusMessage.emit(msg)
+        export_ui.open_file(str(path))
+
+    def _on_dossier_error(self, tb: str) -> None:
+        if "SetBusy" in tb:
+            self.errorOccurred.emit("The set is being recalculated: try the archetype dossier again when it has finished.", tb)
+            return
+        self.errorOccurred.emit(short_error(tb), tb)
+
     def wait(self, ms: int = 8000) -> None:
         self.task.wait(ms)
+        self.provisional_task.wait(ms)
         self.pool_task.wait(ms)
         self.cheat_task.wait(ms)
+        self.dossier_task.wait(ms)
 
     # ------------------------------------------------------------------ rendering
     def changeEvent(self, event) -> None:
@@ -944,6 +1262,7 @@ class ReportTab(QWidget):
         """Remove every section (the message label stays as the first item)."""
         self._secs, self._details = {}, {}
         self._card_links, self._pool_sec, self.pool_hint, self.explorer = [], None, None, None
+        self.provisional_panel, self._prov_loaded = None, None
         self.nav.clear()
         self.nav.setVisible(False)
         while self.body_lay.count() > 1:
@@ -955,7 +1274,7 @@ class ReportTab(QWidget):
                 w.deleteLater()
 
     def render(self) -> None:
-        """Draw the report on screen (from `self.current`), then what depends on the pool of the Deck builder."""
+        """Draw the report on screen (from `self.current`), then what depends on the pool of the Deck Builder."""
         self._render_report()
         self._pool_changed()
         self._update_controls()
@@ -971,31 +1290,47 @@ class ReportTab(QWidget):
             self._pair_widgets = {}
             if rep.get("too_few"):
                 self.message.setText("Not enough games in this format yet for a report.")
-                self.message.setVisible(True)
-                summary = self._summary_section()
-                self.body_lay.addWidget(summary)
+                self.message.setVisible(self._mode == "sealed")
+                parts = self._for_mode([self._summary_section()])
+                for w in parts:
+                    self.body_lay.addWidget(w)
                 self.body_lay.addStretch(1)
-                self._fill_nav([summary])
+                self._fill_nav([w for w in parts if isinstance(w, Section)])
                 return
             self.message.setVisible(False)
             summary = self._summary_section()
+            # Sealed sections first
             parts = [summary, self._intro(rep), self._glance(rep), self._pairs(rep), self._cards(rep)]
             if rep.get("archetypes", {}).get("pairs"):
                 parts.append(self._archetypes(rep))
+            aw_sec = self._archetype_wins(rep)           # descriptive how each archetype wins (from replays)
+            if aw_sec is not None:
+                parts.append(aw_sec)
             if rep.get("shape", {}).get("rows"):
                 parts.append(self._shape(rep))
-            mull_sec = self._mulligans(rep)              # descriptive opening-hand rates, after the deck shape
+            spl_sec = self._splash_economics(rep)        # observed splash economics by fixer count
+            if spl_sec is not None:
+                parts.append(spl_sec)
+            mull_sec = self._mulligans(rep)              # descriptive opening-hand rates
             if mull_sec is not None:
                 parts.append(mull_sec)
-            ds_sec = self._draft_sleepers(rep["set_code"])
-            if ds_sec is not None:
-                parts.append(ds_sec)
             if rep.get("evolution"):
                 parts.append(self._evolution(rep))
             if rep.get("compare"):
                 parts.append(self._compare(rep))
+            # Drafting sections (PremierDraft pick data)
+            ds_sec = self._draft_sleepers(rep["set_code"])
+            if ds_sec is not None:
+                parts.append(ds_sec)
+            cc_sec = self._color_commitment(rep)          # observed PremierDraft color commitment curve
+            if cc_sec is not None:
+                parts.append(cc_sec)
+            drp_sec = self._draft_rank_picks(rep)        # descriptive Diamond+ vs Bronze–Gold PremierDraft picking
+            if drp_sec is not None:
+                parts.append(drp_sec)
             if rep.get("data_notes"):
                 parts.append(self._data_notes(rep))
+            parts = self._for_mode(parts)
             for w in parts:
                 self.body_lay.addWidget(w)
             self.body_lay.addStretch(1)
@@ -1015,7 +1350,7 @@ class ReportTab(QWidget):
 
     def _summary_section(self, hint: bool = True) -> Section:
         """The written report as the first section (it reads `api.written_report`; the text covers both formats).  `hint`: the line under it that
-        asks for a pool (shown while the report on screen has none of the Deck builder's pool)."""
+        asks for a pool (shown while the report on screen has none of the Deck Builder's pool)."""
         sec = Section("Summary", key="summary", short="Summary")
         panel = SummaryPanel(self.api)
         panel.factClicked.connect(self._on_fact_clicked)
@@ -1036,7 +1371,7 @@ class ReportTab(QWidget):
 
     # ------------------------------------------------------------------ "For your pool"
     def set_pool(self, code: str, pool: dict) -> None:
-        """The Deck builder's pool changed ({card_id: copies} of a set; ("", {}) = none): show or drop the "For your pool" section and the
+        """The Deck Builder's pool changed ({card_id: copies} of a set; ("", {}) = none): show or drop the "For your pool" section and the
         marks of the cards you own, live (the report itself is not recomputed)."""
         self._pool = ((code or "").upper(), {int(k): int(v) for k, v in (pool or {}).items() if int(v) > 0})
         self._pool_changed()
@@ -1269,7 +1604,7 @@ class ReportTab(QWidget):
         rows = self._pool_rows(info, vals)
         n_spells = sum(r["copies"] for r in rows)
         sec.sentence(f"{n_spells} non-land cards of your pool are in this set's card table.  Everything below comes from the figures of this report and the "
-                     f"model's card values; it changes when you change the pool in the Deck builder.", bullet=False)
+                     f"model's card values; it changes when you change the pool in the Deck Builder.", bullet=False)
         labels = {r["key"]: r["label"] for r in rep["pairs"]["rows"] if len(r.get("key", "")) == 2}
         set_rows = {r["key"]: r for r in rep["pairs"]["rows"] if len(r.get("key", "")) == 2 and not r.get("hidden")}
         support = self.pair_support(rows)
@@ -1417,21 +1752,173 @@ class ReportTab(QWidget):
         sec.note(rep["notes"]["glance"])
         return sec
 
+    def _splash_economics(self, rep: dict) -> QWidget | None:
+        """Observed splash vs no-splash win-rate differences by fixer count (0-2, 3, 4+ fixers), matched on skill & non-splash deck quality."""
+        from sealed_lab.splash_economics import OBSERVED_NOTE
+
+        k = (rep["set_code"], rep["fmt"])
+        se = self.splash_econ.get(k)
+        sec = Section("Splash economics by fixer count", key="splash_economics", short="Splash fixers")
+        if se is None:             # filled by the report job; never computed on the GUI thread
+            if getattr(self.api, "splash_economics", None) is None:
+                return None
+            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return sec
+        if not se.get("available"):
+            reason = se.get("reason") or f"Not enough 2-color Sealed games in this format for splash economics."
+            sec.sentence(reason, bullet=False)
+            sec.note(se.get("note") or OBSERVED_NOTE)
+            return sec
+
+        fmt_lbl = "Best of 1" if rep["fmt"] == "bo1" else "Best of 3"
+        sec.sentence(
+            f"Compares 2-color {fmt_lbl} Sealed decks splashing a third color ({se.get('n_splash_decks', 0):,} decks, "
+            f"{se.get('n_splash_games', 0):,} games) against non-splashing decks of the same main color pair "
+            f"({se.get('n_no_splash_decks', 0):,} decks, {se.get('n_no_splash_games', 0):,} games), matched on pilot skill, "
+            f"main color pair, and non-splash deck quality (excluding splashed cards).  "
+            f"Fixers are non-basic lands and in-color spells that produce at least two colors or fetch lands (shared with the main report).",
+            bullet=False,
+        )
+
+        bands = se.get("bands") or []
+        shown = [b for b in bands if not b.get("hidden") and b.get("effect_pp") is not None]
+        if bands:
+            tight = [b for b in shown if b.get("se_pp", 99) < 4]
+            scale = (
+                max(
+                    1.5,
+                    max(max(abs(b["effect_pp"]), abs(b["effect_pp"]) + 1.96 * b["se_pp"]) for b in tight) * 1.05,
+                )
+                if tight
+                else 3.0
+            )
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(10)
+            grid.setVerticalSpacing(4)
+            grid.setColumnStretch(3, 1)
+            self._grid_header(
+                grid,
+                [
+                    ("Fixers", "Splash-fixing non-basic lands and in-color fixing spells in the deck"),
+                    ("Decks", "Splash decks in this fixer band (and share of splash decks)"),
+                    ("Games", "Sealed games played by decks in this fixer band"),
+                    ("Matched win-rate diff vs no splash (points)", POINTS_TIP),
+                    ("", ""),
+                    ("95% CI", "95% confidence interval (clustered by event), in percentage points"),
+                    ("How sure?", BADGE_TIP),
+                ],
+                right=(1, 2, 4, 5),
+            )
+            for i, b in enumerate(bands, start=1):
+                lbl = ElidedLabel(str(b["label"]), min_chars=8)
+                grid.addWidget(lbl, i, 0)
+                sh_txt = f"{b['n_decks']:,} ({b['share_of_splash'] * 100:.0f}%)"
+                grid.addWidget(self._num_label(sh_txt), i, 1)
+                grid.addWidget(muted(self._num_label(f"{b['n_games']:,}")), i, 2)
+                if b.get("hidden") or b.get("effect_pp") is None:
+                    few = muted(QLabel(f"Too few decks (< {se.get('min_band_decks', 30)})"))
+                    few.setFont(sized_font(self.font(), -1))
+                    grid.addWidget(few, i, 3, 1, 4)
+                else:
+                    eff, s_e = float(b["effect_pp"]), float(b["se_pp"])
+                    lo, hi = float(b.get("ci_lo", eff - 1.96 * s_e)), float(b.get("ci_hi", eff + 1.96 * s_e))
+                    bar = EffectBar(eff, lo, hi, scale, b["badge"])
+                    bar.setToolTip(f"{pts(eff)} points vs matched no-splash decks; {b['range']}; {b['n_decks']:,} decks")
+                    grid.addWidget(bar, i, 3)
+                    val = self._num_label(
+                        pts(eff),
+                        b["badge"] != "weak",
+                        None if b["badge"] == "weak" else ("good" if eff >= 0 else "bad"),
+                    )
+                    grid.addWidget(val, i, 4)
+                    ci_lab = muted(self._num_label(f"{pts(lo)} to {pts(hi)}"))
+                    ci_lab.setFont(sized_font(self.font(), -1))
+                    grid.addWidget(ci_lab, i, 5)
+                    grid.addWidget(Badge(b["badge"], f"{b['label']}: {b['range']}."), i, 6)
+            sec.lay.addWidget(wrap_widget(grid))
+
+        # Per-fixer-card breakdown (split by event)
+        fc_head = QLabel("<b>Individual fixer cards vs other splash decks (split by event)</b>")
+        fc_head.setTextFormat(Qt.TextFormat.RichText)
+        sec.lay.addWidget(fc_head)
+        fixers = se.get("fixer_cards") or []
+        if fixers:
+            fgrid = QGridLayout()
+            fgrid.setHorizontalSpacing(10)
+            fgrid.setVerticalSpacing(3)
+            fgrid.setColumnStretch(0, 1)
+            self._grid_header(
+                fgrid,
+                [
+                    ("Fixer card", "Listed only when Likely/Strong vs other splash decks and agreeing in sign across both halves (split by event; the same players can be in both halves)"),
+                    ("Decks", "Splash decks using this card as a fixer"),
+                    ("Games", "Sealed games with this fixer in a splash deck"),
+                    ("vs other splash (pts)", "Matched win-rate difference vs other splash decks (excluding this fixer's own beta from non-splash quality). " + POINTS_TIP),
+                    ("95% CI", "95% confidence interval (clustered by event), in percentage points"),
+                    ("Two halves", "Split by event (crc32(draft_id) & 1; the same players can be in both halves), in points"),
+                    ("How sure?", BADGE_TIP),
+                ],
+                right=(1, 2, 3, 4, 5),
+            )
+            for i, f in enumerate(fixers, start=1):
+                h0, h1 = f.get("halves_pp", [0.0, 0.0])[:2]
+                cap = (
+                    f"<b>{escape(str(f['name']))}</b><br>"
+                    f"Matched difference vs other splash decks: {pts(f['effect_pp'])} points ({f['range']}) "
+                    f"across {f['n_decks']:,} splash decks ({f['n_games']:,} games).<br>"
+                    f"Halves (split by event; the same players can be in both halves): {pts(h0)} and {pts(h1)} points."
+                )
+                link = CardLink(f["name"], cap)
+                self._wire(link)
+                fgrid.addWidget(link, i, 0)
+                fgrid.addWidget(self._num_label(f"{f['n_decks']:,}"), i, 1)
+                fgrid.addWidget(muted(self._num_label(f"{f['n_games']:,}")), i, 2)
+                fgrid.addWidget(
+                    self._num_label(pts(f["effect_pp"]), True, "good" if f["effect_pp"] >= 0 else "bad"),
+                    i,
+                    3,
+                )
+                lo = float(f.get("ci_lo", f["effect_pp"] - 1.96 * f["se_pp"]))
+                hi = float(f.get("ci_hi", f["effect_pp"] + 1.96 * f["se_pp"]))
+                ci_l = muted(self._num_label(f"{pts(lo)} to {pts(hi)}"))
+                ci_l.setFont(sized_font(self.font(), -1))
+                fgrid.addWidget(ci_l, i, 4)
+                hl = muted(self._num_label(f"{pts(h0)} / {pts(h1)}"))
+                hl.setFont(sized_font(self.font(), -1))
+                fgrid.addWidget(hl, i, 5)
+                fgrid.addWidget(Badge(f["badge"], f"{f['name']}: {f['range']}."), i, 6)
+            sec.lay.addWidget(wrap_widget(fgrid))
+        else:
+            skipped_reason = str(se.get("fixer_halves_skipped_reason") or "").strip()
+            tested = int(se.get("n_fixers_tested") or 0)
+            if skipped_reason:
+                sec.sentence(skipped_reason, bullet=False)
+            elif tested > 0:
+                sec.sentence(
+                    f"None of the {tested} fixer cards with enough splash decks replicated in the same direction across "
+                    f"both halves (split by event; the same players can be in both halves).",
+                    bullet=False,
+                )
+            else:
+                sec.sentence(
+                    f"No individual fixer card appeared in enough splash decks across both halves "
+                    f"(split by event; the same players can be in both halves) to report.",
+                    bullet=False,
+                )
+
+        sec.note(se.get("note") or OBSERVED_NOTE)
+        return sec
+
     def _mulligans(self, rep: dict) -> QWidget | None:
         """Purely descriptive opening-hand keep / mulligan summary from replay data (`candidate_hand_1`)."""
         k = (rep["set_code"], rep["fmt"])
         m = self.mulligans.get(k)
-        if m is None:
-            mfn = getattr(self.api, "mulligan_summary", None)
-            if mfn is None:
-                return None
-            try:
-                m = mfn(rep["set_code"], rep["fmt"])
-                self.mulligans[k] = m
-            except Exception:  # noqa: BLE001
-                m = dict(available=False, set_code=rep["set_code"], fmt=rep["fmt"], min_hands=200,
-                         reason=f"No replay data is available for {rep['set_code']}.")
         sec = Section("Opening-hand keep & mulligan rates", key="mulligans", short="Opening hands")
+        if m is None:              # filled by the report job; never computed on the GUI thread
+            if getattr(self.api, "mulligan_summary", None) is None:
+                return None
+            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return sec
         if not m.get("available"):
             reason = m.get("reason") or f"No replay data is available for {rep['set_code']}."
             sec.sentence(f"{reason} Opening-hand card keep and mulligan rates require 17Lands replay files.", bullet=False)
@@ -1518,37 +2005,11 @@ class ReportTab(QWidget):
         )
         return sec
 
-    def _render_provisional(self, set_code: str) -> None:
-        """For a provisional (pick-only) set: keep the unavailable banner for the Sealed report and show the Draft value-vs-pick section."""
-        from sealed_lab import provisional as _pv
-
-        self._owned = self._owned_names()
-        self._rendering = True
-        try:
-            self.current = None
-            self._loaded_key = (set_code, "provisional")
-            self._clear_sections()
-            self._pair_widgets = {}
-            self.message.setText(_pv.UNAVAILABLE)
-            self.message.setVisible(True)
-            ds_sec = self._draft_sleepers(set_code)
-            secs: list[Section] = []
-            if ds_sec is not None:
-                self.body_lay.addWidget(ds_sec)
-                if isinstance(ds_sec, Section):
-                    secs.append(ds_sec)
-            self.body_lay.addStretch(1)
-            self._fill_nav(secs)
-            self.scroll.setMinimumWidth(0)
-            self._update_controls()
-        finally:
-            self._rendering = False
-
     def _draft_sleepers(self, set_code: str) -> QWidget | None:
         """Descriptive Draft value-vs-pick-position section ("drafted later / earlier than its value" + early-vs-late ATA drift)."""
         sc = set_code.upper()
         ds = self.draft_sleepers.get(sc)
-        sec = Section("Drafting: value vs pick position", key="draft_sleepers", short="Drafting")
+        sec = Section("Drafting: value vs pick position", key="draft_sleepers", short="Draft: value")
         if ds is None:             # filled by the report job; never computed here (a cold run fits Draft values: about a minute)
             if getattr(self.api, "draft_sleepers", None) is None:
                 return None
@@ -1583,9 +2044,9 @@ class ReportTab(QWidget):
             src_txt = "Bo1 card values"
         sec.sentence(
             f"Based on {n_picks:,} PremierDraft picks{span} and {src_txt} ({n_el} cards with enough picks and games).  "
-            + (f"Only cards whose gap is at least {float(ds.get('min_half_pp', 1.0)):.1f} points in the same direction in two halves of the "
-               "provisional model's bootstrap draws are listed. Those halves come from the same pick data, not from independent data, so "
-               "this check is weaker than for a set with game data: read the 95% interval of each gap."
+            + (f"Only cards whose gap is at least {float(ds.get('min_half_pp', 1.0)):.1f} points in the same direction across "
+               "odd/even bootstrap re-draws of the provisional model are listed. Those bootstrap re-draws come from the same pick data, "
+               "not from independent halves of the data, so this check is weaker than for a set with game data: read the 95% interval of each gap."
                if ds.get("halves_source") == "bootstrap_draws" else
                f"Only cards whose gap is at least {float(ds.get('min_half_pp', 1.0)):.1f} points in the same direction in both independent halves are listed."),
             bullet=False,
@@ -1631,10 +2092,13 @@ class ReportTab(QWidget):
             for r_i, r in enumerate(rows, start=1):
                 halves_txt = ""
                 if r.get("r0") is not None and r.get("r1") is not None:
-                    halves_txt = f"<br>Two halves: {pts(r['r0'])} and {pts(r['r1'])} pp."
+                    if ds.get("halves_source") == "bootstrap_draws":
+                        halves_txt = f"<br>Bootstrap re-draws (odd / even): {pts(r['r0'])} and {pts(r['r1'])} pp."
+                    else:
+                        halves_txt = f"<br>Two halves: {pts(r['r0'])} and {pts(r['r1'])} pp."
                 tws_txt = f", taken {r['tws'] * 100:.0f}% when seen" if r.get("tws") is not None else ""
                 cap = (
-                    f"<b>{r['name']}</b> ({r['rarity']})<br>"
+                    f"<b>{escape(str(r['name']))}</b> ({escape(str(r['rarity']))})<br>"
                     f"ATA {r['ata']:.2f} ({int(r['takes']):,} takes{tws_txt}).<br>"
                     f"Value {pts(r['value_pp'])} pp (95% CI {_fmt_ci(r.get('ci_lo'), r.get('ci_hi'))}); "
                     f"expected {pts(r['expected'])} pp.<br>"
@@ -1737,8 +2201,192 @@ class ReportTab(QWidget):
         sec.note(
             "Observed PremierDraft pick positions and model card values only.  "
             "Rares and mythics share one pick-position curve because mythics are few.  "
-            "The Deck builder does not use pick positions or these lists."
+            "The Deck Builder does not use pick positions or these lists."
         )
+        return sec
+
+    def _archetype_wins(self, rep: dict) -> QWidget | None:
+        """Purely descriptive 'How each archetype wins' summary from replay shards."""
+        k = (rep["set_code"], rep["fmt"])
+        aw = self.arch_wins.get(k)
+        sec = Section("How each archetype wins", key="archetype_wins", short="How they win")
+        if aw is None:             # filled by the report job; never computed on the GUI thread
+            if getattr(self.api, "archetype_wins", None) is None:
+                return None
+            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return sec
+        if not aw.get("available"):
+            reason = aw.get("reason") or f"No replay data is available for {rep['set_code']}."
+            sec.sentence(
+                f"{reason} Archetype pacing, mana spent by turn, and early creature counts require 17Lands replay files.",
+                bullet=False,
+            )
+            return sec
+        rows = aw.get("rows") or []
+        if not rows:
+            sec.sentence(
+                f"No color pair or 3-color group reached at least {aw.get('min_games', 200)} replay games in this format "
+                f"({aw.get('n_games', 0):,} replay games recorded).",
+                bullet=False,
+            )
+            return sec
+        fmt_lbl = "Best of 1" if rep["fmt"] == "bo1" else "Best of 3"
+        s_max = int(aw.get("short_max_turns", 7))
+        l_min = int(aw.get("long_min_turns", 11))
+        sec.sentence(
+            f"Based on {aw.get('n_games', 0):,} {fmt_lbl} replay games ({aw.get('n_short', 0):,} short ≤{s_max} turns, "
+            f"{aw.get('n_long', 0):,} long ≥{l_min} turns).  Short and long game win rates are adjusted for pilot skill "
+            f"(with 95% intervals shown below each rate); rows are ordered fastest to slowest by mean winning turn "
+            f"(minimum {aw.get('min_games', 200)} games).",
+            bullet=False,
+        )
+
+        def wr_cell(wr: float | None, lo: float | None, hi: float | None, n_reg: int, label: str, reg_txt: str) -> QWidget:
+            w = QWidget()
+            v = QVBoxLayout(w)
+            v.setContentsMargins(0, 1, 0, 1)
+            v.setSpacing(0)
+            if wr is None or lo is None or hi is None:
+                lab = muted(self._num_label("–"))
+                lab.setToolTip(f"{label}: fewer than {aw.get('min_regime_games', 30)} {reg_txt} games ({n_reg:,} recorded).")
+                v.addWidget(lab)
+                return w
+            top = self._num_label(f"{wr * 100:.1f}%", True)
+            ci = muted(self._num_label(f"{lo * 100:.1f}–{hi * 100:.1f}%"))
+            ci.setFont(sized_font(self.font(), -2))
+            tip = (
+                f"{label} ({reg_txt}): {wr * 100:.1f}% skill-adjusted win rate "
+                f"(95% interval {lo * 100:.1f}%–{hi * 100:.1f}%, {n_reg:,} games)."
+            )
+            w.setToolTip(tip)
+            top.setToolTip(tip)
+            ci.setToolTip(tip)
+            v.addWidget(top)
+            v.addWidget(ci)
+            return w
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(4)
+        grid.setColumnStretch(0, 1)
+        self._grid_header(
+            grid,
+            [
+                ("Archetype", "Canonical color pairs and named 3-color groups with enough replay games"),
+                (f"Short (≤{s_max}t)", f"Skill-adjusted win rate in games ending on turn {s_max} or earlier (95% interval below)"),
+                (f"Long (≥{l_min}t)", f"Skill-adjusted win rate in games reaching turn {l_min} or later (95% interval below)"),
+                ("Avg win turn", "Mean turn number on which this archetype wins its games"),
+                ("Mana T1–4", "Mean total mana spent across completed own turns 1–4"),
+                ("Mana T5+/t", "Mean mana spent per completed own turn on turns 5–10"),
+                ("Creatures by T4", "Mean creatures cast across completed own turns 1–4"),
+                ("Games", "Total replay games recorded for this archetype"),
+            ],
+            right=(1, 2, 3, 4, 5, 6, 7),
+        )
+        for i, r in enumerate(rows, start=1):
+            cell = QWidget()
+            cl = QHBoxLayout(cell)
+            cl.setContentsMargins(0, 0, 0, 0)
+            cl.setSpacing(6)
+            pips = ColorPips()
+            pips.set_colors(r.get("colors") or "", "")
+            cl.addWidget(pips)
+            name = ElidedLabel(r["label"], min_chars=8)
+            name.setToolTip(
+                f"{r['label']}: {r['n_games']:,} replay games ({r['n_wins']:,} wins; "
+                f"{r['n_short']:,} short ≤{s_max}t, {r['n_long']:,} long ≥{l_min}t)."
+            )
+            cl.addWidget(name, 1)
+            grid.addWidget(cell, i, 0)
+            grid.addWidget(
+                wr_cell(r.get("short_wr"), r.get("short_lo"), r.get("short_hi"), r.get("n_short", 0), r["label"], f"short ≤{s_max} turns"),
+                i, 1,
+            )
+            grid.addWidget(
+                wr_cell(r.get("long_wr"), r.get("long_lo"), r.get("long_hi"), r.get("n_long", 0), r["label"], f"long ≥{l_min} turns"),
+                i, 2,
+            )
+            mwt = r.get("mean_win_turn")
+            mwt_lab = self._num_label(f"{mwt:.2f}" if mwt is not None else "–")
+            if mwt is not None and r.get("mean_win_turn_lo") is not None:
+                mwt_lab.setToolTip(
+                    f"Mean winning turn {mwt:.2f} (95% interval {r['mean_win_turn_lo']:.2f}–{r['mean_win_turn_hi']:.2f}, "
+                    f"{r.get('n_wins', 0):,} wins)."
+                )
+            grid.addWidget(mwt_lab, i, 3)
+            m14 = r.get("mana_t1_4")
+            m14_lab = self._num_label(f"{m14:.1f}" if m14 is not None else "–")
+            if m14 is not None:
+                m14_pt = r.get("mana_t1_4_per_turn")
+                m14_lab.setToolTip(
+                    f"Mean total mana spent across own turns 1–4: {m14:.2f}"
+                    + (f" ({m14_pt:.2f}/turn)" if m14_pt is not None else "")
+                    + f" across {r.get('n_t4', 0):,} games completing turn 4."
+                )
+            grid.addWidget(m14_lab, i, 4)
+            m5pt = r.get("mana_t5_plus_per_turn")
+            m5_lab = self._num_label(f"{m5pt:.1f}" if m5pt is not None else "–")
+            if m5pt is not None:
+                m5_tot = r.get("mana_t5_plus")
+                m5_lab.setToolTip(
+                    f"Mean mana spent per completed own turn on turns 5–10: {m5pt:.2f}"
+                    + (f" ({m5_tot:.1f} total across turns 5–10)" if m5_tot is not None else "")
+                    + f" across {r.get('n_t5', 0):,} games reaching turn 5."
+                )
+            grid.addWidget(m5_lab, i, 5)
+            ct4 = r.get("creatures_by_t4")
+            ct4_lab = self._num_label(f"{ct4:.2f}" if ct4 is not None else "–")
+            if ct4 is not None:
+                ct4_lab.setToolTip(
+                    f"Mean creatures cast across own turns 1–4: {ct4:.2f} "
+                    f"across {r.get('n_cre_t4', 0):,} games completing turn 4."
+                )
+            grid.addWidget(ct4_lab, i, 6)
+            ng_lab = muted(self._num_label(f"{r['n_games']:,}"))
+            ng_lab.setFont(sized_font(self.font(), -1))
+            ng_lab.setToolTip(f"{r['n_games']:,} replay games ({r['n_short']:,} short, {r['n_long']:,} long).")
+            grid.addWidget(ng_lab, i, 7)
+
+        sec.lay.addWidget(wrap_widget(grid))
+        note = aw.get("note") or "Observed in replay games only; the builder does not use these figures."
+        diff_note = aw.get("short_minus_long_note") or "Short-minus-long difference CI is approximate, treats the regimes as independent."
+        sec.note(
+            f"{note}  Short (≤{s_max} turns) and long (≥{l_min} turns) win rates are adjusted for pilot skill "
+            f"with 95% intervals shown underneath ({diff_note}); mana T5+/t is average mana spent per completed own turn on turns 5–10."
+        )
+        return sec
+
+    def _color_commitment(self, rep: dict) -> QWidget | None:
+        """Observed pip-weighted PremierDraft color commitment curve and early-vs-open contrast."""
+        from .color_commitment_panel import ColorCommitmentPanel
+
+        sc = rep["set_code"]
+        cc = self.commitments.get(sc)
+        sec = Section("Drafting: color commitment", key="commitment", short="Draft: colors")
+        if cc is None:             # filled by the report job; never computed on the GUI thread
+            if getattr(self.api, "color_commitment", None) is None:
+                return None
+            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return sec
+        sec.lay.addWidget(ColorCommitmentPanel(cc))
+        return sec
+
+    def _draft_rank_picks(self, rep: dict) -> QWidget | None:
+        """Purely descriptive Diamond+ vs Bronze–Gold PremierDraft picking patterns (with mandatory caveat)."""
+        sc = rep["set_code"]
+        data = self.draft_ranks.get(sc)
+        sec = Section("Drafting: Diamond+ vs Bronze–Gold", key="draft_ranks", short="Draft: Diamond+")
+        if data is None:           # filled by the report job; never computed on the GUI thread
+            if getattr(self.api, "draft_rank_picks", None) is None:
+                return None
+            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return sec
+
+        def make_link(name: str, caption: str) -> CardLink:
+            return self._wire(CardLink(name, caption))
+
+        panel = DraftRankPicksPanel(data, link_factory=make_link)
+        sec.lay.addWidget(panel)
         return sec
 
     # --- section 2
@@ -1792,14 +2440,19 @@ class ReportTab(QWidget):
             sec.sentence(t)
         rows = sorted([r for r in pr.get("rows", []) if not r["hidden"]], key=lambda r: -r["effect_pp"])
         if rows:
-            scale = max(1.5, max(max(abs(r["effect_pp"]), abs(r["effect_pp"]) + 1.96 * r["se_pp"]) for r in rows if r["se_pp"] < 3) * 1.05)
+            tight = [r for r in rows if r["se_pp"] < 3]
+            scale = max(1.5, max(max(abs(r["effect_pp"]), abs(r["effect_pp"]) + 1.96 * r["se_pp"]) for r in tight) * 1.05) if tight else 3.0
+            max_pips = max((len(r.get("colors") or "") for r in rows), default=2)
+            pip_ref = ColorPips()
+            pip_ref.set_colors("WUBRG"[:max(max_pips, 2)], "")
+            pip_slot_w = pip_ref.width()
             grid = QGridLayout()
             grid.setHorizontalSpacing(10)
             grid.setVerticalSpacing(4)
             grid.setColumnStretch(2, 1)
             for c, (text, tip) in enumerate((("Colors", ""), ("Share of decks", "How many of the decks are built in these colors"),
                                               ("Win rate against an average deck (points)", POINTS_TIP + ""),
-                                              ("", ""), ("How sure?", BADGE_TIP), ("Splash", "How often these decks also splash a third color"))):
+                                              ("", ""), ("How sure?", BADGE_TIP), ("Splash", "How often these decks also splash another color"))):
                 h = muted(QLabel(text))
                 h.setFont(sized_font(self.font(), -1))
                 h.setToolTip(tip)
@@ -1812,12 +2465,17 @@ class ReportTab(QWidget):
                 cl = QHBoxLayout(cell)
                 cl.setContentsMargins(0, 0, 0, 0)
                 cl.setSpacing(6)
-                pips = ColorPips()                                  # (rows without colors keep the same indent, so the names line up)
-                pips.set_colors(r["colors"] or "WU", "")
-                if not r["colors"]:
-                    pips.setVisible(False)
-                    cl.addSpacing(pips.width())
-                cl.addWidget(pips)
+                pip_box = QWidget()
+                pip_box.setFixedWidth(pip_slot_w)
+                pl = QHBoxLayout(pip_box)
+                pl.setContentsMargins(0, 0, 0, 0)
+                pl.setSpacing(0)
+                if r.get("colors"):
+                    pips = ColorPips()
+                    pips.set_colors(r["colors"], "")
+                    pl.addWidget(pips)
+                pl.addStretch(1)
+                cl.addWidget(pip_box)
                 name = ElidedLabel(r["label"], min_chars=8)
                 name.setToolTip(f"{r['n_decks']:,} decks, {r['n_games']:,} games")
                 cl.addWidget(name, 1)
@@ -1847,10 +2505,84 @@ class ReportTab(QWidget):
         hidden = [r for r in pr.get("rows", []) if r["hidden"]]
         if hidden:
             sec.note(f"Not shown (fewer than {pr.get('min_decks')} decks): " + ", ".join(r["label"] for r in hidden) + ".")
+        sf = pr.get("splash_fixed") or (rep.get("triads") or {}).get("splash_fixed")
+        if sf and not sf.get("too_few") and any(not r.get("hidden") for r in sf.get("rows", [])):
+            sec.lay.addWidget(Collapsible("Splashes & fixed 3-color decks", self._splash_fixed_block(sf), expanded=True))
         sec.note(rep["notes"]["pairs"])
         if (rep.get("pair_details") or {}).get("rows"):
             sec.lay.addWidget(self._pair_details(rep))
         return sec
+
+    def _splash_fixed_block(self, sf: dict) -> QWidget:
+        """Compact observed lens: 2 colors + splash or 3 colors with fixing vs pure 2-color and unfixed 3+ color decks."""
+        host = QFrame()
+        host.setObjectName("splashFixedBlock")
+        host.setFrameShape(QFrame.Shape.NoFrame)
+        v = QVBoxLayout(host)
+        v.setContentsMargins(0, 6, 0, 2)
+        v.setSpacing(4)
+        head = QLabel("<b>Splashes &amp; fixed 3-color decks</b>")
+        head.setTextFormat(Qt.TextFormat.RichText)
+        v.addWidget(head)
+        sub = muted(self._wrapped(
+            "Groups decks by mana structure: two colors with a splash or three colors with at least one mana fixer "
+            "(dual/tri/fetch land, land search, treasure, or multicolor producer), compared against pure two-color "
+            "decks and unfixed three-or-more-color decks."
+        ))
+        sub.setFont(sized_font(self.font(), -1))
+        v.addWidget(sub)
+        for t in sf.get("text", []):
+            v.addWidget(self._bullet(t))
+        shown = [r for r in sf.get("rows", []) if not r.get("hidden")]
+        if shown:
+            tight = [r for r in shown if r["se_pp"] < 3]
+            scale = max(1.5, max(max(abs(r["effect_pp"]), abs(r["effect_pp"]) + 1.96 * r["se_pp"]) for r in tight) * 1.05) if tight else 3.0
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(10)
+            grid.setVerticalSpacing(4)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(2, 2)
+            self._grid_header(
+                grid,
+                [
+                    ("Deck group", ""),
+                    ("Share", "Share of decks in this group"),
+                    ("Win rate against an average deck (points)", POINTS_TIP),
+                    ("", ""),
+                    ("How sure?", BADGE_TIP),
+                    ("Games", "Number of games played by decks in this group"),
+                ],
+                right=(1, 3, 5),
+            )
+            for i, r in enumerate(shown, start=1):
+                tip_parts = [f"{r['n_decks']:,} decks, {r['n_games']:,} games"]
+                if r.get("n_two_plus_splash") is not None and r.get("n_tri_fixed") is not None:
+                    tip_parts.append(f"{r['n_two_plus_splash']:,} two-color splashes, {r['n_tri_fixed']:,} fixed three-color decks")
+                if r.get("mean_fixers") is not None:
+                    tip_parts.append(f"average {r['mean_fixers']:.1f} fixers/deck")
+                tip = " · ".join(tip_parts)
+                name = ElidedLabel(r["label"], min_chars=12)
+                name.setToolTip(tip)
+                grid.addWidget(name, i, 0)
+                grid.addWidget(self._num_label(f"{r['share'] * 100:.1f}%"), i, 1)
+                lo, hi = r["effect_pp"] - 1.96 * r["se_pp"], r["effect_pp"] + 1.96 * r["se_pp"]
+                bar = EffectBar(r["effect_pp"], lo, hi, scale, r["badge"])
+                bar.setToolTip(f"{pts(r['effect_pp'])} points; {r['range']}; {tip}")
+                grid.addWidget(bar, i, 2)
+                grid.addWidget(self._num_label(pts(r["effect_pp"])), i, 3)
+                grid.addWidget(Badge(r["badge"], f"{r['label']}: {r['range']}."), i, 4)
+                gm = muted(self._num_label(f"{r['n_games']:,}"))
+                gm.setFont(sized_font(self.font(), -1))
+                grid.addWidget(gm, i, 5)
+            v.addWidget(wrap_widget(grid))
+        hidden = [r for r in sf.get("rows", []) if r.get("hidden")]
+        if hidden:
+            hlab = muted(self._wrapped(
+                f"Not shown (fewer than {sf.get('min_decks', 40)} decks): " + ", ".join(r["label"] for r in hidden) + "."
+            ))
+            hlab.setFont(sized_font(self.font(), -1))
+            v.addWidget(hlab)
+        return host
 
     # --- section 3
     def _card_row(self, r: dict, long_reason: bool) -> QWidget:

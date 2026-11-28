@@ -1,4 +1,4 @@
-# sealed_lab guide
+# Limited Lab: settings reference
 
 The full tour of every tab and number. New here? Start with the [README](README.md).
 

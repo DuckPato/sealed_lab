@@ -375,6 +375,766 @@ def draft_sleepers(set_code: str, refresh: bool = False) -> dict:
     )
 
 
+def splash_economics(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:
+    """Synthetic splash economics by fixer count for fake_api."""
+    from sealed_lab import report as R
+    from sealed_lab import splash_economics as SE
+
+    sc = set_code.upper()
+    _guard(sc)
+    n_no_sp = 6400 if fmt == "bo1" else 1600
+    n_sp = 1600 if fmt == "bo1" else 1300
+    scale = 1.0 if fmt == "bo1" else 1.35
+
+    def band(key: str, label: str, nd: int, eff: float, se: float) -> dict:
+        z = eff / se
+        return dict(
+            key=key,
+            label=label,
+            n_decks=nd,
+            n_games=nd * 4,
+            share_of_splash=nd / n_sp,
+            raw_wr=0.52 + eff / 100.0,
+            mean_ns_quality=0.05,
+            hidden=False,
+            effect_pp=eff,
+            se_pp=se,
+            ci_lo=eff - 1.96 * se,
+            ci_hi=eff + 1.96 * se,
+            z=z,
+            badge=R.badge_of(z),
+            range=R.range_text(eff, se),
+        )
+
+    b0 = band("0_2", "0–2 fixers", int(n_sp * 0.45), -1.8, 0.55 * scale)
+    b1 = band("3", "3 fixers", int(n_sp * 0.28), 0.3, 0.70 * scale)
+    b2 = band("4_plus", "4+ fixers", n_sp - int(n_sp * 0.45) - int(n_sp * 0.28), 1.9, 0.65 * scale)
+    ov_eff, ov_se = -0.2, 0.45 * scale
+    ov_z = ov_eff / ov_se
+    fixer_cards = [
+        dict(
+            card_id=_DUAL_ID,
+            name="Scoured Crossroads",
+            category="land: dual (enters tapped)",
+            is_land=True,
+            n_decks=int(n_sp * 0.32),
+            n_games=int(n_sp * 0.32) * 4,
+            n_decks_h0=int(n_sp * 0.16),
+            n_decks_h1=int(n_sp * 0.16),
+            n_games_h0=int(n_sp * 0.16) * 4,
+            n_games_h1=int(n_sp * 0.16) * 4,
+            halves_pp=[1.3, 1.7],
+            halves_se_pp=[0.75 * scale, 0.75 * scale],
+            effect_pp=1.5,
+            se_pp=0.55 * scale,
+            ci_lo=1.5 - 1.96 * 0.55 * scale,
+            ci_hi=1.5 + 1.96 * 0.55 * scale,
+            z=1.5 / (0.55 * scale),
+            badge=R.badge_of(1.5 / (0.55 * scale)),
+            range=R.range_text(1.5, 0.55 * scale),
+        )
+    ]
+    return dict(
+        version=SE.SPLASH_ECON_VERSION,
+        stamp=f"fake|c|{fmt}",
+        available=True,
+        too_few=False,
+        set_code=sc,
+        fmt=fmt,
+        reason="",
+        n_decks=n_no_sp + n_sp,
+        n_games=(n_no_sp + n_sp) * 4,
+        n_splash_decks=n_sp,
+        n_splash_games=n_sp * 4,
+        n_no_splash_decks=n_no_sp,
+        n_no_splash_games=n_no_sp * 4,
+        no_splash_raw_wr=0.52,
+        no_splash_mean_ns_quality=0.05,
+        overall_splash=dict(
+            n_decks=n_sp,
+            n_games=n_sp * 4,
+            share_of_decks=n_sp / (n_no_sp + n_sp),
+            effect_pp=ov_eff,
+            se_pp=ov_se,
+            ci_lo=ov_eff - 1.96 * ov_se,
+            ci_hi=ov_eff + 1.96 * ov_se,
+            z=ov_z,
+            badge=R.badge_of(ov_z),
+            range=R.range_text(ov_eff, ov_se),
+        ),
+        bands=[b0, b1, b2],
+        fixer_cards=fixer_cards,
+        n_fixers_tested=4,
+        n_fixers_replicated=len(fixer_cards),
+        min_band_decks=SE.MIN_BAND_DECKS,
+        min_fixer_decks=SE.MIN_FIXER_DECKS,
+        min_fixer_half_decks=SE.MIN_FIXER_HALF_DECKS,
+        half_min_pp=SE.HALF_MIN_PP,
+        note=SE.OBSERVED_NOTE,
+        cached=False,
+    )
+
+
+def archetype_wins(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:
+    """Synthetic 'How each archetype wins' profile for fake_api (ECL and FRA simulate no replay data)."""
+    from sealed_lab import archetype_wins as AW
+
+    sc = set_code.upper()
+    _guard(sc)
+    if sc in ("ECL", "FRA"):
+        return dict(
+            version=AW.SUMMARY_VERSION,
+            available=False,
+            set_code=sc,
+            fmt=fmt,
+            reason=f"No replay data is available for {sc}.",
+            note=AW.OBSERVED_NOTE,
+            min_games=AW.MIN_GAMES,
+            min_regime_games=AW.MIN_REGIME_GAMES,
+            short_max_turns=AW.SHORT_MAX_TURNS,
+            long_min_turns=AW.LONG_MIN_TURNS,
+            n_games=0,
+            n_short=0,
+            n_long=0,
+            overall={},
+            rows=[],
+        )
+    rng = random.Random(f"arch_wins_{sc}_{fmt}")
+    scale = 2.6 if fmt == "bo1" else 1.0
+    specs = [
+        ("WR", 0.64, 0.49, 8.3, 7.1, 15.8, 3.8, 2.15, 1650),
+        ("WB", 0.62, 0.51, 8.5, 6.9, 16.0, 3.8, 2.05, 1820),
+        ("RG", 0.60, 0.52, 8.7, 6.8, 16.7, 3.9, 1.98, 1100),
+        ("BG", 0.57, 0.55, 9.0, 6.6, 17.5, 4.0, 1.88, 2100),
+        ("WU", 0.55, 0.56, 9.1, 6.4, 18.0, 4.1, 1.74, 1340),
+        ("UG", 0.53, 0.59, 9.3, 6.1, 19.2, 4.4, 1.66, 1280),
+        ("UR", 0.51, 0.58, 9.4, 6.0, 19.6, 4.5, 1.52, 1720),
+        ("UB", 0.50, 0.57, 9.5, 5.9, 19.0, 4.3, 1.48, 1190),
+        ("UBG", 0.49, 0.61, 9.6, 5.9, 19.8, 4.5, 1.50, 920),
+        ("WUR", 0.47, 0.60, 9.8, 5.6, 20.1, 4.6, 1.32, 640),
+    ]
+    rows = []
+    tot_games = sum(int(round(s[-1] * scale)) for s in specs)
+    tot_short = tot_long = 0
+    for key, swr, lwr, mwt, m14, m5, m5pt, ct4, base_n in specs:
+        ng = int(round(base_n * scale))
+        ns = int(round(ng * 0.28))
+        nl = int(round(ng * 0.26))
+        tot_short += ns
+        tot_long += nl
+        sw = min(0.85, max(0.25, swr + rng.gauss(0.0, 0.01)))
+        lw = min(0.85, max(0.25, lwr + rng.gauss(0.0, 0.01)))
+        sse = 0.018 if fmt == "bo1" else 0.026
+        lse = 0.019 if fmt == "bo1" else 0.028
+        slo, shi = AW._logit_ci(sw, sse)
+        llo, lhi = AW._logit_ci(lw, lse)
+        diff = 100.0 * (sw - lw)
+        dse = 100.0 * (sse ** 2 + lse ** 2) ** 0.5
+        nw = int(round(ng * 0.55))
+        mwt_se = 0.07 if fmt == "bo1" else 0.11
+        rows.append(
+            dict(
+                key=key,
+                colors=key,
+                kind="pair" if len(key) == 2 else "triad",
+                triad=AW.TRIAD_NAMES.get(key, ""),
+                label=AW.group_label(key),
+                n_games=ng,
+                share=ng / tot_games,
+                n_short=ns,
+                short_wr=sw,
+                short_se=sse,
+                short_lo=slo,
+                short_hi=shi,
+                short_wr_raw=sw,
+                n_long=nl,
+                long_wr=lw,
+                long_se=lse,
+                long_lo=llo,
+                long_hi=lhi,
+                long_wr_raw=lw,
+                short_minus_long_pp=diff,
+                short_minus_long_se_pp=dse,
+                short_minus_long_lo_pp=diff - 1.96 * dse,
+                short_minus_long_hi_pp=diff + 1.96 * dse,
+                n_wins=nw,
+                mean_win_turn=mwt,
+                mean_win_turn_se=mwt_se,
+                mean_win_turn_lo=mwt - 1.96 * mwt_se,
+                mean_win_turn_hi=mwt + 1.96 * mwt_se,
+                mana_t1_4=m14,
+                mana_t1_4_se=0.05,
+                mana_t1_4_per_turn=m14 / 4.0,
+                n_t4=int(ng * 0.96),
+                mana_t5_plus=m5,
+                mana_t5_plus_per_turn=m5pt,
+                mana_t5_plus_per_turn_se=0.04,
+                n_t5=int(ng * 0.92),
+                creatures_by_t4=ct4,
+                creatures_by_t4_se=0.03,
+                n_cre_t4=int(ng * 0.96),
+            )
+        )
+    rows.sort(key=lambda r: (r["mean_win_turn"], -r["n_games"], r["key"]))
+    return dict(
+        version=AW.SUMMARY_VERSION,
+        available=True,
+        set_code=sc,
+        fmt=fmt,
+        reason="",
+        note=AW.OBSERVED_NOTE,
+        min_games=AW.MIN_GAMES,
+        min_regime_games=AW.MIN_REGIME_GAMES,
+        short_max_turns=AW.SHORT_MAX_TURNS,
+        long_min_turns=AW.LONG_MIN_TURNS,
+        n_games=tot_games,
+        n_short=tot_short,
+        n_long=tot_long,
+        overall=dict(
+            n_games=tot_games,
+            n_short=tot_short,
+            n_long=tot_long,
+            mean_win_turn=9.0,
+            mana_t1_4=6.4,
+            mana_t5_plus=17.9,
+            mana_t5_plus_per_turn=4.1,
+            creatures_by_t4=1.78,
+        ),
+        rows=rows,
+    )
+
+
+def color_commitment(set_code: str, refresh: bool = False) -> dict:
+    """Synthetic PremierDraft color commitment curve for fake_api (ECL and NOPK simulate no pick file)."""
+    from sealed_lab import color_commitment as CC
+
+    sc = set_code.upper()
+    _guard(sc)
+    if sc in ("ECL", "NOPK"):
+        return dict(
+            version=CC.COMMITMENT_VERSION,
+            available=False,
+            set_code=sc,
+            reason=f"No PremierDraft pick file is registered for {sc}.",
+            observed_note=CC.OBSERVED_NOTE,
+            n_drafts=0,
+            n_total_drafts=0,
+            n_picks=0,
+            picks_per_pack=0,
+            curve=[],
+            checkpoints=[],
+            contrast=None,
+            contrasts={},
+        )
+
+    ppp = 14
+    n_picks = 42
+    curve = []
+    for i in range(n_picks):
+        t = i + 1
+        pack = i // ppp + 1
+        pip_in = i % ppp + 1
+        # Plausible PremierDraft profile: C(t) starts near 1.0, dips toward end of Pack 1, stabilizes ~0.78
+        if t <= 2:
+            c_mean = 1.0
+        elif t <= 14:
+            c_mean = 0.96 - 0.18 * ((t - 2) / 12.0)
+        elif t <= 21:
+            c_mean = 0.78 + 0.02 * ((t - 14) / 7.0)
+        else:
+            c_mean = 0.80 - 0.02 * ((t - 21) / 21.0)
+        spread = 0.03 if t <= 3 else 0.075
+        c_p25 = max(0.40, c_mean - spread)
+        c_p50 = min(1.00, c_mean + 0.005)
+        c_p75 = min(1.00, c_mean + spread)
+        # Final-pair lock-in L(t) rises steadily from ~0.58 at P1p1 to ~0.78 at P3p14
+        l_mean = min(c_mean, 0.56 + 0.22 * ((t - 1) / float(n_picks - 1)))
+        l_p25 = max(0.0, l_mean - 0.12)
+        l_p50 = l_mean
+        l_p75 = min(1.0, l_mean + 0.10)
+        curve.append(
+            dict(
+                pick=t,
+                pack=pack,
+                pick_in_pack=pip_in,
+                label=f"P{pack}p{pip_in}",
+                n_valid=12_400,
+                c_mean=round(c_mean, 4),
+                c_p25=round(c_p25, 4),
+                c_p50=round(c_p50, 4),
+                c_p75=round(c_p75, 4),
+                l_mean=round(l_mean, 4),
+                l_p25=round(l_p25, 4),
+                l_p50=round(l_p50, 4),
+                l_p75=round(l_p75, 4),
+            )
+        )
+    checkpoints = [dict(curve[pk - 1]) for pk in (5, 8, 14, 21, 28, 42)]
+    p1p8 = dict(
+        available=True,
+        checkpoint="P1p8",
+        pick=8,
+        n_drafts=12_400,
+        n_games=64_200,
+        n_commit_early=4_150,
+        n_stay_open=4_120,
+        cut_low=0.78,
+        cut_high=0.90,
+        mean_c_stay_open=0.71,
+        mean_c_commit_early=0.95,
+        raw_stay_open_wr=0.556,
+        raw_commit_early_wr=0.548,
+        raw_diff_pp=-0.8,
+        commit_early_minus_stay_open_pp=-1.1,
+        se_pp=0.45,
+        ci95_lo=-1.1 - 1.96 * 0.45,
+        ci95_hi=-1.1 + 1.96 * 0.45,
+        z=-1.1 / 0.45,
+        badge="likely",
+        range="likely between -2.0 and -0.2 points",
+        slope_pp_per_10pct=-0.45,
+        slope_se_pp=0.18,
+        slope_z=-2.5,
+        slope_badge="likely",
+        halves_pp=[-1.0, -1.2],
+        replicated=True,
+        verdict="stay open",
+        skill_adjusted=True,
+        quality_adjusted=True,
+        week_adjusted=True,
+    )
+    p1p14 = dict(
+        p1p8,
+        checkpoint="P1p14",
+        pick=14,
+        cut_low=0.72,
+        cut_high=0.83,
+        commit_early_minus_stay_open_pp=-0.5,
+        se_pp=0.46,
+        ci95_lo=-0.5 - 1.96 * 0.46,
+        ci95_hi=-0.5 + 1.96 * 0.46,
+        z=-0.5 / 0.46,
+        badge="weak",
+        range="likely between -1.4 and +0.4 points",
+        halves_pp=[-0.6, -0.4],
+        replicated=True,
+        verdict="no clear difference",
+    )
+    return dict(
+        version=CC.COMMITMENT_VERSION,
+        available=True,
+        set_code=sc,
+        reason="",
+        observed_note=CC.OBSERVED_NOTE,
+        n_drafts=12_400,
+        n_total_drafts=12_415,
+        n_picks=n_picks,
+        picks_per_pack=ppp,
+        n_pick_files=1,
+        curve=curve,
+        checkpoints=checkpoints,
+        contrast=p1p8,
+        contrasts={"P1p8": p1p8, "P1p14": p1p14},
+    )
+
+
+def draft_rank_picks(set_code: str, refresh: bool = False) -> dict:
+    """Synthetic Diamond+ vs Bronze–Gold picking summary for fake_api (ECL and NOPK simulate no PremierDraft pick data)."""
+    import math
+    from sealed_lab import draft_rank_picks as DRP
+
+    sc = set_code.upper()
+    _guard(sc)
+    if sc in ("ECL", "NOPK"):
+        return dict(
+            version=DRP.RANK_PICKS_VERSION,
+            available=False,
+            set_code=sc,
+            reason=f"No PremierDraft pick file is available for {sc}.",
+            disclaimer=DRP.DISCLAIMER,
+            min_seen=DRP.MIN_SEEN,
+            n_rows=0,
+            n_drafts=dict(low=0, plat=0, dp=0),
+            n_weeks=0,
+            n_eligible_cards=0,
+            n_replicated_more=0,
+            n_replicated_less=0,
+            half_corr=None,
+            se_inflation=None,
+            more_readily=[],
+            less_readily=[],
+            cards=[],
+            group_summary={},
+        )
+    rng = random.Random(f"drp_{sc}")
+    info = card_info(sc)
+    rows = []
+    for cid, d in _CARDS.items():
+        if d["name"] in _BASICS.values():
+            continue
+        inf = info[cid]
+        # Make synthetic Diamond+ tendencies: blue / noncreature / dual land skew positive, some big/flashy skew negative
+        bias = 0.0
+        if "U" in d["colors"] or (not d["is_creature"] and not d["is_land"]) or d["is_land"]:
+            bias += 0.25
+        elif d["mana_value"] >= 5 or inf["rarity"] == "rare":
+            bias -= 0.25
+        lor = bias + rng.gauss(0.0, 0.28)
+        se = rng.uniform(0.045, 0.095)
+        z = lor / se
+        lor0 = lor + rng.gauss(0.0, se * 0.5)
+        lor1 = lor + rng.gauss(0.0, se * 0.5)
+        rep = bool(lor0 * lor1 > 0 and lor * lor0 > 0 and abs(lor) >= DRP.MIN_REPLICATED_LOG_OR and abs(z) >= DRP.MIN_REPLICATED_Z)
+        seen_dp = rng.randint(650, 9500)
+        seen_low = int(seen_dp * rng.uniform(2.1, 2.7))
+        ata_low = round(rng.uniform(3.2, 10.5), 2)
+        d_ata = round(-lor * 1.4, 2)
+        ata_dp = round(max(1.0, min(14.0, ata_low + d_ata)), 2)
+        rows.append(
+            dict(
+                name=d["name"],
+                card_id=cid,
+                rarity=inf["rarity"],
+                colors=d["colors"],
+                mana_value=float(d["mana_value"]),
+                or_mh=round(math.exp(lor), 4),
+                log_or=round(lor, 4),
+                se=round(se, 4),
+                se_naive=round(se / 1.05, 4),
+                ci_lo=round(math.exp(lor - 1.96 * se), 4),
+                ci_hi=round(math.exp(lor + 1.96 * se), 4),
+                z=round(z, 3),
+                log_or_h0=round(lor0, 4),
+                log_or_h1=round(lor1, 4),
+                replicated=rep,
+                seen_low=seen_low,
+                seen_dp=seen_dp,
+                seen_low_strat=seen_low,
+                seen_dp_strat=seen_dp,
+                taken_low=int(seen_low * rng.uniform(0.12, 0.38)),
+                taken_dp=int(seen_dp * rng.uniform(0.12, 0.38)),
+                ata_low=ata_low,
+                ata_dp=ata_dp,
+                d_ata=round(ata_dp - ata_low, 2),
+                d_ata_week_adj=round(ata_dp - ata_low, 2),
+            )
+        )
+    rep_more = [r for r in rows if r["replicated"] and r["or_mh"] > 1.0]
+    rep_less = [r for r in rows if r["replicated"] and r["or_mh"] < 1.0]
+    more_readily = sorted(rep_more, key=lambda r: (-r["log_or"], -r["seen_dp"], r["name"]))[: DRP.TOP_N]
+    less_readily = sorted(rep_less, key=lambda r: (r["log_or"], -r["seen_dp"], r["name"]))[: DRP.TOP_N]
+    return dict(
+        version=DRP.RANK_PICKS_VERSION,
+        available=True,
+        set_code=sc,
+        reason="",
+        disclaimer=DRP.DISCLAIMER,
+        min_seen=DRP.MIN_SEEN,
+        n_rows=1_820_000,
+        n_drafts=dict(low=22_400, plat=19_100, dp=8_600),
+        n_weeks=8,
+        n_eligible_cards=len(rows),
+        n_replicated_more=len(rep_more),
+        n_replicated_less=len(rep_less),
+        half_corr=0.86,
+        se_inflation=1.05,
+        more_readily=more_readily,
+        less_readily=less_readily,
+        cards=sorted(rows, key=lambda r: (-abs(r["log_or"]), r["name"])),
+        group_summary=dict(
+            card_types=dict(
+                creature=dict(dp_share=0.531, low_share=0.556, diff_share=-0.025, se_share=0.002, n_cards=35, mean_log_or=-0.06, mean_or=0.942, ci_log_or=[-0.10, -0.02]),
+                noncreature_spell=dict(dp_share=0.392, low_share=0.378, diff_share=0.014, se_share=0.002, n_cards=21, mean_log_or=0.08, mean_or=1.083, ci_log_or=[0.03, 0.13]),
+                land=dict(dp_share=0.077, low_share=0.066, diff_share=0.011, se_share=0.001, n_cards=1, mean_log_or=0.19, mean_or=1.209, ci_log_or=[0.11, 0.27]),
+            ),
+            rarities={},
+            colors=dict(
+                early_picks=dict(
+                    W=dict(dp=0.20, low=0.21, diff=-0.01, ci95=[-0.02, 0.0]),
+                    U=dict(dp=0.24, low=0.20, diff=0.04, ci95=[0.03, 0.05]),
+                    B=dict(dp=0.19, low=0.20, diff=-0.01, ci95=[-0.02, 0.0]),
+                    R=dict(dp=0.18, low=0.19, diff=-0.01, ci95=[-0.02, 0.0]),
+                    G=dict(dp=0.18, low=0.19, diff=-0.01, ci95=[-0.02, 0.0]),
+                    colorless=dict(dp=0.05, low=0.05, diff=0.0, ci95=[-0.01, 0.01]),
+                )
+            ),
+            highlights=[
+                "Creatures vs non-creature spells: Diamond+ drafters take fewer creatures (53.1% vs 55.6% of picks, -2.5 pp) and more non-creature spells (+1.4 pp).",
+                "Nonbasic lands: 7.7% of Diamond+ picks vs 6.6% of Bronze–Gold picks (+1.1 pp).",
+                "Early-pick (P1p1–p5) blue share: 24.0% in Diamond+ vs 20.0% in Bronze–Gold (+4.0 pp, week-adjusted).",
+            ],
+        ),
+    )
+
+
+def draft_provisional_insights(set_code: str, refresh: bool = False) -> dict:
+    """Synthetic provisional Draft insights for fake_api, supporting Stage 1 (`picks_only`) and Stage 2 (`provisional_model`)."""
+    from sealed_lab import draft_provisional as DP
+
+    sc = set_code.upper()
+    _guard(sc)
+    time.sleep(_delay())
+    with _lock:
+        fs = list(_files.get(sc, []))
+        m = dict(_models[sc]) if sc in _models else None
+    has_picks = any(f.kind == "draft" and f.event == "PremierDraft" for f in fs)
+    if not has_picks:
+        return dict(
+            version=DP.INSIGHTS_VERSION,
+            available=False,
+            set_code=sc,
+            mode="unavailable",
+            values_available=False,
+            provisional=bool(m and m.get("provisional")) or m is None,
+            value_label="",
+            banner="",
+            reason=f"No PremierDraft pick file is available for {sc}.",
+            built_at=(m or {}).get("built_at") or "",
+            n_picks=0,
+            n_drafts=0,
+            n_cards=0,
+            n_flagged_later=0,
+            n_flagged_earlier=0,
+            date_from="",
+            date_to="",
+            min_exposure=DP.MIN_EXPOSURE,
+            min_takes=DP.MIN_TAKES,
+            min_gap_pp=DP.MIN_GAP_PP,
+            cards=[],
+        )
+
+    has_model = m is not None
+    is_prov = (not has_model) or bool(m.get("provisional"))
+    info = card_info(sc)
+    rng = random.Random(f"prov_draft_{sc}")
+    rows: list[dict] = []
+    nonbasic = [(cid, d) for cid, d in _CARDS.items() if d["name"] not in _BASICS.values()]
+    for idx, (cid, d) in enumerate(nonbasic):
+        rar = info[cid]["rarity"]
+        base_ata = {"rare": 2.4, "uncommon": 5.2, "common": 8.1}.get(rar, 7.5)
+        ata = round(min(13.8, max(1.1, base_ata + rng.uniform(-1.5, 3.2))), 3)
+        takes = rng.randint(650, 4200)
+        seen = max(takes, int(takes / rng.uniform(0.18, 0.72)))
+        tws = round(min(1.0, takes / seen), 4)
+        tws_1_5 = round(min(1.0, max(0.02, tws + rng.uniform(-0.15, 0.2))), 4)
+        tws_6_9 = round(min(1.0, max(0.02, tws + rng.uniform(-0.1, 0.15))), 4)
+        tws_10_14 = round(min(1.0, max(0.02, tws + rng.uniform(-0.08, 0.12))), 4)
+        n_opened = rng.randint(800, 3000)
+        wheel = round(min(0.95, max(0.02, (ata - 1.0) / 14.0)), 4)
+        n_wheeled = int(round(n_opened * wheel))
+        if has_model:
+            exp_pp = round(max(-1.0, 2.2 - 0.25 * ata), 3)
+            if idx in (2, 7, 14):
+                resid = round(1.3 + 0.15 * (idx % 3), 3)
+                flag = "later"
+            elif idx in (4, 11, 18):
+                resid = round(-1.2 - 0.15 * (idx % 3), 3)
+                flag = "earlier"
+            else:
+                resid = round(rng.uniform(-0.35, 0.35), 3)
+                flag = ""
+            val_pp = round(exp_pp + resid, 3)
+            se_pp = 0.28
+            ci_lo = round(resid - 1.96 * se_pp, 3)
+            ci_hi = round(resid + 1.96 * se_pp, 3)
+            expo = 6500.0
+        else:
+            val_pp = se_pp = expo = exp_pp = resid = ci_lo = ci_hi = None
+            flag = ""
+        rows.append(
+            dict(
+                name=d["name"],
+                rarity=rar,
+                colors=d["colors"],
+                mana_value=float(d["mana_value"]),
+                takes=takes,
+                seen=seen,
+                ata=ata,
+                tws=tws,
+                tws_p1_5=tws_1_5,
+                tws_p6_9=tws_6_9,
+                tws_p10_14=tws_10_14,
+                wheel_prob=wheel,
+                n_opened=n_opened,
+                n_wheeled=n_wheeled,
+                value_pp=val_pp,
+                se_pp=se_pp,
+                exposure=expo,
+                expected_pp=exp_pp,
+                resid_pp=resid,
+                gap_ci_lo=ci_lo,
+                gap_ci_hi=ci_hi,
+                pick_flag=flag,
+            )
+        )
+    rows.sort(key=lambda r: (r["ata"], r["name"]))
+    mode = "picks_only" if not has_model else ("provisional_model" if is_prov else "full_model")
+    banner = (
+        DP.BANNER_PICKS_ONLY if not has_model
+        else (DP.BANNER_PROVISIONAL_MODEL if is_prov else DP.BANNER_FULL_MODEL)
+    )
+    return dict(
+        version=DP.INSIGHTS_VERSION,
+        available=True,
+        set_code=sc,
+        mode=mode,
+        values_available=has_model,
+        provisional=is_prov,
+        value_label=("Provisional values" if (has_model and is_prov) else ("Model values" if has_model else "")),
+        banner=banner,
+        reason="",
+        built_at=(m or {}).get("built_at") or "",
+        n_picks=sum(r["takes"] for r in rows),
+        n_drafts=12_400,
+        n_cards=len(rows),
+        n_flagged_later=sum(1 for r in rows if r["pick_flag"] == "later"),
+        n_flagged_earlier=sum(1 for r in rows if r["pick_flag"] == "earlier"),
+        date_from="2026-11-10",
+        date_to="2026-11-26",
+        min_exposure=DP.MIN_EXPOSURE,
+        min_takes=DP.MIN_TAKES,
+        min_gap_pp=DP.MIN_GAP_PP,
+        cards=rows,
+    )
+
+
+def draft_stats(set_code: str, fmt: str = "bo1", refresh: bool = False) -> dict:
+    """Synthetic descriptive PremierDraft pick statistics + model card values (unavailable for ECL or sets without pick files)."""
+    from sealed_lab import draft_stats as D
+
+    sc = set_code.upper()
+    _guard(sc)
+    if fmt not in D.FORMATS:
+        raise ValueError(f"format must be one of {D.FORMATS}")
+    time.sleep(_delay())
+    with _lock:
+        sfiles = list(_files.get(sc, []))
+        has_pick_file = any(f.kind == "draft" and f.event == "PremierDraft" for f in sfiles)
+        m = _models.get(sc)
+    if sc == "ECL" or (sc in _files and not has_pick_file):
+        return dict(
+            version=D.DRAFT_STATS_VERSION,
+            available=False,
+            set_code=sc,
+            fmt=fmt,
+            value_fmt=None,
+            available_formats=[],
+            provisional=False,
+            sleepers_source="none",
+            reason=f"No PremierDraft pick data is available for {sc}.",
+            n_picks=0,
+            n_drafts=0,
+            date_from="",
+            date_to="",
+            n_cards=0,
+            n_later=0,
+            n_earlier=0,
+            cards=[],
+        )
+
+    rng = random.Random(f"draft_stats_{sc}")
+    info = card_info(sc)
+    avail_fmts = list(m["formats"]) if m else ["bo1", "bo3"]
+    val_fmt = fmt if fmt in avail_fmts else (avail_fmts[0] if avail_fmts else None)
+    cards = []
+    n_later = 0
+    n_earlier = 0
+    nonbasics = [(cid, d) for cid, d in _CARDS.items() if d["name"] not in _BASICS.values()]
+    for idx, (cid, d) in enumerate(nonbasics):
+        ci = info[cid]
+        base_v = _beta(cid) * D.PP
+        v_pp = round(base_v + (0.25 if val_fmt == "bo3" and cid % 2 == 0 else (-0.2 if val_fmt == "bo3" else 0.0)), 4)
+        se_pp = round(rng.uniform(0.28, 0.55), 4)
+        expo = round(rng.uniform(3000.0, 22000.0), 1)
+        # Correlate ATA inversely with value, then plant clear sleepers ("later") and overdrafted ("earlier") cards
+        ata = max(1.2, min(13.2, 6.8 - 1.1 * base_v + rng.gauss(0.0, 1.3)))
+        pick_flag = ""
+        expected_pp = round(max(-3.0, min(4.0, (7.0 - ata) * 0.45)), 4)
+        if idx in (1, 7, 15):
+            ata = round(rng.uniform(7.5, 10.5), 4)
+            v_pp = round(2.3 + 0.3 * (idx % 3) + (0.15 if val_fmt == "bo3" else 0.0), 4)
+            expected_pp = round(-0.5, 4)
+            pick_flag = "later"
+        elif idx in (2, 11, 19):
+            ata = round(rng.uniform(2.0, 4.2), 4)
+            v_pp = round(-1.8 - 0.25 * (idx % 3) - (0.15 if val_fmt == "bo3" else 0.0), 4)
+            expected_pp = round(1.1, 4)
+            pick_flag = "earlier"
+        resid_pp = round(v_pp - expected_pp, 4)
+        z = round(resid_pp / max(se_pp, 0.2), 4)
+        if pick_flag == "later":
+            n_later += 1
+        elif pick_flag == "earlier":
+            n_earlier += 1
+        ata = round(ata, 4)
+        n_opened = rng.randint(450, 2800)
+        wheel_prob = max(0.01, min(0.95, (ata - 1.5) / 11.5 + rng.gauss(0.0, 0.05)))
+        n_wheeled = min(n_opened, max(0, int(round(n_opened * wheel_prob))))
+        wheel_prob = round(n_wheeled / n_opened, 4)
+        s1 = rng.randint(600, 3500)
+        t1 = min(s1, max(1, int(round(s1 * max(0.03, min(0.95, (10.0 - ata) / 11.0))))))
+        s2 = rng.randint(500, 3000)
+        t2 = min(s2, max(1, int(round(s2 * max(0.05, min(0.90, (12.0 - ata) / 12.0))))))
+        s3 = rng.randint(250, 2000)
+        t3 = min(s3, max(1, int(round(s3 * max(0.08, min(0.85, (14.5 - ata) / 13.0))))))
+        takes = t1 + t2 + t3
+        seen = s1 + s2 + s3
+        cards.append(
+            dict(
+                card_id=cid,
+                name=d["name"],
+                colors=d["colors"],
+                rarity=ci["rarity"],
+                mana_value=float(d["mana_value"]),
+                is_land=bool(d["is_land"]),
+                is_creature=bool(d["is_creature"]),
+                types=ci["types"],
+                takes=takes,
+                seen=seen,
+                ata=ata,
+                tws=round(takes / seen, 4),
+                takes_p1_5=t1,
+                seen_p1_5=s1,
+                tws_p1_5=round(t1 / s1, 4),
+                takes_p6_9=t2,
+                seen_p6_9=s2,
+                tws_p6_9=round(t2 / s2, 4),
+                takes_p10_14=t3,
+                seen_p10_14=s3,
+                tws_p10_14=round(t3 / s3, 4),
+                n_opened=n_opened,
+                n_wheeled=n_wheeled,
+                wheel_prob=wheel_prob,
+                value_pp=v_pp,
+                se_pp=se_pp,
+                exposure=expo,
+                expected_pp=expected_pp,
+                resid_pp=resid_pp,
+                z=z,
+                pick_flag=pick_flag,
+            )
+        )
+    return dict(
+        version=D.DRAFT_STATS_VERSION,
+        available=True,
+        set_code=sc,
+        fmt=fmt,
+        value_fmt=val_fmt,
+        available_formats=avail_fmts,
+        provisional=bool(m and m.get("provisional")),
+        sleepers_source="isotonic",
+        reason="",
+        n_picks=672_000,
+        n_drafts=16_000,
+        date_from="2026-09-15",
+        date_to="2026-10-19",
+        n_cards=len(cards),
+        n_later=n_later,
+        n_earlier=n_earlier,
+        cards=cards,
+    )
+
+
 def set_report(set_code: str, fmt: str = "bo3", refresh: bool = False, progress=None, cancel=None) -> dict:
     """A plausible synthetic Set report (the real one is `sealed_lab.report.compute_report`; the card lists use its own builder)."""
     import polars as pl
@@ -387,20 +1147,71 @@ def set_report(set_code: str, fmt: str = "bo3", refresh: bool = False, progress=
         progress(0.5, "Color pairs (adjusted for pilot skill)")
     rng = random.Random(f"report{fmt}")
     n_decks, n_games = (15_300, 61_000) if fmt == "bo1" else (2_900, 7_500)
-    keys = ["WU", "WB", "WR", "WG", "UB", "UR", "UG", "BR", "BG", "RG", "tri", "mono"]
-    shares = [rng.uniform(0.04, 0.09) for _ in keys[:10]] + [0.33, 0.01]
-    tot = sum(shares)
+    pair_keys = ["WU", "WB", "WR", "WG", "UB", "UR", "UG", "BR", "BG", "RG"]
+    pair_shares = [rng.uniform(0.04, 0.09) for _ in pair_keys]
+    tri_share_tot, mono_share = 0.33, 0.01
+    tot = sum(pair_shares) + tri_share_tot + mono_share
     rows = []
-    for k, sh in zip(keys, shares):
+    for k, sh in zip(pair_keys, pair_shares):
         nd = int(n_decks * sh / tot)
-        eff, se = rng.gauss(0.0, 1.2), rng.uniform(0.5, 1.0) * (1.0 if fmt == "bo1" else 2.2) * (7.0 if k == "mono" else 1.0)
+        eff, se = rng.gauss(0.0, 1.2), rng.uniform(0.5, 1.0) * (1.0 if fmt == "bo1" else 2.2)
         z = eff / se
-        rows.append(dict(key=k, label=R.group_label(k), colors=k if len(k) == 2 else "", share=nd / n_decks, n_decks=nd, n_games=nd * 4,
+        rows.append(dict(key=k, kind="pair", label=R.group_label(k), colors=k, share=nd / n_decks, n_decks=nd, n_games=nd * 4,
                          splash_share=rng.uniform(0.2, 0.7), effect_pp=eff, se_pp=se, z=z, badge=R.badge_of(z), range=R.range_text(eff, se),
                          hidden=nd < R.MIN_PAIR_DECKS))
+    # Preserve rng sequence for downstream _fake_archetypes / _fake_details while splitting the 33% 3+c share into named triads + other.
+    _tri_eff, _tri_se, _tri_sp = rng.gauss(0.0, 1.2), rng.uniform(0.5, 1.0) * (1.0 if fmt == "bo1" else 2.2), rng.uniform(0.2, 0.7)
+    nd_mono = int(n_decks * mono_share / tot)
+    eff_m, se_m = rng.gauss(0.0, 1.2), rng.uniform(0.5, 1.0) * (1.0 if fmt == "bo1" else 2.2) * 7.0
+    z_m = eff_m / se_m
+    sp_m = rng.uniform(0.2, 0.7)
+    tri_rng = random.Random(f"report_tri_{fmt}")
+    tri_specs = [("URG", 0.30, 1.15), ("UBG", 0.25, -0.45), ("WBG", 0.18, 0.60), ("WUR", 0.14, -1.25), ("WBR", 0.10, 0.20), ("other", 0.03, -0.80)]
+    tri_rows = []
+    for tk, frac, eff_t in tri_specs:
+        nd = max(1, int(n_decks * (tri_share_tot * frac) / tot))
+        se_t = tri_rng.uniform(0.55, 0.95) * (1.0 if fmt == "bo1" else 2.1)
+        z_t = eff_t / se_t
+        tr = dict(key=tk, kind="triad" if len(tk) == 3 else "other", label=R.group_label(tk), colors=tk if len(tk) == 3 else "",
+                  share=nd / n_decks, n_decks=nd, n_games=nd * 4, splash_share=tri_rng.uniform(0.05, 0.25),
+                  effect_pp=eff_t, se_pp=se_t, z=z_t, badge=R.badge_of(z_t), range=R.range_text(eff_t, se_t),
+                  hidden=nd < R.MIN_PAIR_DECKS)
+        rows.append(tr)
+        if len(tk) == 3:
+            tri_rows.append(tr)
+    tri_rows.sort(key=lambda r: (-r["n_games"], -r["n_decks"], r["key"]))
+    rows.append(dict(key="mono", kind="mono", label=R.group_label("mono"), colors="", share=nd_mono / n_decks, n_decks=nd_mono, n_games=nd_mono * 4,
+                     splash_share=sp_m, effect_pp=eff_m, se_pp=se_m, z=z_m, badge=R.badge_of(z_m), range=R.range_text(eff_m, se_m),
+                     hidden=nd_mono < R.MIN_PAIR_DECKS))
     spl = dict(share=0.42, n_decks=int(n_decks * 0.42), effect_pp=-1.0, se_pp=0.4, z=-2.5, badge="likely", range=R.range_text(-1.0, 0.4))
-    pairs = dict(n_decks=n_decks, n_games=n_games, min_decks=R.MIN_PAIR_DECKS, rows=rows, splash=spl)
+    se_scale = 1.0 if fmt == "bo1" else 2.0
+    sf_two_nd = int(n_decks * 0.48)
+    sf_two_sp_nd = int(n_decks * 0.26)
+    sf_tri_fix_nd = int(n_decks * 0.21)
+    sf_fix_nd = sf_two_sp_nd + sf_tri_fix_nd
+    sf_unfix_nd = int(n_decks * 0.03)
+    sf_four_nd = max(1, n_decks - sf_two_nd - sf_fix_nd - sf_unfix_nd)
+    sf_rows = [
+        dict(key="two_color", label=R.SPLASH_FIXED_LABELS["two_color"], share=sf_two_nd / n_decks, n_decks=sf_two_nd, n_games=sf_two_nd * 4,
+             mean_fixers=1.4, effect_pp=0.45, se_pp=0.22 * se_scale, z=0.45 / (0.22 * se_scale),
+             badge=R.badge_of(0.45 / (0.22 * se_scale)), range=R.range_text(0.45, 0.22 * se_scale), hidden=sf_two_nd < R.MIN_PAIR_DECKS),
+        dict(key="splash_fixed", label=R.SPLASH_FIXED_LABELS["splash_fixed"], share=sf_fix_nd / n_decks, n_decks=sf_fix_nd, n_games=sf_fix_nd * 4,
+             mean_fixers=3.2, n_two_plus_splash=sf_two_sp_nd, n_tri_fixed=sf_tri_fix_nd,
+             effect_pp=-0.25, se_pp=0.20 * se_scale, z=-0.25 / (0.20 * se_scale),
+             badge=R.badge_of(-0.25 / (0.20 * se_scale)), range=R.range_text(-0.25, 0.20 * se_scale), hidden=sf_fix_nd < R.MIN_PAIR_DECKS),
+        dict(key="unfixed_tri", label=R.SPLASH_FIXED_LABELS["unfixed_tri"], share=sf_unfix_nd / n_decks, n_decks=sf_unfix_nd, n_games=sf_unfix_nd * 4,
+             mean_fixers=0.0, effect_pp=-2.8, se_pp=0.95 * se_scale, z=-2.8 / (0.95 * se_scale),
+             badge=R.badge_of(-2.8 / (0.95 * se_scale)), range=R.range_text(-2.8, 0.95 * se_scale), hidden=sf_unfix_nd < R.MIN_PAIR_DECKS),
+        dict(key="four_plus", label=R.SPLASH_FIXED_LABELS["four_plus"], share=sf_four_nd / n_decks, n_decks=sf_four_nd, n_games=sf_four_nd * 4,
+             mean_fixers=4.6, effect_pp=-0.9, se_pp=1.1 * se_scale, z=-0.9 / (1.1 * se_scale),
+             badge=R.badge_of(-0.9 / (1.1 * se_scale)), range=R.range_text(-0.9, 1.1 * se_scale), hidden=sf_four_nd < R.MIN_PAIR_DECKS),
+    ]
+    splash_fixed = dict(n_decks=n_decks, n_games=n_games, min_decks=R.MIN_PAIR_DECKS, rows=sf_rows,
+                        summary=sf_rows[1], text=R.splash_fixed_text(sf_rows), note=R.BUILDER_USES["pairs"])
+    pairs = dict(n_decks=n_decks, n_games=n_games, min_decks=R.MIN_PAIR_DECKS, rows=rows, triads=tri_rows, splash=spl, splash_fixed=splash_fixed)
     pairs["text"] = R.pairs_text(pairs)
+    triads_sec = dict(rows=tri_rows, other=next((r for r in rows if r["key"] == "other"), None),
+                      min_decks=R.MIN_PAIR_DECKS, min_games=R.MIN_TRIAD_GAMES, splash_fixed=splash_fixed, note=R.BUILDER_USES["pairs"])
     rar = {"common": 0.0, "uncommon": 0.0, "rare": 0.0}
     tab = []
     for i, d in _CARDS.items():
@@ -429,7 +1240,7 @@ def set_report(set_code: str, fmt: str = "bo3", refresh: bool = False, progress=
     arch, shape = _fake_archetypes(set_code, fmt, rows, card_rows, rng)
     extra = _fake_details(fmt, rows, cards, card_rows, shape, rng, n_games, n_decks)
     return dict(extra, version=R.REPORT_VERSION, set_code=set_code.upper(), fmt=fmt, built_at="2026-10-20 18:42", stamp=stamp, computed_at="", notes=dict(R.BUILDER_USES),
-                glance=glance, pairs=pairs, cards=cards, archetypes=arch, shape=shape, seconds=0.1, cached=False)
+                glance=glance, pairs=pairs, triads=triads_sec, cards=cards, archetypes=arch, shape=shape, seconds=0.1, cached=False)
 
 
 def _fake_details(fmt: str, pair_rows: list[dict], cards: dict, card_rows: list[dict], shape: dict, rng: random.Random, n_games: int, n_decks: int) -> dict:
@@ -624,6 +1435,16 @@ def export_set_html(set_code: str) -> str:
     written = written_report(set_code)
     reports = {f: set_report(set_code, f) for f in ("bo1", "bo3")}
     return export_html.export_set_html(set_code.upper(), written, reports, (written.get("meta") or {}).get("facts"))
+
+
+def export_archetype_dossier(set_code: str, fmt: str = "bo3") -> str:
+    """Standalone, printable per-archetype HTML dossier built from synthetic data (GUI & tests)."""
+    from sealed_lab import dossier
+
+    _guard(set_code)
+    rep = set_report(set_code, fmt)
+    data = dossier.synthetic_dossier_data(set_code.upper(), fmt, rep, card_info(set_code))
+    return dossier.render_dossier_html(data)
 
 
 def _fake_archetypes(set_code: str, fmt: str, pair_rows: list[dict], card_rows: list[dict], rng: random.Random) -> tuple[dict, dict]:
@@ -1615,6 +2436,91 @@ def import_arena_log(set_code: str | None = None, log_dir: str | None = None, in
                               unknown_ids=[], warnings=[])
 
 
+my_events_mode = "ok"      # tests switch it: "ok" | "empty" | "not_found" | "detailed_off"
+
+
+def _fake_my_event(key: str, event: str, kind: str, fmt: str, when: str, wins, losses, completed: bool, score, n_pool: int) -> dict:
+    from sealed_lab import my_events as me
+
+    spells = [d["name"] for d in _CARDS.values() if not d["is_land"]]
+    main = [dict(name=n, n=1) for n in spells[:23]] + [dict(name="Plains", n=9), dict(name="Island", n=8)]
+    rest = [dict(name=n, n=1) for n in spells[23:n_pool - 17 + 23]] if n_pool > 40 else []
+    pool_text = "Deck\n" + "\n".join(f"{c['n']} {c['name']}" for c in main + rest) + "\n"
+    return dict(key=key, event=event, set="TST", kind=kind, fmt=fmt, first_seen=when, last_seen=when, pool=list(range(n_pool)),
+                main={i: 1 for i in range(40)}, side={}, wins=wins, losses=losses, completed=completed, picks=None, names={},
+                label=me.event_label(event, "TST"), n_cards=n_pool, main_cards=main, rest_cards=rest, pool_text=pool_text, builder_text=pool_text,
+                model_score=score)
+
+
+def my_events() -> list[dict]:
+    time.sleep(_delay())
+    if my_events_mode in ("empty", "not_found", "detailed_off"):
+        return []
+    return [
+        _fake_my_event("c3", "PremierDraft_TST_20261105", "draft", "dbo1", "2026-11-05T20:14:00", None, None, False, None, 42),
+        _fake_my_event("c2", "TradDraft_TST_20261101", "draft", "dbo3", "2026-11-01T18:30:00", 2, 1, False, 61.0, 42),
+        _fake_my_event("c1", "Sealed_TST_20261024", "sealed", "bo1", "2026-10-24T11:03:43", 7, 2, True, 74.0, 84),
+    ]
+
+
+def my_event_review(key: str) -> dict:
+    """Fake pick review: "c3" has picks (3 packs of 14, a few unknown cards, some picks below the best), "c2" has none stored."""
+    from sealed_lab import api as real_api
+    from sealed_lab import live_pick
+
+    time.sleep(_delay())
+    out: dict = dict(available=False, reason="", rows=[], values_from="", note=live_pick.PICK_REVIEW_NOTE)
+    ev = next((e for e in my_events() if e["key"] == key), None)
+    if ev is None:
+        out["reason"] = "This event is not in your journal."
+        return out
+    if ev["kind"] != "draft":
+        out["reason"] = "Only draft events have picks."
+        return out
+    if key != "c3":
+        out["reason"] = real_api.NO_PICKS_REASON
+        return out
+    info = card_info("TST")
+    rows = [dict(card_id=cid, name=d["name"], colors=d["colors"], mana_value=float(d["mana_value"]), rarity=d["rarity"],
+                 is_land=bool(d["is_land"]), is_basic=bool(d["is_basic"]), produces=d.get("produces") or "", beta=_beta(cid),
+                 se=0.011, exposure=4800.0) for cid, d in info.items()]
+    spells = sorted(cid for cid, d in info.items() if not d["is_land"])
+    picks = []
+    for p in (1, 2, 3):
+        for k in range(1, 15):
+            rng = random.Random(f"fakepick{p}-{k}")
+            pack: list = rng.sample(spells, 15 - k)
+            if k % 5 == 2:
+                pack += [7000 + p * 20 + k]                      # a card of the set the model does not know
+            by_val = sorted(pack, key=lambda c: -_beta(c) if c in info else 1.0)
+            known = [c for c in by_val if c in info]
+            picked = known[min(len(known) - 1, 2 if k % 4 == 0 else 0)]
+            picks.append(dict(pack=p, pick=k, pack_cards=pack, picked=picked, time=f"2026-11-05T20:{p:02d}:{k:02d}"))
+    names = {7000 + p * 20 + k: f"Unreleased Card {p}{k}" for p in (1, 2, 3) for k in range(1, 15)}
+    rev = live_pick.pick_review_from_rows("TST", "bo1", picks, rows, arena_ids=names)
+    has_draft = "dbo1" in ((_models.get("TST") or {}).get("formats") or [])        # as the real pick_review: the draft values when the model has them
+    from_label = "Draft Bo1" if has_draft else "Sealed Bo1 (no draft model)"
+    known_ids = set(info)
+    for r, e in zip(rev, picks):
+        r["n_known"] = sum(1 for c in e["pack_cards"] if c in known_ids)
+        r["n_unknown"] = len(e["pack_cards"]) - r["n_known"]
+        r["values_from"] = from_label
+    out.update(available=True, rows=rev, values_from=from_label)
+    return out
+
+
+def refresh_my_events(log_dir: str | None = None) -> dict:
+    time.sleep(_delay())
+    n = len(my_events()) if my_events_mode == "ok" else 0
+    warns = []
+    if my_events_mode == "not_found":
+        warns = ["Arena log not found. Start Arena once with Detailed Logs (Plugin Support) enabled (Options > Account)."]
+    if my_events_mode == "detailed_off":
+        warns = ["Arena is not writing detailed logs: enable Options > Account > Detailed Logs (Plugin Support)."]
+    return dict(added=0, updated=0, total=n, warnings=warns, log_found=my_events_mode != "not_found",
+                detailed_logs=False if my_events_mode == "detailed_off" else True, last_refresh="2026-11-05T20:20:00")
+
+
 # ---------------------------------------------------------------------------------------------
 # replay analysis (fake data with the real schema of model/replaystats.replay_summary)
 # ---------------------------------------------------------------------------------------------
@@ -2060,7 +2966,7 @@ def deck_search_events(set_code: str) -> list[dict]:
 
 
 def _is_pick_set(set_code: str) -> bool:
-    """A set whose model is provisional (17Lands pick files only): its Deck search is the pick-deck one (Premier Draft decks only)."""
+    """A set whose model is provisional (17Lands pick files only): its Deck Search is the pick-deck one (Premier Draft decks only)."""
     return bool((_models.get(set_code.upper()) or {}).get("provisional"))
 
 
@@ -2634,3 +3540,83 @@ def grade_trainer_build(set_code: str, fmt: str, pool: dict[int, int], user_deck
     time.sleep(_delay())
     return trainer.grade_trainer_build(sys.modules[__name__], set_code.upper(), fmt=fmt, pool=pool, user_deck=user_deck,
                                        pilot=pilot, max_families=max_families, progress=progress, cancel=cancel)
+
+
+def live_draft_state(log_path: str | None = None) -> dict:
+    """Synthetic live Pack 1 Pick 4 for TST (or real parsing when an explicit `log_path` is passed)."""
+    from sealed_lab import live_pick
+
+    if log_path is not None:
+        return live_pick.live_draft_state(log_path=log_path, offline=True)
+    picked_ids = [0, 1, 10]                                    # 2 White + 1 Blue -> top colors WU
+    pack_ids = [2, 3, 7, 11, 12, 20, 21, 30, 40, 50, 56, 58]   # on-color, low-data, off-color, colorless, splash (RU), land
+    return {
+        "available": True,
+        "reason": "",
+        "source": "fake://Player.log",
+        "detailed_logs": True,
+        "event_name": "PremierDraft_TST_20260625",
+        "set_code": "TST",
+        "draft_id": "fake-draft-001",
+        "pack_number": 1,
+        "pick_number": 4,
+        "pack_grp_ids": [90000 + i for i in pack_ids],
+        "pack_cards": [_CARDS[i]["name"] for i in pack_ids],
+        "picked_grp_ids": [90000 + i for i in picked_ids],
+        "picked_cards": [_CARDS[i]["name"] for i in picked_ids],
+        "unknown_ids": [],
+        "completed": False,
+        "timestamp": "2026-06-25T19:14:00",
+        "warnings": [],
+    }
+
+
+def rank_draft_pack(
+    set_code: str,
+    pack: list[str | int],
+    picked: list[str | int] | None = None,
+    fmt: str = "bo1",
+    sort: str = "value",
+) -> dict:
+    """Rank a draft pack against the synthetic fake_api card values using the real plain-value + color-fit logic."""
+    from sealed_lab import live_pick
+
+    sc = set_code.upper()
+    _guard(sc)
+    m = _models.get(sc)
+    if m is None:
+        raise ValueError(f"Set {sc} has no calculated model yet.")
+    if fmt not in m.get("formats", []):
+        raise ValueError(f"Format {fmt!r} is not available for {sc}.")
+    info = card_info(sc)
+    rows = []
+    arena_ids: dict[int, str] = {}
+    for cid, d in info.items():
+        b = _beta(cid) + (0.012 if fmt == "bo3" and cid % 2 == 0 else 0.0)
+        low = (cid % 7 == 0)
+        rows.append(
+            {
+                "card_id": cid,
+                "name": d["name"],
+                "colors": d["colors"],
+                "mana_value": float(d["mana_value"]),
+                "rarity": d["rarity"],
+                "is_land": bool(d["is_land"]),
+                "is_basic": bool(d["is_basic"]),
+                "produces": d.get("produces") or "",
+                "beta": b,
+                "se": 0.022 if low else 0.011,
+                "exposure": 750.0 if low else 4800.0,
+            }
+        )
+        arena_ids[90000 + cid] = d["name"]
+    return live_pick.rank_pack_from_rows(
+        sc,
+        rows,
+        list(pack),
+        list(picked or []),
+        fmt=fmt,
+        sort=sort,
+        provisional=bool(m.get("provisional")),
+        arena_ids=arena_ids,
+    )
