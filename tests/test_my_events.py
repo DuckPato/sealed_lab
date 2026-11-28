@@ -213,7 +213,7 @@ def test_year_one_times_are_ignored_and_first_seen_is_the_first_refresh(env, mon
     doc = course("PremierDraft_TRK_20261110", [101, 102], cid="d1", wins=1, losses=1)
     doc["CourseDeckSummary"] = {"Attributes": [{"name": "LastPlayed", "value": "0001-01-01T00:00:00"}]}
     write(env, "Player.log", NO_TS + undated(doc))                      # no stamped line, LastPlayed is Arena's "never"
-    assert arenalog.scan_courses(NO_TS + undated(doc))[0].last_played.startswith("0001")      # arenalog returns it as is
+    assert arenalog.scan_courses(NO_TS + undated(doc))[0].last_played in ("", "0001-01-01T00:00:00")   # arenalog drops Arena's "never"; my_events copes either way
     my_events.update_journal(env)
     e = my_events.list_events()[0]
     assert (e["first_seen"], e["last_seen"]) == ("2026-11-20T10:00:00",) * 2

@@ -173,6 +173,7 @@ def test_plugin_works_in_real_pytest_run_and_cli_prints_it(tmp_path):
     env = dict(os.environ)
     env[prog.ENV_VAR] = str(prog_file)
     env["PYTHONPATH"] = str(ROOT)
+    env.pop("SEALED_LAB_QUICK_TESTS", None)                  # (the GitHub workflow sets it; the inner run counts all 3 tests)
     r = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", f"--junitxml={xml_file}", "tests/test_setinfo.py"],
         cwd=str(ROOT),

@@ -360,6 +360,8 @@ def _last_played(c: dict, ref: datetime | None) -> str:
             v = str(a.get("value", "")).strip()
             try:                              # ISO 8601 ("2026-10-24T20:01:02Z"): compared in local time like the log's own stamps
                 d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+                if d.year < 2000:                     # "0001-01-01T00:00:00(Z)" is Arena's "never" (on Linux it converts without an error)
+                    return ""
                 if d.tzinfo is not None:
                     d = d.astimezone().replace(tzinfo=None)
                 return d.isoformat(timespec="seconds")
