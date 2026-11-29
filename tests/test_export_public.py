@@ -129,3 +129,23 @@ def test_getting_started_images_exist_are_used_and_exported():
     on_disk = {f"guide_images/{p.name}" for p in (ROOT / "guide_images").glob("*.png")}
     assert used and used == on_disk                     # every picture is shown, every link has its picture
     assert set(ex.selected(sorted(on_disk | {"GETTING_STARTED.md"}))) == on_disk | {"GETTING_STARTED.md"}
+
+
+def test_public_gitignore_hides_no_exported_file(tmp_path):
+    """Every file the export names explicitly must be committable in the public repo (docs/HOW_IT_WORKS.md was ignored)."""
+    import shutil
+    import subprocess
+    if shutil.which("git") is None:
+        pytest.skip("git not installed")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    named = [ex.RENAME.get(p, p) for p in ex.ALLOW if not any(ch in p for ch in "*?[")]
+    named = [p for p in named if p != ".gitignore"]
+    for p in named:
+        (tmp_path / p).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / p).write_text("x", encoding="utf-8")
+    src = ROOT / "tools" / "public.gitignore"          # dev repo; the public repo has it as its own .gitignore
+    src = src if src.exists() else ROOT / ".gitignore"
+    (tmp_path / ".gitignore").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    res = subprocess.run(["git", "check-ignore", *named], cwd=tmp_path, capture_output=True, text=True)
+    assert res.stdout.split() == [], f"ignored in the public repo: {res.stdout.split()}"
+    assert "docs/HOW_IT_WORKS.md" in named

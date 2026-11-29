@@ -11,6 +11,10 @@ Counts follow the exact definition in `scripts/play_prior_check.py` (`sealed_run
   deck's `main_colors` (colorless cards are eligible in every run). Splashed copies count in neither numerator nor denominator.
 - Played: `deck_n > 0` in that run's deck.
 
+A pick-only (provisional) set has no Sealed corpus. Its drafted pools and the decks rebuilt from 17Lands pick files
+(`model/pick_pools.parquet`, `pick_decks.parquet`, `pick_deck_cards.parquet`, written by `provisional.calculate`) are counted
+the same way instead, one run per drafted pool, and the tooltip names them as drafted pools.
+
 Cached once per set next to the model (`sets/<SET>/model/play_rates.parquet` with `card_id`, `eligible`, `played`), keyed by a
 portable corpus stamp so ready-made set bundles keep valid cached rates across machines.
 """
@@ -56,10 +60,58 @@ def is_rarely_played(eligible: int, played: int) -> bool:
     return int(eligible) >= MIN_ELIGIBLE and (float(played) / float(eligible)) < MAX_PLAY_RATE
 
 
-def format_tooltip(played: int, eligible: int) -> str:
+SOURCE_SEALED, SOURCE_DRAFT = "sealed", "draft"
+_PICK_FILES = ("pick_decks.parquet", "pick_pools.parquet", "pick_deck_cards.parquet", "cards.parquet")
+
+
+def format_tooltip(played: int, eligible: int, source: str = SOURCE_SEALED) -> str:
     """Factual tooltip text for a rarely played card (no editorial labels)."""
     pct = 100.0 * float(played) / float(eligible) if eligible > 0 else 0.0
+    if source == SOURCE_DRAFT:
+        return f"Played in {pct:.0f}% of the {int(eligible)} drafted pools that had it in their colors."
     return f"Played in {pct:.0f}% of the {int(eligible)} Sealed pools that opened it in its colors."
+
+
+def _pick_stamp(set_code: str) -> tuple | None:
+    """Stamp of a pick-only set's drafted-pool tables (sizes: portable across machines), or None if any is missing."""
+    mdir = config.model_dir(set_code)
+    req = [mdir / n for n in _PICK_FILES]
+    if not all(p.exists() for p in req):
+        return None
+    try:
+        return (_PR_VERSION, SOURCE_DRAFT, ",".join(str(p.stat().st_size) for p in req))
+    except OSError:
+        return None
+
+
+def source_of(set_code: str) -> str | None:
+    """Which runs a set's play rates count: Sealed corpus runs, drafted pools of a pick-only set, or None (no data)."""
+    if _corpus_stamp(set_code) is not None:
+        return SOURCE_SEALED
+    if _pick_stamp(set_code) is not None:
+        return SOURCE_DRAFT
+    return None
+
+
+def _stamp(set_code: str) -> tuple | None:
+    src = source_of(set_code)
+    return _corpus_stamp(set_code) if src == SOURCE_SEALED else _pick_stamp(set_code) if src == SOURCE_DRAFT else None
+
+
+def _compute_from_picks(set_code: str) -> pl.DataFrame:
+    """`(card_id, eligible, played)` from a pick-only set's drafted pools: each pool is one run with its rebuilt deck."""
+    mdir = config.model_dir(set_code)
+    try:
+        decks = pl.read_parquet(mdir / "pick_decks.parquet", columns=["draft_id", "deck_key", "main_colors"])
+        games = decks.select(pl.col("draft_id").cast(pl.String), pl.lit("bo1").alias("fmt"), pl.col("deck_key").cast(pl.Int64),
+                             pl.col("main_colors").cast(pl.String))
+        cards = pl.read_parquet(mdir / "cards.parquet", columns=["card_id", "colors", "is_land", "is_basic"])
+        pools = pl.scan_parquet(mdir / "pick_pools.parquet")
+        dcards = pl.read_parquet(mdir / "pick_deck_cards.parquet", columns=["deck_key", "card_id", "n"])
+    except Exception:  # noqa: BLE001 - unreadable or older tables: no note rather than a wrong one
+        log.debug("could not read the drafted-pool tables of %s", set_code, exc_info=True)
+        return _empty_df()
+    return compute_from_tables(cards, games, pools, dcards)
 
 
 def _sealed_runs(games: pl.DataFrame) -> pl.DataFrame:
@@ -243,7 +295,7 @@ def _compute_for_set(set_code: str) -> pl.DataFrame:
     cdir = config.corpus_dir(set_code)
     req = [cdir / name for name in ("cards.parquet", "games.parquet", "pools.parquet", "deck_cards.parquet")]
     if not all(p.exists() for p in req):
-        return _empty_df()
+        return _compute_from_picks(set_code) if _pick_stamp(set_code) is not None else _empty_df()
     dc_schema = pl.read_parquet_schema(cdir / "deck_cards.parquet")
     pool_schema = pl.read_parquet_schema(cdir / "pools.parquet")
     games_schema = pl.read_parquet_schema(cdir / "games.parquet")
@@ -285,7 +337,7 @@ def play_rates_df(set_code: str, *, refresh: bool = False, write_dir: Path | Non
     When `write_dir` is given, computes from the corpus and writes directly into `write_dir` without touching `APP_HOME`
     (used by `tools/bundle_sets.py`)."""
     sc = set_code.upper()
-    stamp = _corpus_stamp(sc)
+    stamp = _stamp(sc)
     if write_dir is not None:
         df = _compute_for_set(sc)
         _write_cache(Path(write_dir), stamp, df)
@@ -316,6 +368,7 @@ def rarely_played_notes(set_code: str, *, refresh: bool = False) -> dict[int, di
     df = play_rates_df(set_code, refresh=refresh)
     if df.height == 0:
         return {}
+    src = source_of(set_code.upper()) or SOURCE_SEALED
     out: dict[int, dict] = {}
     for cid, elig, played in df.iter_rows():
         e, k = int(elig), int(played)
@@ -325,6 +378,6 @@ def rarely_played_notes(set_code: str, *, refresh: bool = False) -> dict[int, di
                 played=k,
                 rate=float(k) / float(e),
                 marker=MARKER_TEXT,
-                tip=format_tooltip(k, e),
+                tip=format_tooltip(k, e, src),
             )
     return out

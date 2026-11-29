@@ -1219,6 +1219,88 @@ def _clean_card_query(raw: str) -> str:
     return arena_mod.clean_card_name(s)
 
 
+_BASIC_NAMES_LOWER: frozenset[str] = frozenset(k.casefold() for k in config.BASICS)
+_LAND_SUBTYPE_COLOR: dict[str, str] = {
+    "plains": "W",
+    "island": "U",
+    "swamp": "B",
+    "mountain": "R",
+    "forest": "G",
+}
+_ANY_COLOR_MANA_RE = re.compile(r"\bmana of any(?: one)? color\b", re.IGNORECASE)
+_ADD_MANA_CLAUSE_RE = re.compile(r"\badd\b[^.\n]*", re.IGNORECASE)
+
+
+def is_basic_land(row: dict[str, Any] | None = None, name: str = "") -> bool:
+    """True for basic lands (Plains/Island/Swamp/Mountain/Forest, Wastes, and Snow-Covered variants)."""
+    if row is not None:
+        if bool(row.get("is_basic")):
+            return True
+        tl = str(row.get("types") or row.get("type_line") or "").casefold()
+        if "basic" in tl and "land" in tl:
+            return True
+        rname = str(row.get("name") or "").strip()
+        if rname and rname.casefold() in _BASIC_NAMES_LOWER:
+            return True
+    if name:
+        q = _clean_card_query(name)
+        if q and q.casefold() in _BASIC_NAMES_LOWER:
+            return True
+        if name.strip().casefold() in _BASIC_NAMES_LOWER:
+            return True
+    return False
+
+
+def _extract_wubrg(val: Any) -> list[str]:
+    if val is None:
+        return []
+    if isinstance(val, (list, tuple, set)):
+        raw = "".join(str(x) for x in val).upper()
+    else:
+        raw = str(val).upper()
+    return [c for c in COLORS if c in raw]
+
+
+def land_produced_colors(row: dict[str, Any]) -> tuple[list[str], bool]:
+    """Return `(colors_in_WUBRG_order, produces_any_color)` for a land row.
+
+    Uses `produces` / `produced_mana` when present, falling back to `oracle_text` / `text`,
+    basic land subtypes in `types` / `type_line`, and finally `color_identity`.
+    """
+    for key in ("produces", "produced_mana"):
+        if row.get(key):
+            cols = _extract_wubrg(row.get(key))
+            if cols:
+                return cols, len(cols) == 5
+
+    text = str(row.get("oracle_text") or row.get("text") or "")
+    if text:
+        if _ANY_COLOR_MANA_RE.search(text):
+            return list(COLORS), True
+        found: set[str] = set()
+        for m in _ADD_MANA_CLAUSE_RE.finditer(text):
+            seg = m.group(0)
+            for c in COLORS:
+                if f"{{{c}}}" in seg:
+                    found.add(c)
+        if found:
+            cols = [c for c in COLORS if c in found]
+            return cols, len(cols) == 5
+
+    types_low = str(row.get("types") or row.get("type_line") or "").casefold()
+    if types_low:
+        sub_found = {col for sub, col in _LAND_SUBTYPE_COLOR.items() if re.search(rf"\b{sub}\b", types_low)}
+        if sub_found:
+            cols = [c for c in COLORS if c in sub_found]
+            return cols, len(cols) == 5
+
+    ci = _extract_wubrg(row.get("color_identity"))
+    if ci:
+        return ci, len(ci) == 5
+
+    return [], False
+
+
 def _card_pips(row: dict[str, Any]) -> dict[str, int]:
     """Return {W/U/B/R/G: pip count} from a card row (falls back to 1 per color letter if pip_* columns absent)."""
     pips: dict[str, int] = {}
@@ -1333,31 +1415,110 @@ def summarize_picked_colors(picked_rows: list[dict[str, Any]]) -> dict[str, Any]
     }
 
 
+def _land_source_colors(row: dict[str, Any]) -> tuple[list[str], bool, bool] | None:
+    """`(colors, any_color, fetches_basic)` of a nonbasic land as the builder's mana sources read its rules text, or None.
+
+    The same reading the Deck builder's castability uses (`model.mana_sources`): colorless-only lands whose sacrifice makes a
+    token that taps for any color (TRK's Anomalies) are colorless, mana restricted to some spells (Villainous Hideout) does not
+    count, and lands that fetch a basic land fix your colors. None (no rules text, a basic, or not a mana source): the
+    older `land_produced_colors` decides.
+    """
+    text = str(row.get("oracle_text") or "")
+    if row.get("is_basic") or not text.strip():
+        return None
+    try:
+        from sealed_lab.model import mana_sources as ms
+        d = ms.describe_card(str(row.get("name") or ""), str(row.get("types") or ""), text, str(row.get("produces") or ""),
+                             True, False, 0.0)
+    except Exception:  # noqa: BLE001 - an unreadable text falls back to the older reading
+        log.debug("mana source reading failed for %s", row.get("name"), exc_info=True)
+        return None
+    if d is None:
+        return None
+    mask = d.mask | d.cond_second
+    if d.fetch and d.fetch != "basic":
+        mask |= sum(ms.BIT[c] for c in d.fetch if c in ms.BIT)
+    cols = [c for c in COLORS if mask & ms.BIT[c]]
+    return cols, len(cols) == 5, d.fetch == "basic"
+
+
+def _cost_group_fit(row: dict[str, Any], top_set: set[str], top_str: str) -> tuple[str, int, str] | None:
+    """Color fit of a spell from the cost it is cast for (`cost_groups`, as the builder's castability reads it), or None.
+
+    `cost_groups` holds one token per colored mana symbol of the castable face, listing the colors that pay it: "RG RG" for
+    `{R/G}{R/G}`, "W" for a prepare card's `{3}{W}` main face, "-" for a cost with no colored symbol to pay (Phyrexian). So a
+    hybrid card fits any deck holding one of its colors per symbol, and a card is judged by the face it is cast for, not by the
+    colors of every face. "" or None (not known): None, and the card's colors decide as before.
+    """
+    cg = row.get("cost_groups")
+    if not isinstance(cg, str) or not cg.strip():
+        return None
+    groups = [set(t) & set(COLORS) for t in cg.split() if t != "-"]
+    groups = [g for g in groups if g]
+    if not groups:
+        return "On-color", 3, "Castable without colored mana"
+    unmet = [g for g in groups if not (g & top_set)]
+    if not unmet:
+        hyb = " (hybrid)" if any(len(g) > 1 for g in groups) else ""
+        return "On-color", 3, f"Castable with your top colors ({top_str}){hyb}"
+    off = sorted({c for g in unmet for c in g}, key=COLORS.index)
+    if len(unmet) < len(groups):
+        return ("Partial / Splash", 2,
+                f"Shares {'/'.join(sorted({c for g in groups for c in g & top_set}, key=COLORS.index))} with {top_str}; "
+                f"needs {len(unmet)} off-color pip(s) ({'/'.join(off)})")
+    detail = f"No colors in {top_str}"
+    if len(unmet) == 1 and len(off) == 1:
+        detail += f" (single {COLOR_NAMES[off[0]]} pip)"
+    return "Off-color", 1, detail
+
+
 def classify_color_fit(row: dict[str, Any], pool_summary: dict[str, Any]) -> tuple[str, int, str]:
     """Classify a pack card's color fit relative to `pool_summary`.
 
     Returns `(label, fit_score, detail)`:
-      - `"Colorless / Land"` (score 3): land or colorless card; always fits.
-      - `"On-color"` (score 3): pool is open (< 3 colored picks) or all card colors are in `top_colors`.
-      - `"Partial / Splash"` (score 2): shares at least 1 color with `top_colors`, OR has a single off-color pip when only 1 top color is set.
-      - `"Off-color"` (score 1): none of the card's colors are in `top_colors`.
+      - `"Colorless / Land"` (score 3): colorless spell or colorless utility land; always fits.
+      - `"On-color"` (score 3): pool is open (< 3 colored picks), all card/land colors are in `top_colors`, or land produces any color.
+      - `"Partial / Splash"` (score 2): shares at least 1 color with `top_colors` and also has/produces an off-color.
+      - `"Off-color"` (score 1): none of the card's colors (or land's produced colors) are in `top_colors`.
     """
     is_land = bool(row.get("is_land"))
+    if is_land:
+        src = _land_source_colors(row)
+        if src is not None and src[2]:
+            return "On-color", 3, "Fetches a basic land of your colors"
+        land_cols, any_color = (src[0], src[1]) if src is not None else land_produced_colors(row)
+        if not land_cols and not any_color:
+            return "Colorless / Land", 3, "Colorless utility land (fits any color pair)"
+        if any_color or len(land_cols) == 5:
+            return "On-color", 3, "Land producing any color"
+        if pool_summary["pool_open"]:
+            return "On-color", 3, "Early pick (< 3 colored picks so far — pool is still open)"
+        top_set = set(pool_summary["top_colors"])
+        top_str = "".join(pool_summary["top_colors"])
+        land_set = set(land_cols)
+        prod_str = "/".join(land_cols)
+        if land_set <= top_set:
+            return "On-color", 3, f"Land producing {prod_str} (matches {top_str})"
+        shared = [c for c in land_cols if c in top_set]
+        if shared:
+            return (
+                "Partial / Splash",
+                2,
+                f"Land producing {prod_str} (shares {'/'.join(shared)} with {top_str})",
+            )
+        return "Off-color", 1, f"Land producing {prod_str} (no colors in {top_str})"
+
     card_cols = [c for c in COLORS if c in str(row.get("colors") or "")]
-    if is_land or not card_cols:
-        if is_land:
-            produces = str(row.get("produces") or "")
-            top = set(pool_summary["top_colors"])
-            hit = [c for c in COLORS if c in produces and c in top]
-            detail = f"Land producing {'/'.join(hit)}" if hit else "Land (fits any color pair)"
-        else:
-            detail = "Colorless spell (fits any color pair)"
-        return "Colorless / Land", 3, detail
+    if not card_cols:
+        return "Colorless / Land", 3, "Colorless spell (fits any color pair)"
 
     if pool_summary["pool_open"]:
         return "On-color", 3, "Early pick (< 3 colored picks so far — pool is still open)"
 
     top_set = set(pool_summary["top_colors"])
+    cost_fit = _cost_group_fit(row, top_set, "".join(pool_summary["top_colors"]))
+    if cost_fit is not None:
+        return cost_fit
     card_set = set(card_cols)
     if card_set <= top_set:
         return "On-color", 3, f"Matches your top colors ({''.join(pool_summary['top_colors'])})"
@@ -1443,9 +1604,15 @@ def rank_pack_from_rows(
 
     ranked: list[dict[str, Any]] = []
     unmatched: list[str] = []
+    skipped_basics = 0
+    seen_nonempty = 0
     for item in pack_cards:
         row, display_name = resolve_item(item)
         if not display_name:
+            continue
+        seen_nonempty += 1
+        if is_basic_land(row, display_name):
+            skipped_basics += 1
             continue
         if row is None:
             unmatched.append(display_name)
@@ -1458,6 +1625,7 @@ def rank_pack_from_rows(
                     "mana_value": None,
                     "rarity": "",
                     "is_land": False,
+                    "is_basic": False,
                     "value_pp": None,
                     "se_pp": None,
                     "ci_lo": None,
@@ -1491,6 +1659,7 @@ def rank_pack_from_rows(
                 "mana_value": float(row.get("mana_value") or 0.0),
                 "rarity": str(row.get("rarity") or ""),
                 "is_land": bool(row.get("is_land")),
+                "is_basic": False,
                 "value_pp": None if val_pp is None else round(val_pp, 2),
                 "se_pp": None if se_pp is None else round(se_pp, 2),
                 "ci_lo": None if ci_lo is None else round(ci_lo, 2),
@@ -1517,6 +1686,7 @@ def rank_pack_from_rows(
     for i, c in enumerate(ranked, 1):
         c["rank"] = i
 
+    only_basics_left = bool(seen_nonempty > 0 and skipped_basics == seen_nonempty and not ranked)
     return {
         "set_code": sc,
         "fmt": fmt,
@@ -1526,6 +1696,9 @@ def rank_pack_from_rows(
         "pool_summary": pool_summary,
         "cards": ranked,
         "unmatched": unmatched,
+        "skipped_basics": skipped_basics,
+        "only_basics_left": only_basics_left,
+        "message": "Only basic lands left" if only_basics_left else "",
     }
 
 
@@ -1561,6 +1734,10 @@ def _load_model_rows(set_code: str, fmt: str) -> tuple[str, list[dict[str, Any]]
             "is_land": bool(r.get("is_land")),
             "is_basic": bool(r.get("is_basic")),
             "produces": str(r.get("produces") or ""),
+            "color_identity": str(r.get("color_identity") or "") if "color_identity" in df.columns else "",
+            "oracle_text": str(r.get("oracle_text") or "") if "oracle_text" in df.columns else "",
+            "types": str(r.get("types") or "") if "types" in df.columns else "",
+            "cost_groups": r.get("cost_groups") if "cost_groups" in df.columns else None,
             "beta": r.get(beta_col),
             "se": r.get(se_col) if se_col in df.columns else None,
             "exposure": float(r.get(expo_col) or 0.0) if expo_col in df.columns else 0.0,
@@ -1672,7 +1849,33 @@ def pick_review_from_rows(
                 arena_ids=aid_map,
             )
             p_single = (single.get("cards") or [None])[0]
-            if has_pack and p_single is not None:
+            if p_single is None and single.get("only_basics_left"):
+                # Player drafted a basic land (e.g. last pick of a pack): preserve its name and color fit without ranking it in the pack
+                if isinstance(picked_item, int) and not isinstance(picked_item, bool):
+                    bname = aid_map.get(picked_item, "")
+                    if not bname:
+                        for r in card_rows:
+                            if int(r["card_id"]) == picked_item:
+                                bname = str(r["name"])
+                                break
+                    bname = bname or f"Arena #{picked_item}"
+                else:
+                    bname = _clean_card_query(str(picked_item)) or str(picked_item)
+                basic_prod = next((v for k, v in config.BASICS.items() if k.casefold() == bname.casefold()), "")
+                bfit, bscore, bdetail = classify_color_fit(
+                    {"name": bname, "is_land": True, "is_basic": True, "produces": basic_prod},
+                    pool_before,
+                )
+                picked_card_info = {
+                    "name": bname,
+                    "value_pp": None,
+                    "color_fit": bfit,
+                    "fit_score": bscore,
+                    "color_fit_detail": bdetail,
+                    "low_data": False,
+                }
+                picked_rank = None
+            elif has_pack and p_single is not None:
                 # Match the picked card in ranked_cards (by card_id if known, else by name) to read its pack rank
                 p_cid = p_single.get("card_id")
                 p_name = p_single.get("name")

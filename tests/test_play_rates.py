@@ -176,6 +176,44 @@ def test_play_rates_counting_thresholds_and_cache(tmp_path, monkeypatch):
     assert df2.to_dicts() == df.to_dicts()
 
 
+def test_pick_only_set_counts_drafted_pools(tmp_path, monkeypatch):
+    """A provisional set (no corpus) counts its drafted pools and rebuilt decks, with a tooltip that names them."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("SEALED_LAB_HOME", str(home))
+    play_rates.forget()
+    mdir = home / "sets" / "PKO" / "model"
+    mdir.mkdir(parents=True)
+    pl.DataFrame({"card_id": [0, 1, 2, 3], "name": ["Chaff", "Bomb", "OffColor", "Dual"], "colors": ["W", "B", "R", ""],
+                  "is_land": [False, False, False, True], "is_basic": [False, False, False, False]}).write_parquet(mdir / "cards.parquet")
+    decks, pools, dcards = [], [], []
+    for i in range(60):                      # 60 WB pools; 10 mono-R pools
+        did, key = f"d{i}", i
+        decks.append(dict(draft_id=did, deck_key=key, main_colors="WB"))
+        pools += [dict(draft_id=did, card_id=0, n=1), dict(draft_id=did, card_id=2, n=1), dict(draft_id=did, card_id=3, n=1)]
+        if i < 5:
+            dcards.append(dict(deck_key=key, card_id=0, n=1))            # Chaff: 5 of 60
+        if i < 20:
+            pools.append(dict(draft_id=did, card_id=1, n=1))
+            dcards.append(dict(deck_key=key, card_id=1, n=1))            # Bomb: 20 of 20
+        dcards.append(dict(deck_key=key, card_id=3, n=1))
+    for i in range(60, 70):
+        decks.append(dict(draft_id=f"d{i}", deck_key=i, main_colors="R"))
+        pools.append(dict(draft_id=f"d{i}", card_id=2, n=1))
+    pl.DataFrame(decks).write_parquet(mdir / "pick_decks.parquet")
+    pl.DataFrame(pools, schema={"draft_id": pl.String, "card_id": pl.Int32, "n": pl.Int8}).write_parquet(mdir / "pick_pools.parquet")
+    pl.DataFrame(dcards, schema={"deck_key": pl.Int64, "card_id": pl.Int32, "n": pl.Int8}).write_parquet(mdir / "pick_deck_cards.parquet")
+
+    assert play_rates.source_of("PKO") == play_rates.SOURCE_DRAFT
+    by_id = {int(c): (int(e), int(k)) for c, e, k in play_rates.play_rates_df("PKO").iter_rows()}
+    assert by_id[0] == (60, 5) and by_id[1] == (20, 20) and by_id[2] == (10, 0) and 3 not in by_id
+    notes = api.card_play_rates("PKO")
+    assert set(notes) == {0}                 # OffColor: only 10 in-color pools; Bomb: played always
+    assert notes[0]["tip"] == "Played in 8% of the 60 drafted pools that had it in their colors."
+    assert (mdir / "play_rates.parquet").exists()
+    play_rates.forget("PKO")                 # the disk cache is reused while the pick tables are unchanged
+    assert {int(c): (int(e), int(k)) for c, e, k in play_rates.play_rates_df("PKO").iter_rows()} == by_id
+
+
 @pytest.fixture(scope="module")
 def qapp():
     pytest.importorskip("PySide6")

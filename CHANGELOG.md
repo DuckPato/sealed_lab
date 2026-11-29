@@ -3,6 +3,25 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.2 (2026-11-29)
+
+- **Draft Assistant, Live pick:**
+  - Basic lands are never suggested. A pack with only basics left says "Only basic lands left".
+  - Color fit reads the cost you actually pay:
+    - a hybrid card such as `{2}{R/G}{R/G}` fits a U/R deck;
+    - a card with a cheaper "prepare" half is judged by its main half;
+    - Phyrexian mana fits any deck.
+  - Lands are read the way the Deck Builder's mana check reads them:
+    - a W/B draft no longer counts a U/R dual as fitting;
+    - TRK's Anomaly lands and lands whose colored mana only pays for some spells are colorless utility lands;
+    - lands that fetch a basic land fit your colors.
+  - My Events' pick review uses the same color fit.
+- **Deck Builder:** the "rarely played" note now also shows for sets with pick data only, such as TRK, counted from drafted
+  pools. Example: "Played in 9% of the 1288 drafted pools that had it in their colors." It changes no value or choice.
+- **Crash evidence is kept:** if the app closes unexpectedly, the next start keeps the old `crash.log` as `crash.prev.log`.
+- **Tested, not shipped:** using how often drafters play a card as a prior for pick-only sets did not predict real games
+  better. Card values are unchanged.
+
 ## 0.2.1 (2026-11-29)
 
 - **FRA's written summary is back** at the top of its Report: it was rewritten for the new Report statistics of 0.2.0.

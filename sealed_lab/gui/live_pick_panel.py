@@ -624,9 +624,19 @@ class LivePickPanel(QWidget):
         unmatched = self.last_result.get("unmatched") or []
         if unmatched:
             warns.append(f"{len(unmatched)} card(s) not found in {self.last_result.get('set_code')}: " + ", ".join(unmatched[:6]))
+
+        cards = [
+            c for c in (self.last_result.get("cards") or [])
+            if not live_pick.is_basic_land(c, str(c.get("name") or ""))
+        ]
+        only_basics = bool(self.last_result.get("only_basics_left")) or (
+            not cards and int(self.last_result.get("skipped_basics") or 0) > 0
+        )
+        if only_basics:
+            warns.append("Only basic lands left")
+            self.statusMessage.emit("Only basic lands left")
         self.warn_box.set_lines(warns)
 
-        cards = list(self.last_result.get("cards") or [])
         self._populate_table(cards)
         if cards:
             self._on_row_hovered(0, 0)
@@ -646,6 +656,7 @@ class LivePickPanel(QWidget):
 
     def _populate_table(self, cards: list[dict[str, Any]]) -> None:
         sem = semantic()
+        cards = [c for c in cards if not live_pick.is_basic_land(c, str(c.get("name") or ""))]
         self.table.setRowCount(len(cards))
         for r, c in enumerate(cards):
             rank_it = QTableWidgetItem(str(c.get("rank", r + 1)))

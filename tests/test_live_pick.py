@@ -256,7 +256,7 @@ def test_rank_pack_plain_value_color_fit_low_data_and_provisional(home):
         "Magma Titan",        # RR -> Off-color, beta=0.10 -> +2.475 pp
         "Grove Stalker",      # G -> Off-color, beta=-0.02 -> -0.495 pp
         "Relic Automaton",    # Colorless -> Colorless / Land, low_data (exposure=850 < 2000)
-        "Sunlit Expanse",     # Land -> Colorless / Land
+        "Sunlit Expanse",     # WU dual land in WU pool -> On-color
     ]
 
     res = live_pick.rank_pack("SOS", pack, picked, fmt="bo1", sort="value")
@@ -286,7 +286,7 @@ def test_rank_pack_plain_value_color_fit_low_data_and_provisional(home):
     assert by_name["Grove Stalker"]["color_fit"] == "Off-color"
     assert by_name["Relic Automaton"]["color_fit"] == "Colorless / Land"
     assert by_name["Relic Automaton"]["low_data"] is True
-    assert by_name["Sunlit Expanse"]["color_fit"] == "Colorless / Land"
+    assert by_name["Sunlit Expanse"]["color_fit"] == "On-color"
     assert by_name["Solar Vanguard"]["low_data"] is False
 
     # Color-fit-first view ("color_fit"): On-color & Colorless/Land (score 3) before Partial/Splash (2) before Off-color (1)
@@ -399,7 +399,7 @@ def test_live_pick_panel_gui_offscreen():
     fit_by_name = {c["name"]: c["color_fit"] for c in panel.last_result["cards"]}
     assert fit_by_name["Dawn Knight"] == "On-color"
     assert fit_by_name["Fire // Ice"] == "Partial / Splash"
-    assert fit_by_name["Scoured Crossroads"] == "Colorless / Land"
+    assert fit_by_name["Scoured Crossroads"] == "On-color"
     assert fit_by_name["Jötun's Rage, the Unbowed"] == "Off-color"
     panel.wait(2000)
     panel.close()

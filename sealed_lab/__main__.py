@@ -82,6 +82,21 @@ def _check_previous_crash(path) -> bool:
     return True
 
 
+def _rotate_crash_log(path) -> bool:
+    """Rename a non-empty previous `crash.log` to `crash.prev.log` before opening a fresh `crash.log`.
+
+    Returns True when a previous non-empty file was preserved, False otherwise (an empty `crash.log`
+    never overwrites an existing `crash.prev.log`).
+    """
+    try:
+        if path.exists() and path.stat().st_size > 0:
+            path.replace(path.with_name("crash.prev.log"))
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def _native_crash_log() -> None:
     import faulthandler
 
@@ -91,6 +106,7 @@ def _native_crash_log() -> None:
     path = app_home() / "logs" / "crash.log"
     path.parent.mkdir(parents=True, exist_ok=True)
     _check_previous_crash(path)
+    _rotate_crash_log(path)
     _crash_fh = open(path, "w", encoding="utf-8")
     faulthandler.enable(file=_crash_fh, all_threads=True)
 
