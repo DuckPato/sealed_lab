@@ -11,7 +11,8 @@ build/
 *.egg-info/
 
 # Files the tests and the app write (never commit 17Lands data or app data)
-docs/
+docs/*
+!docs/HOW_IT_WORKS.md
 *.csv
 *.csv.gz
 *.parquet
