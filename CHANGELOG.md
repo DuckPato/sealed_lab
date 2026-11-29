@@ -3,6 +3,11 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.1 (2026-11-29)
+
+- **FRA's written summary is back** at the top of its Report: it was rewritten for the new Report statistics of 0.2.0.
+- Arena's "never played" date is read correctly on Linux too.
+
 ## 0.2.0 (2026-11-28)
 
 **sealed_lab is now Limited Lab: Sealed and Draft side by side.** Your sets, models, settings and app folder carry over
