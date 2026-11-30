@@ -227,6 +227,9 @@ check **Pick list** to see what wheels.
 
 - **Live pick:** click **Read Arena log** or tick **Auto-watch Player.log** to follow your live Arena draft automatically (needs
   Detailed Logs on). You can also open **Paste pack / test manually** to paste a pack and optional picks without Arena running.
+  **Order** sets how the pack is sorted: **Color fit first, then value** (the default) or **Plain value (color fit tiebreak)**.
+  The app remembers your choice. Nonbasic lands are ranked as if they replaced your weakest spell, not a basic land, so a
+  utility land no longer jumps above a good spell; hover a land's value to see where it is ranked.
 
 ![Draft Assistant Live pick sub-tab ranking a pasted 8-card pack with 5 picks so far](guide_images/15_draft_live_pick.png)
 

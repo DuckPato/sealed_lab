@@ -87,6 +87,30 @@ The full tour of every tab and number. New here? Start with the [README](README.
    in its colors. **Cheat sheet…** saves one printable page (best color pairs, the best commons and uncommons of each color,
    the deck shape to aim for, play or draw, cards to pick up and traps to avoid) and opens it in the browser; it needs no
    internet and fits one A4 or Letter sheet.
+5. **Deck Search tab** — real 17Lands decks searched by card, with **All / Sealed / Draft** buttons next to the event filters.
+   **Advanced search** filters by colors (exact or including), splash, land count, pilot rank and skill, trophy runs, excluded
+   cards and cards left in the sideboard. Sorting by **Model score** uses the Deck builder's score. **Corpus insights** sums the
+   matches by color pair (click a pair to filter). The views at the top right are **Similar pools**, **Rebuilds** and
+   **Bo3 sideboarding**.
+6. **Draft Assistant tab** — choose the set and **Format** at the top; the three sub-tabs share that choice.
+   - **Live pick:** **Read Arena log** loads your current pack, **Auto-watch Player.log** re-reads it whenever Arena writes
+     (both need Arena's Detailed Logs), and **Paste pack / test manually** ranks a pasted pack with optional picks so far.
+     Columns: card, color, mana value, rarity, **Value (pp)** with its **95% CI**, **Color fit** and **Data** (low-data cards
+     are marked; hover for the exposure). Color fit is **On-color**, **Partial / Splash**, **Off-color** or **Colorless / Land**,
+     read from the cost you actually pay (hybrid, Phyrexian and "prepare" cards included); every card is On-color until you
+     have 3 colored picks. Basic lands are never suggested.
+     **Order:** **Color fit first, then value** (default) or **Plain value (color fit tiebreak)**; the choice is remembered.
+     A nonbasic land's value is measured against the basic it replaces, a spell's against the average played spell, so for
+     ranking a land is moved down by the value of a typical deck's weakest spell in that set and format (about 1 to 2 pp).
+     The value shown is unchanged; its tooltip gives the ranked value.
+   - **Colors so far:** counts, colored pips, pip share, total and average value per color, and your picks.
+   - **Pick list:** every card of the set with value, **ATA**, taken-when-seen in picks 1–5, 6–9 and 10–14, **Wheel %**, and
+     whether players draft it later or earlier than its value suggests.
+   Live pick is plain card value plus color fit, not a tested pick policy.
+7. **My Events tab** — your own Sealed and Draft events read from Arena's log and kept in a local journal (Arena keeps only two
+   sessions of logs, so open the app during or soon after playing). Columns: date, event, format, record, model score and cards.
+   **Deck** shows the deck and the rest of the pool, **Picks** a draft's pick-by-pick review (your pick, its value, the best
+   card in the pack, its rank there, color fit, judged the same way as Live pick), and **Open in Deck Builder** loads the pool.
 (There is no separate Deck score tab any more: see the Deck builder tab above. The written report and the analysis are one Report tab.)
 
 ## What the numbers mean
