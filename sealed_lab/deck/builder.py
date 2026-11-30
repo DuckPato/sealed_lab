@@ -69,6 +69,9 @@ DEFICIT_BOTH = False       # `_deficit` with its documented sign, and deficit-dr
 # one).  False = the shipped builder, byte for byte, until that test passes.
 ARCH_WINDOW = False
 ARCH_MIN_GAMES = 400       # a group with fewer games in the format has no window of its own
+# Deck shape closer to players' (audit 1129, finding 6; docs/deck_shape/RULE.md).  False = the shipped builder until that test passes.
+LAND_FLOOR = False         # no land count below the format's most played one
+CREATURE_FLOOR = False     # no fewer creatures than the format's weighted median minus 1 (within `creature_support`)
 
 
 # =============================================================================================
@@ -875,6 +878,29 @@ def creature_support(model: SetModel, fmt: str) -> tuple[int, int] | None:
     return out
 
 
+def _creature_floor(model: SetModel, fmt: str, win: tuple[int, int] | None) -> tuple[int, int] | None:
+    """`CREATURE_FLOOR`: the window's lower end raised to the format's games-weighted median creature count minus 1."""
+    if win is None:
+        return None
+    cached = getattr(model, "_cre_median", {})
+    if fmt not in cached:
+        med = None
+        try:
+            per, _dc = _corpus_creature_table(model, fmt)
+            if per.height:
+                x, wt = per["cre"].to_numpy().astype(float), per["w"].to_numpy().astype(float)
+                o = np.argsort(x, kind="stable")
+                med = int(x[o][np.searchsorted(np.cumsum(wt[o]) / wt.sum(), 0.5)])
+        except Exception:  # noqa: BLE001 - no corpus: the window as it is
+            med = None
+        cached[fmt] = med
+        model._cre_median = cached  # type: ignore[attr-defined]
+    med = cached[fmt]
+    if med is None:
+        return win
+    return (min(max(win[0], med - 1), win[1]), win[1])
+
+
 def group_creature_support(model: SetModel, fmt: str, min_games: int | None = None) -> dict[int, tuple[int, int]]:
     """{archetype index: (lo, hi)}: `creature_support`'s window (same corpus decks, weighting, creature definition and quantile
     code) restricted to the 40-card corpus decks that the model's archetypes assign to each group.  Groups with fewer than
@@ -1009,6 +1035,11 @@ def prepare(ctx: Ctx, pool: dict[int, int], locked: dict[int, int] | None, exclu
             raise ValueError("no color combination can play all the locked cards together "
                              "(too many colors, or more than 3 splash cards): unlock some cards")
     base = supported_lands(model, fmt)
+    if LAND_FLOOR:
+        share = land_share(model, fmt)
+        if share:
+            mode = max(share, key=lambda n: (share[n], -n))
+            base = tuple(n for n in base if n >= mode) or (min(max(mode, base[0]), base[-1]),)
     nls, w = _land_range(configs, base)
     warnings += w
     viable = [c for c in configs if c.castable >= MIN_CASTABLE]
@@ -1018,7 +1049,8 @@ def prepare(ctx: Ctx, pool: dict[int, int], locked: dict[int, int] | None, exclu
             warnings.append("fewer than 21 castable nonland cards in every color combination")
     prep = Prepared(pool=pool, configs=configs, viable=viable, nls=nls, nl_bounds=(nls[0], nls[-1]), extended=nls[-1] > base[-1],
                     base_lands=base, warnings=warnings, start_decks=list(start_decks or []),
-                    cre_bounds=creature_support(model, fmt))
+                    cre_bounds=_creature_floor(model, fmt, creature_support(model, fmt)) if CREATURE_FLOOR
+                    else creature_support(model, fmt))
     if ARCH_WINDOW and prep.cre_bounds is not None:
         _prepare_arch_windows(ctx, prep)
     return prep

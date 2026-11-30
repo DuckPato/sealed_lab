@@ -47,6 +47,7 @@ from .widgets import (
     WarningBox,
     make_table,
     muted,
+    new_settings,
     primary_button,
     semantic,
     short_error,
@@ -247,7 +248,13 @@ class LivePickPanel(QWidget):
         self.sort_combo = QComboBox()
         self.sort_combo.addItem("Plain value (color fit tiebreak)", "value")
         self.sort_combo.addItem("Color fit first, then value", "color_fit")
+        # Default "Color fit first": in "Plain value" the top suggestion after pack 1 was off-color in about half the picks,
+        # and players' picks agree with it less often (pre-release audit 2026-11-29, finding 5). The choice is remembered.
+        i = self.sort_combo.findData(str(new_settings().value("livepick/sort", "color_fit")))
+        self.sort_combo.setCurrentIndex(i if i >= 0 else self.sort_combo.findData("color_fit"))
         self.sort_combo.currentIndexChanged.connect(self._on_option_changed)
+        self.sort_combo.currentIndexChanged.connect(
+            lambda *_: new_settings().setValue("livepick/sort", self.sort_mode()))
         rbl.addWidget(self.sort_combo)
         ctrl.addWidget(sort_box)
 
@@ -336,7 +343,7 @@ class LivePickPanel(QWidget):
         return "bo3" if self.fmt_bo3.isChecked() else "bo1"
 
     def sort_mode(self) -> str:
-        return str(self.sort_combo.currentData() or "value")
+        return str(self.sort_combo.currentData() or "color_fit")
 
     def selected_set(self) -> str | None:
         if self._embedded and self._external_set is not None:
@@ -682,6 +689,8 @@ class LivePickPanel(QWidget):
             val_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             if vpp is not None:
                 val_it.setForeground(QBrush(sem["good"] if vpp > 0 else sem["bad"] if vpp < 0 else self.palette().text().color()))
+            if c.get("rank_note"):
+                val_it.setToolTip(str(c["rank_note"]))
 
             ci_it = QTableWidgetItem(str(c.get("ci_text") or "—"))
             ci_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)

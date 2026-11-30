@@ -1555,8 +1555,12 @@ def rank_pack_from_rows(
     sort: str = "value",
     provisional: bool = False,
     arena_ids: dict[int, str] | None = None,
+    land_shift_pp: float = 0.0,
 ) -> dict[str, Any]:
-    """Pure, testable pack ranker over a list of per-card dicts (used by both the real model loader and `fake_api`)."""
+    """Pure, testable pack ranker over a list of per-card dicts (used by both the real model loader and `fake_api`).
+
+    `land_shift_pp` (<= 0) is added to a nonbasic land's value for sorting only: a land's value is measured against the basic
+    it replaces, a spell's against the average played spell (see `land_rank_shift_pp`)."""
     import polars as pl
 
     sc = set_code.upper()
@@ -1674,9 +1678,18 @@ def rank_pack_from_rows(
             }
         )
 
+    shift = min(0.0, float(land_shift_pp or 0.0))
+    for c in ranked:
+        if c.get("is_land") and c["value_pp"] is not None and shift < 0:
+            c["rank_value_pp"] = round(float(c["value_pp"]) + shift, 2)
+            c["rank_note"] = (f"Ranked as {c['rank_value_pp']:+.2f} pp: a land's value is measured against the basic it "
+                              f"replaces, a spell's against the average played spell. A spell that makes your deck pushes "
+                              f"out your weakest one (typically {shift:+.2f} pp in this set), so lands are ranked "
+                              f"{-shift:.2f} pp lower.")
+
     def _sort_key(c: dict[str, Any]):
         known = 1 if (c["known"] and c["value_pp"] is not None) else 0
-        val = float(c["value_pp"]) if c["value_pp"] is not None else -1e9
+        val = float(c.get("rank_value_pp", c["value_pp"])) if c["value_pp"] is not None else -1e9
         fit = int(c["fit_score"])
         if sort_mode == "color_fit":
             return (-known, -fit, -val, c["name"])
@@ -1700,6 +1713,51 @@ def rank_pack_from_rows(
         "only_basics_left": only_basics_left,
         "message": "Only basic lands left" if only_basics_left else "",
     }
+
+
+_LAND_SHIFT_CACHE: dict[tuple, float] = {}
+
+
+def land_rank_shift_pp(set_code: str, fmt: str) -> float:
+    """Median value (pp, capped at 0) of the weakest nonland card in the decks the model learned from, for one format.
+
+    A drafted spell that makes the deck pushes out that weakest card; a nonbasic land replaces a basic. Adding this to a
+    land's value puts both on one scale for ranking (docs/land_rank_shift/RULE.md). 0.0 when there are no decks to read."""
+    import polars as pl
+
+    sc = set_code.upper()
+    mdir, cdir = config.model_dir(sc), config.corpus_dir(sc)
+    cards_path = mdir / "cards.parquet"
+    games_path, dc_path, pick_dc = cdir / "games.parquet", cdir / "deck_cards.parquet", mdir / "pick_deck_cards.parquet"
+    srcs = [p for p in (cards_path, games_path, dc_path, pick_dc) if p.exists()]
+    key = (sc, fmt, tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in srcs))
+    if key in _LAND_SHIFT_CACHE:
+        return _LAND_SHIFT_CACHE[key]
+    out = 0.0
+    try:
+        bcol = f"beta_{fmt}"
+        cards = pl.read_parquet(cards_path)
+        if bcol in cards.columns:
+            cards = cards.select("card_id", "is_land", "is_basic", pl.col(bcol).alias("b"))
+            dc = None
+            if games_path.exists() and dc_path.exists():
+                g = pl.read_parquet(games_path, columns=["deck_key", "fmt"]).filter(pl.col("fmt") == fmt)
+                if g.height:
+                    keys = g.select(pl.col("deck_key").unique())
+                    dc = pl.read_parquet(dc_path, columns=["deck_key", "card_id"]).join(keys, on="deck_key", how="semi")
+            if dc is None and pick_dc.exists():
+                dc = pl.read_parquet(pick_dc, columns=["deck_key", "card_id"])
+            if dc is not None and dc.height:
+                worst = (dc.join(cards, on="card_id")
+                         .filter(~pl.col("is_land") & ~pl.col("is_basic") & pl.col("b").is_not_null() & pl.col("b").is_finite())
+                         .group_by("deck_key").agg(pl.col("b").min().alias("w"))["w"])
+                if worst.len():
+                    out = min(0.0, float(worst.median()) * PP_SCALE)
+    except Exception:  # noqa: BLE001 - no shift rather than no ranking
+        log.debug("land rank shift unavailable for %s %s", sc, fmt, exc_info=True)
+        out = 0.0
+    _LAND_SHIFT_CACHE[key] = out
+    return out
 
 
 def _load_model_rows(set_code: str, fmt: str) -> tuple[str, list[dict[str, Any]], bool, dict[int, str]]:
@@ -1774,6 +1832,7 @@ def rank_pack(
         sort=sort,
         provisional=is_prov,
         arena_ids=arena_ids,
+        land_shift_pp=land_rank_shift_pp(sc, fmt),     # passed its test: docs/land_rank_shift/RULE.md
     )
 
 

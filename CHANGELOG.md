@@ -3,6 +3,16 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.3 (2026-11-30)
+
+- **Draft Assistant, Live pick:**
+  - "Color fit first" is now the default order, so off-color cards no longer sit on top. Your choice of order is remembered.
+  - Nonbasic lands are ranked on the same scale as spells. A land's value is measured against the basic it replaces, a spell's
+    against the average played spell, so lands used to rank 1 to 2 points too high. The value shown is unchanged; its tooltip
+    says where the land is ranked.
+- **Tested, not shipped:** making the Deck Builder play more lands or more creatures, closer to what players run, scored worse
+  on held-out events. The builder is unchanged.
+
 ## 0.2.2 (2026-11-29)
 
 - **Draft Assistant, Live pick:**

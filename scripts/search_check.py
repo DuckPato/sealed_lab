@@ -90,9 +90,13 @@ VARIANTS: dict[str, dict | None] = {
     "wide": dict(global_builder=dict(WIDE_CONFIGS=True, DEFICIT_BOTH=True)),
     # a creature window per archetype group (docs/archetype_window/RULE.md): the builder switch, search budget unchanged
     "arch_window": dict(global_builder=dict(ARCH_WINDOW=True)),
+    # deck shape closer to players' (docs/deck_shape/RULE.md): the shipped search with one builder switch; `shipped` = both off
+    "shipped": dict(global_builder=dict(LAND_FLOOR=False, CREATURE_FLOOR=False)),
+    "land_floor": dict(global_builder=dict(LAND_FLOOR=True)),
+    "creature_floor": dict(global_builder=dict(CREATURE_FLOOR=True)),
 }
 ORDER = ["default", "draw0_large", "ls", "cfg", "seeds", "pairs", "large", "d0_iter", "d0_fast", "d0_mid", "d0_ls", "wide",
-         "arch_window"]
+         "arch_window", "shipped", "land_floor", "creature_floor"]
 _SPEC_DEFAULTS = dict(builder={}, families={}, ls_iter=None, n_decks=None, pairs_all=False, only_draw0=False, global_builder={})
 
 

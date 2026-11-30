@@ -384,7 +384,8 @@ def test_live_pick_panel_gui_offscreen():
     assert bo3_vals != bo1_vals
 
     # 3) Toggle sort mode to color_fit
-    panel.sort_combo.setCurrentIndex(1)
+    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("value"))
+    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("color_fit"))
     _wait_until(qapp, lambda: panel.last_result["sort"] == "color_fit" and not panel.rank_task.running, what="color_fit sort")
     fits = [c["fit_score"] for c in panel.last_result["cards"]]
     assert fits == sorted(fits, reverse=True)
@@ -416,3 +417,33 @@ def test_live_pick_panel_gui_offscreen():
         win.close()
         qapp.processEvents()
         workers._closing = False
+
+
+def test_live_pick_sort_defaults_to_color_fit_and_is_remembered():
+    """Pre-release audit 2026-11-29, finding 5: "Plain value" put an off-color card on top in about half the picks after
+    pack 1, so "Color fit first" is the default; a drafter's own choice is kept for the next start."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    from sealed_lab.gui import fake_api, workers
+    from sealed_lab.gui.live_pick_panel import LivePickPanel
+
+    workers._closing = False
+    cfg = tempfile.mkdtemp(prefix="sealed_lab_live_pick_sort_")
+    old = os.environ.get("SEALED_LAB_SETTINGS")
+    os.environ["SEALED_LAB_SETTINGS"] = os.path.join(cfg, "settings.ini")
+    try:
+        QApplication.instance() or QApplication([])
+        p1 = LivePickPanel(fake_api)
+        assert p1.sort_mode() == "color_fit"
+        p1.sort_combo.setCurrentIndex(p1.sort_combo.findData("value"))
+        p2 = LivePickPanel(fake_api)
+        assert p2.sort_mode() == "value"
+        p1.deleteLater()
+        p2.deleteLater()
+    finally:
+        if old is None:
+            os.environ.pop("SEALED_LAB_SETTINGS", None)
+        else:
+            os.environ["SEALED_LAB_SETTINGS"] = old
