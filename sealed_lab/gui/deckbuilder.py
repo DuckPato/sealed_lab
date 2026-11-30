@@ -1036,9 +1036,24 @@ class _Evaluator(QObject):
         self._next: tuple[int, dict] | None = None
         self._cv = threading.Condition()
         self._thread: threading.Thread | None = None
+        self._closed = False
+
+    def shutdown(self, timeout_ms: int = 3000) -> None:
+        """The page is being discarded: drop the pending request, stop the thread and wait for a running evaluation (detached if stuck).
+
+        A worker still running when its page is deleted would finish (or import a module, collect garbage) against destroyed Qt objects."""
+        with self._cv:
+            self._closed = True
+            self._next = None
+            self._cv.notify_all()
+        t = self._thread
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout_ms / 1000)
 
     def submit(self, seq: int, deck: dict[int, int]) -> None:
         with self._cv:
+            if self._closed:
+                return
             self._next = (seq, dict(deck))
             self._cv.notify()
         if self._thread is None or not self._thread.is_alive():
@@ -1048,20 +1063,23 @@ class _Evaluator(QObject):
     def _run(self) -> None:
         while True:
             with self._cv:
-                if self._next is None:
+                if self._next is None and not self._closed:
                     self._cv.wait(timeout=30)
-                    if self._next is None:
-                        return
+                if self._next is None or self._closed:
+                    return
                 seq, deck = self._next
                 self._next = None
             try:
                 res = self._fn(deck)
             except Exception as exc:  # noqa: BLE001
+                if self._closed:
+                    return
                 if not isinstance(exc, SetBusy):
                     record_error(self._label(), traceback.format_exc())
                 self._emit(self.failed, seq, f"{type(exc).__name__}: {exc}")
             else:
-                self._emit(self.done, seq, res)
+                if not self._closed:
+                    self._emit(self.done, seq, res)
 
     @staticmethod
     def _emit(sig, *args) -> None:
@@ -2149,6 +2167,7 @@ class DeckBuilder(QWidget):
             t.stop()
         for w in (self._swap_worker, self._plan_worker):
             w.cancel()
+        self._evaluator.shutdown(3000)      # the deck-evaluation thread must not outlive its page either
         self._rebuild.shutdown(3000)        # a running rebuild thread must not be destroyed with the page (detached if stuck)
         line = getattr(self, "archetype_line", None)
         if line is not None:

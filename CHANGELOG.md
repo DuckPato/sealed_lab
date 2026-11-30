@@ -3,6 +3,16 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.4 (2026-11-30)
+
+- **Fixed a rare crash in the Deck Builder:** building or scoring a new pool (or moving on in the Pool trainer) while the
+  previous decks were still being evaluated could close the app. The old evaluation now stops with its page.
+- Updated polars (2.2.0) and packaging (26.4).
+- **Help pages:** the guide has one section per tab, with short steps and tables; How it works explains Draft mode (Live pick,
+  color fit, the provisional model, the draft statistics).
+- **Tested, not shipped:** playing 16 lands in fast decks did no better than the model already predicts (+0.1 points,
+  95% interval −1.3 to +1.6). The Deck Builder's land count is unchanged.
+
 ## 0.2.3 (2026-11-30)
 
 - **Draft Assistant, Live pick:**

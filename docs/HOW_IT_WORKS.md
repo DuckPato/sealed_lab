@@ -1,6 +1,6 @@
 # How sealed_lab Works
 
-When you paste a Sealed pool into `sealed_lab` and click **Build best decks**, the app shows up to five decks with estimated win rates, scores from 0 to 100, and per-card values. This page explains in plain language where those numbers come from, how the builder picks cards and lands, what the app refuses to claim, and how every model change is tested before it ships.
+When you paste a Sealed pool into `sealed_lab` and click **Build best decks**, the app shows up to five decks with estimated win rates, scores from 0 to 100, and per-card values. Sections 1 to 7 cover Sealed; section 8 covers Draft. This page explains in plain language where those numbers come from, how the builder picks cards and lands, what the app refuses to claim, and how every model change is tested before it ships.
 
 No statistics background is needed. Any technical term is explained in one line.
 
@@ -127,7 +127,7 @@ Recent tests and what they mean for players:
 | Test | Outcome | What it means for a player |
 | --- | --- | --- |
 | **Cold-start pick prior** (`< 40,000` Draft games) | **Shipped** (better in Bo1, not worse in Bo3) | Early in a new set, draft picks 1–5 improve Bo1 Sealed card values; mature sets are unchanged. |
-| **Pick-file provisional model** (no game data yet) | **Passed in Bo1** (neither in Bo3; coming in 0.1.10) | New sets can get a rough, usable model from Premier Draft pick files before game files arrive. |
+| **Pick-file provisional model** (no game data yet) | **Passed in Bo1** (not confirmed in Bo3; shipped in 0.1.10) | New sets can get a rough, usable model from Premier Draft pick files before game files arrive. |
 | **Play-rate prior** (`play_prior`) | **Failed** (neither in Bo1 or Bo3) | Penalizing rarely played cards did not improve predictions, so they keep game-based values plus a factual `rarely played` note. |
 | **Rank bias from matchmaking** (diagnostic) | **Real, but small** (~0.13 pp typical shift) | High-rank drafters face tougher opponents at the same win-rate tier, slightly understating their favorite cards, but too slightly to move most picks. |
 | **Platinum+ Draft stage** | **Worse** (worse in Bo1, neither in Bo3) | Dropping lower-rank Draft games loses roughly half the data and hurts accuracy more than filtering helps. |
@@ -137,7 +137,7 @@ Other tested ideas left out include per-archetype creature windows (failed on he
 
 ---
 
-## 7. New sets: the provisional pick-file model (coming in 0.1.10)
+## 7. New sets: the provisional pick-file model
 
 When a new set releases, 17Lands often publishes Premier Draft **pick files** days before Sealed **game files**. Through 0.1.9, `sealed_lab` had to wait for a game file before calculating a set.
 
@@ -148,4 +148,119 @@ Tested on the first 12 days of five sets, this clearly beats having no card valu
 - **Rougher values and decks:** Without Sealed games or per-game detail (play/draw, mulligans, exact basics), provisional builds trail a full model by roughly **1 to 5.5 percentage points** by the full model's judgement.
 - **Win rates read high:** Borrowing another set's baseline caused provisional win rates to read up to about **4.5 percentage points too high**. That shifts the headline number up, though it does not change which deck in your pool ranks ahead of another.
 
-Every screen will label provisional models as **provisional (from pick data)** with approximate win rates, and replace them automatically once real game files arrive.
+Every screen labels provisional models as **provisional (from pick data)** with approximate win rates, and replaces them automatically once real game files arrive.
+
+---
+
+## 8. Draft: what changes, how it is tested, and what the Draft Assistant is
+
+Sections 1 to 7 describe Sealed. Draft reuses the same ideas (card values that hold the rest of the deck and the pilot fixed, a mana simulator, a builder that searches deck families), but three things differ: where the pool comes from, which games the models learn from, and how much the app is willing to claim.
+
+### What changes between Sealed and Draft
+
+| | Sealed | Draft |
+| --- | --- | --- |
+| **Pool** | The six packs you opened | The cards you picked (basic lands excluded, as in Sealed) |
+| **Bo1 model** | Arena Sealed games | Premier Draft games (`dbo1`) |
+| **Bo3 model** | Traditional Sealed games | Traditional Draft games (`dbo3`) |
+| **Opening-hand simulation** | Bo1 smoother, Bo3 plain shuffle | The same: `dbo1` uses Arena's Bo1 smoother, `dbo3` a plain shuffle |
+
+- A draft number is never comparable with a Sealed number. They come from different models and different players.
+- Draft models leave out some optional parts used for Sealed (matchup and archetype-conditional terms, for example), and sideboard and play/draw advice is not offered for Draft.
+
+### How you turn the draft models on
+
+Draft models are **optional and off by default**. In the **Sets** tab, tick **Also build draft models** for a set and click **Calculate** again.
+
+- **Off:** Draft mode in the Deck builder still works. It says so, and scores your draft pool with the Sealed model of the same Bo1 or Bo3 queue.
+- **On:** Calculate also fits the two draft models, and the Deck builder then offers **Draft (Bo1)** and **Draft (Bo3)**. Calculation takes about 18% longer (22 minutes against 26 minutes in total over five sets). Sealed results do not change: the test checked that every Sealed result was identical with the switch on and off in all five sets.
+- **Ready-made sets** keep it off.
+- **A set with pick data only** (section 7) cannot use it: the box is greyed out, because draft models need game data.
+
+### How the draft models are fitted
+
+Each draft model is fitted on the games of its own event type, with the same ingredients as Sealed: card values, deck shape, pilot skill, 16 bootstrap draws and a mana simulator. Traditional Draft learns in two stages, starting from the Premier Draft values, just as Bo3 Sealed starts from Bo1 Sealed.
+
+### How the draft models were tested
+
+The rule was written before any number was computed, as in section 6. The question: does a deck built with the draft model beat the deck built with the Sealed model, when both are judged on draft games?
+
+The test used five sets (FRA, HOB, MSH, SOS and TMT, the newest with game data at the time) and 200 held-out draft pools. Each pool was searched twice, once per half of the draft events, and each deck was scored by the **other** half's model, so a model cannot flatter its own pick. There were two bars, then two guardrails.
+
+| Check | What it asked | Result |
+| --- | --- | --- |
+| **Primary bar** | Do draft-built decks win more than Sealed-built decks, pooled? | **+0.12 points** [+0.01, +0.22]: **pass**, narrowly |
+| **No format harmed** | Is either format clearly worse? | **Pass** in both formats |
+| **Deviation cost** | Does swapping away from the model's cards cost about what the model says? | **Pass** (details below) |
+| **Sealed unchanged** | Are Sealed results identical with the switch on? | **Pass** in all five sets |
+
+The gain is not the same in the two formats:
+
+| Format | Gain over the Sealed-built deck [95% interval] |
+| --- | --- |
+| Premier Draft (`dbo1`) | +0.02 points [−0.12, +0.15] (about zero) |
+| Traditional Draft (`dbo3`) | **+0.22 points** [+0.06, +0.39] |
+
+In plain terms:
+
+- **The gain is small.** In Traditional Draft it is about a fifth of a percentage point of game win rate. In Premier Draft it is about nothing.
+- **The decks do differ.** The draft-built and Sealed-built decks differed in 96% of pools, with about the same creature and land counts (13.3 and 13.4 creatures; 16.5 lands in both).
+- **It repeats an earlier test.** A first test on different pools gave +0.14 overall (Traditional +0.26, Premier +0.02) but was blocked by the deviation-cost check, which had too few events to be precise. The second test used about six times more events, and both formats cleared the bar.
+- **Traditional Draft passed the deviation-cost check narrowly.** The measured slopes were −0.91 (Premier) and −0.77 (Traditional) against the model's expected −1. The bar was an interval upper end of −0.5 or lower; Traditional's was −0.53.
+
+The verdict was **pass**, so the code shipped with the switch **off**. It is an option, not a claim that Draft is much better than using the Sealed model.
+
+### New sets: the provisional pick-only model
+
+The provisional model of section 7 fits card values from Premier Draft pick files, before any game file exists. Beyond what section 7 says:
+
+- **It is tested for Bo1 only.** On the first 12 days of each of five sets it predicted held-out Sealed games better than having no card values at all in Bo1 (pooled gain +17.7e-4 in log loss per game, interval +4.95e-4 to +30.5e-4). In Bo3 the whole hold-out was above zero but the earlier half was not, so the test did not confirm it.
+- **It is rougher than a normal model.** Its decks score 1 to 5.5 points lower than a normal model's decks, judged by the normal model, and none of its decks was identical to a normal model's.
+- **Its win rates read high** by up to about 4.5 points, which is why screens label them as approximate.
+- **One tested improvement was not shipped.** Using how often each card is played as an extra prior for pick-only sets did not help. The pooled gain over the shipped provisional model was −6.3e-4 in Bo1 [−16.2, +3.6] and −0.7e-4 in Bo3 [−7.5, +6.2], so neither passed.
+- **Replacement is automatic.** When game files arrive, the next Calculate replaces the provisional model completely.
+
+### The Draft Assistant: what Live pick is, and what it is not
+
+The **Draft Assistant** tab has three parts: **Live pick**, **Colors so far** and **Pick list**.
+
+**Live pick** ranks the cards in your current pack. It reads Arena's log, or a pack you paste. It uses only two things:
+
+1. **Plain card value:** the same model value as elsewhere, in percentage points, with its 95% interval.
+2. **Color fit with your picks so far:** read from the colored mana a card costs to cast (hybrid and Phyrexian costs included). A card is **on-color**, **partial / splash**, **off-color**, or **colorless / land** (a colorless spell or utility land, which fits any colors). Until you have three colored picks, every card counts as on-color.
+
+The default order is **color fit first, then value**. You can switch to plain value with color fit as a tiebreak.
+
+**Live pick is not a tested pick policy.** It is not a recommendation, and the screen says so. Nobody has shown that following its order wins more. A lower-ranked card may be the right pick for your curve, your synergies or a deliberate color choice. The pick-by-pick review in My Events uses the same yardstick, so a pick it ranks below the top card is a difference from this ranking, not a proven mistake.
+
+**One adjustment, tested as a safety check.** A nonbasic land's value is measured against the basic it replaces, while a spell's value is measured against the average played spell. A spell that makes your deck pushes out your weakest spell, so comparing the two raw ranks lands too high. Lands are therefore ranked by their value plus the median value of a deck's weakest spell, which was about −0.8 to −2.0 points in the five sets tested. The value shown does not change, and its tooltip says where the land is ranked.
+
+The rule was written first. The change could not lower agreement with real picks by more than 1 point in any set, and it had to cut the share of picks where the top suggestion is a land the player did not take. It passed:
+
+- Agreement with the player's pick moved by at most 0.5 points either way, and stayed at about 42% to 51%.
+- A land on top that the player did not take fell from about 5% of picks to about 0.5%.
+
+Agreement with players is not proof of a better pick. It only shows the change does not pull Live pick away from what drafters do.
+
+### Draft statistics: observed, not effects
+
+The **Pick list** (and the Report's Draft sections) come from 17Lands pick files. They are **descriptive**: they count what drafters did. They do not claim any of it causes wins, and they never change a model or the builder.
+
+| Column | What it counts |
+| --- | --- |
+| **ATA** | Average pick position of the card (average taken at) |
+| **Taken when seen** | How often the card is taken when it is in the pack, in picks 1–5, 6–9 and 10–14 |
+| **Wheel %** | How often a card seen in a first pack is still there when that pack comes back at pick 9 |
+| **Drafted later / earlier than value** | The card's model value compared with the value its pick position would predict, within its rarity |
+
+A card is flagged as drafted later or earlier than its value only when the gap is at least 1 point and has the same sign in two random halves of the data.
+
+What the descriptive analysis found on the same five sets (Premier Draft pick files):
+
+- **Better cards are picked earlier.** The rank correlation between value and pick position is −0.23 to −0.84 in every set and rarity, so drafters are broadly right.
+- **41 robust "sleepers" and 98 robustly overdrafted cards** out of 1,207 eligible, with typical gaps of 1 to 3.5 points. Mythics, artifacts and expensive cards tend to be overrated by pick position. Gold cards, cheap spells and lands tend to be underrated.
+- **The crowd learns slowly.** Early sleepers were picked only about 0.2 positions earlier later in the format.
+- **Diamond+ panel:** it compares how often Diamond+ drafters take each card with Bronze to Gold drafters. The differences are real and stable (a card's odds of being taken typically differ by 20 to 30%). Diamond+ drafters take flashy rares and mythics about 1 to 1.3 picks later, take fewer 3-4 drop creatures and more nonbasic lands and fixing. But their preferences do **not** point at undervalued cards (correlation +0.04 with the model value left unexplained by overall pick rate), so the panel shows how people draft, not which cards win.
+- **Card pairs:** no positive pair effect replicated in any set. The only two that did were negative. Pair effects exist but are too small and spread too thin to name single "combos", so the app makes no combo claims.
+
+A "drafted later than its value" label is a hint that a card may be underpicked. It is **observed behavior**, not an estimate that picking it earlier would win more.

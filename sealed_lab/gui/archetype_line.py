@@ -56,6 +56,7 @@ class ArchetypeLine(QWidget):
     def shutdown(self) -> None:
         """The page is being discarded: later answers are ignored."""
         self._seq += 1
+        self._ev.shutdown()                           # and its background thread is stopped, not left to outlive the page
 
     def _on_done(self, seq: int, res: object) -> None:
         if seq < self._seq:
