@@ -374,12 +374,15 @@ def test_colour_and_rank_tick_lists_and_model_score_sort(win, calls):
     t.reset_filters()
     assert t.color_pick.values() == [] and t.color_pick.mode() == "exact"
 
-    # Model score sort: scores the decks first, then lists Sealed runs by score (draft runs, unscored, last)
+    # Model score sort: the list comes at once in Best result order while the decks are scored beside it (a note says so), then it
+    # is searched again in model order: Sealed runs by score (draft runs, unscored, last)
     n = len(calls)
     t.sort_combo.setCurrentIndex(t.sort_combo.findData("model"))
     t._on_sort_chosen(0)
-    wait_until(lambda: len(calls) > n and idle(t), what="model sort")
-    assert calls[-1]["sort"] == "model" and fake_api.has_deck_model_scores(t.set_code())
+    wait_until(lambda: len(calls) > n, what="first search")
+    assert calls[n]["sort"] == "result"
+    wait_until(lambda: calls[-1]["sort"] == "model" and idle(t) and not t.score_task.running, what="model sort")
+    assert fake_api.has_deck_model_scores(t.set_code()) and not t.inline.isVisibleTo(t)
     scores = [r["model_score"] for r in t.results]
     known = [s for s in scores if s is not None]
     assert known and known == sorted(known, reverse=True)

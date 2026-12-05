@@ -345,6 +345,14 @@ class DeckSearchTab(QWidget):
         self.val_task.result.connect(self._on_values_loaded)
         self.val_task.error.connect(lambda _tb: None)
 
+        # "Model score" sort: scoring a set's real decks takes minutes once per model, so it runs on its own controller and the
+        # searches keep answering (in "Best result" order) until it is done; then the list is searched again in model order
+        self.score_task = TaskController(self)
+        self.score_task.result.connect(self._on_scored)
+        self.score_task.progress.connect(self._on_score_progress)
+        self.score_task.error.connect(self._on_score_error)
+        self._scoring_set: str | None = None
+
         self.debounce = QTimer(self)
         self.debounce.setSingleShot(True)
         self.debounce.setInterval(DEBOUNCE_MS)
@@ -1686,11 +1694,12 @@ class DeckSearchTab(QWidget):
                 if st is not None and not getattr(st, "has_model", False):
                     self._say(f"Model score needs {sc}'s model: calculate the set on the Sets tab first.", warn=True)
                     return
-            scorer = getattr(api, "deck_model_scores", None) if args["sort"] == "model" else None
+            if (args["sort"] == "model" and getattr(api, "deck_model_scores", None) is not None
+                    and not api.has_deck_model_scores(sc)):
+                args["sort"] = "result"                    # until the scores exist: the list now, in Best result order
+                self._start_scoring(sc)
 
             def job(progress, cancel):
-                if scorer is not None and not api.has_deck_model_scores(sc):
-                    scorer(sc, progress=progress, cancel=cancel)
                 return ("search", mode, kind, sc, api.search_decks(sc, name or None, limit=PAGE, offset=offset, **args))
             self.task.run(job, label=f"deck search {sc} {name or 'all'}")
         elif mode == "similar":
@@ -1735,6 +1744,43 @@ class DeckSearchTab(QWidget):
                                                                             on_play=op, min_skill=ms, limit=120,
                                                                             days=days, pool_cards=pcards)),
                           label=f"bo3 sideboarding {sc}")
+
+    def _scoring_note(self, frac: float | None = None) -> None:
+        pct = f" ({int(round(100 * frac))}%)" if frac is not None and frac > 0 else ""
+        self._say(f"Scoring {self._scoring_set}'s real decks with the model{pct}: needed once per model, it can take a few minutes. "
+                  "The list is in Best result order until then and re-sorts by model score when it is done.", warn=False)
+
+    def _start_scoring(self, sc: str) -> None:
+        if self.score_task.running:
+            if self._scoring_set == sc:
+                self._scoring_note()
+            return
+        api = self.api
+        self._scoring_set = sc
+
+        def job(progress, cancel):
+            api.deck_model_scores(sc, progress=progress, cancel=cancel)
+            return sc
+        self.score_task.run(job, label=f"model scores {sc}")
+        self._scoring_note()
+
+    def _on_score_progress(self, frac: float, _msg: str) -> None:
+        if self._scoring_set == self.set_code():
+            self._scoring_note(frac)
+
+    def _on_scored(self, sc: object) -> None:
+        self._scoring_set = None
+        if sc == self.set_code():
+            self._say("")
+            if self.mode == "decks" and self.sort_combo.currentData() == "model" and self.searched is not None:
+                self.request_search("new")
+
+    def _on_score_error(self, tb: str) -> None:
+        self._scoring_set = None
+        if "Cancelled" in tb or "SetBusy" in tb:
+            return
+        self._say("The model scores could not be computed (see the error message); the list stays in Best result order.")
+        self.errorOccurred.emit(short_error(tb), tb)
 
     def _score_sealed_decks_and_refresh(self) -> None:
         """Compute cached model scores for the current set (same scorer as Sort -> Model score) and re-run the active search."""
@@ -2533,3 +2579,4 @@ class DeckSearchTab(QWidget):
     def wait(self, ms: int = 8000) -> None:
         self.task.wait(ms)
         self.val_task.wait(ms)
+        self.score_task.wait(ms)

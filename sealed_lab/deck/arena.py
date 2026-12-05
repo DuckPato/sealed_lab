@@ -70,6 +70,26 @@ def card_name_of_line(line: str) -> str | None:
     return name or None
 
 
+def rename_lines(text: str, names: dict[str, str]) -> str:
+    """`text` with the card name of each line in `names` replaced by `names[name]`; a line whose new name is "" is removed.
+    The count, set code and other lines are kept as they are."""
+    out: list[str] = []
+    for line in text.split("\n"):
+        name = card_name_of_line(line)
+        if name is None or name not in names:
+            out.append(line)
+            continue
+        new = names[name]
+        if not new:
+            continue
+        if name in line:
+            out.append(line.replace(name, new, 1))
+        else:                                          # odd spacing inside the name: rebuild the line from its count
+            m = _CARD_RE.match(line.replace("﻿", "").strip())
+            out.append(f"{m.group(1) if m else 1} {new}")
+    return "\n".join(out)
+
+
 def parse_arena_full(text: str) -> ParsedDeck:
     """Parse Arena export text. Never raises; unparseable lines are collected in `ignored`."""
     out = ParsedDeck()

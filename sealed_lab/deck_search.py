@@ -58,6 +58,7 @@ _CACHE: dict[str, tuple[tuple, "_SetIndex"]] = {}
 _CACHE_KEEP = 3
 _MS_CACHE: dict[str, tuple[tuple, pl.DataFrame]] = {}
 _MS_FILE, _MS_STAMP = "deck_scores.parquet", "deck_scores.json"
+_MS_BUSY: dict[str, threading.Lock] = {}     # one model-score computation per set at a time
 _MS_VERSION = 2
 
 
@@ -585,24 +586,34 @@ def model_scores(set_code: str, progress=None, cancel: threading.Event | None = 
             return hit
         if stamp is None:
             raise ValueError(f"{sc} has no model yet: calculate the set to sort decks by model score")
-        from sealed_lab.deck import builder
+        busy = _MS_BUSY.setdefault(sc, threading.Lock())
+    # One computation per set at a time.  The scoring loop (minutes for a big set) runs WITHOUT the search lock, so searches of
+    # the Deck Search tab keep answering meanwhile (it held the lock for the whole loop: every search waited minutes).
+    with busy:
+        with _LOCK:
+            hit = cached_model_scores(sc)      # another thread finished it while this one waited
+            if hit is not None:
+                if write_dir is not None:
+                    _write_model_scores(Path(write_dir), stamp, hit)
+                return hit
+            from sealed_lab.deck import builder
 
-        model = builder.load_model(sc)
-        idx = _load(sc)
-        fmts = [f for f in ("bo1", "bo3") if f in model.formats]
-        if idx.provisional:
-            # a pick-file set: its Premier Draft runs are Bo1 games, scored by the provisional model's bo1 format (rows keep the runs' own "draft" fmt)
-            if "bo1" not in model.formats:
-                raise ValueError(f"{sc} has no Bo1 model")
-            runs = idx.runs.select("event", "draft_id", "fmt")
-            score_fmt = {"draft": "bo1"}
-        else:
-            runs = idx.runs.filter(pl.col("fmt").is_in(fmts)).select("event", "draft_id", "fmt")
-            score_fmt = {}
-        b = idx.builds.join(runs, on=["event", "draft_id"], how="inner").select("deck_key", "fmt").unique()
-        keys = b["deck_key"].unique().to_list()
-        dc = (pl.scan_parquet(idx.dc_path).filter(pl.col("deck_key").is_in(keys))
-              .select("deck_key", "card_id", "n").collect())
+            model = builder.load_model(sc)
+            idx = _load(sc)
+            fmts = [f for f in ("bo1", "bo3") if f in model.formats]
+            if idx.provisional:
+                # a pick-file set: its Premier Draft runs are Bo1 games, scored by the provisional model's bo1 format (rows keep the runs' own "draft" fmt)
+                if "bo1" not in model.formats:
+                    raise ValueError(f"{sc} has no Bo1 model")
+                runs = idx.runs.select("event", "draft_id", "fmt")
+                score_fmt = {"draft": "bo1"}
+            else:
+                runs = idx.runs.filter(pl.col("fmt").is_in(fmts)).select("event", "draft_id", "fmt")
+                score_fmt = {}
+            b = idx.builds.join(runs, on=["event", "draft_id"], how="inner").select("deck_key", "fmt").unique()
+            keys = b["deck_key"].unique().to_list()
+            dc = (pl.scan_parquet(idx.dc_path).filter(pl.col("deck_key").is_in(keys))
+                  .select("deck_key", "card_id", "n").collect())
         decks: dict[int, dict[int, int]] = {}
         for k, c, n in dc.iter_rows():
             if n and n > 0:
@@ -634,12 +645,15 @@ def model_scores(set_code: str, progress=None, cancel: threading.Event | None = 
                                model_q=pl.Series(rows_q, dtype=pl.Float32), model_score=pl.Series(rows_s, dtype=pl.Float32)))
         if progress is not None:
             progress(1.0, f"Scored {df.height:,} real decks")
-        _MS_CACHE[sc] = (stamp, df)
-        dest = Path(write_dir) if write_dir is not None else model_dir(sc)
-        try:                                   # the file only saves time next run: failing to write it is not an error
-            _write_model_scores(dest, stamp, df)
-        except OSError:
-            log.warning("could not save the model scores of %s", sc, exc_info=True)
+        with _LOCK:
+            if _model_stamp(sc) != stamp:      # the model was recalculated meanwhile: these scores belong to the old one
+                return df
+            _MS_CACHE[sc] = (stamp, df)
+            dest = Path(write_dir) if write_dir is not None else model_dir(sc)
+            try:                               # the file only saves time next run: failing to write it is not an error
+                _write_model_scores(dest, stamp, df)
+            except OSError:
+                log.warning("could not save the model scores of %s", sc, exc_info=True)
         return df
 
 

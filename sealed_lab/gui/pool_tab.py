@@ -373,6 +373,14 @@ class PoolTab(QWidget):
         gscroll.setWidget(self.guess_grid_host)
         self.guess_scroll = gscroll
         gl.addWidget(gscroll)
+        self.guess_ok_btn = QPushButton("These are right")
+        self.guess_ok_btn.setToolTip("Keep the names chosen above: they are written into your list (cards set to 'Remove this card' "
+                                     "are taken out), and this box closes.")
+        self.guess_ok_btn.clicked.connect(self._accept_guesses)
+        grow = QHBoxLayout()
+        grow.addStretch(1)
+        grow.addWidget(self.guess_ok_btn)
+        gl.addLayout(grow)
         self.guess_box.setVisible(False)
         self.guess_rows: list[tuple[str, QLabel, QComboBox]] = []
 
@@ -1076,6 +1084,17 @@ class PoolTab(QWidget):
         self.logMessage.emit(f"Card name ‘{raw}’ → {self.choices[raw] or 'removed'}")
         self._emit_pool()
         self._check_stale()
+
+    def _accept_guesses(self) -> None:
+        """Write the chosen names into the pasted list (removed and unmatched cards out); the re-check then finds nothing to ask."""
+        from sealed_lab.deck.arena import rename_lines
+
+        names = {r["raw"]: self.choices.get(r["raw"], "") for r in self.guesses}
+        if not names:
+            return
+        text = rename_lines(self.text.toPlainText(), names)
+        self.logMessage.emit("Card names confirmed: " + ", ".join(f"‘{k}’ → {v or 'removed'}" for k, v in names.items()))
+        self.text.setPlainText(text)
 
     def overrides(self) -> dict[str, str]:
         """{pasted name: confirmed card name ('' = remove)} for the guessed names (and the unrecognised ones the user matched)."""

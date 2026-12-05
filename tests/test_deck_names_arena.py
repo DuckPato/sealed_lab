@@ -173,3 +173,11 @@ def test_export_names_reimport_through_index(index):
     main, _ = arena.parse_arena(arena.export_arena(d))
     r = resolve_names(main, index)
     assert r.counts == {5: 1, 7: 2, 0: 3} and not r.unmatched
+
+
+def test_rename_lines_renames_and_removes_card_lines():
+    from sealed_lab.deck.arena import rename_lines
+
+    text = "Deck\n2 Lightnin Strike (M21) 159\n1 Bad Name\n1 Shock\n\nSideboard\n1 Lightnin Strike"
+    out = rename_lines(text, {"Lightnin Strike": "Lightning Strike", "Bad Name": ""})
+    assert out == "Deck\n2 Lightning Strike (M21) 159\n1 Shock\n\nSideboard\n1 Lightning Strike"

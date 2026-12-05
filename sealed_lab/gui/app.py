@@ -38,19 +38,36 @@ RECHECK_MS = 6 * 60 * 60 * 1000      # periodic 17lands re-check while the app i
 
 class _CreditLabel(QLabel):
     """The 17Lands credit beside the tabs: as tall as the tab bar (whatever the style sheet makes it), so its text is centred on the tab
-    labels instead of sitting at the bottom edge of the corner."""
+    labels instead of sitting at the bottom edge of the corner.  In a narrow window it switches to a shorter wording (still naming
+    17Lands with links), so the credit never sets the window's minimum width."""
 
-    def __init__(self, text: str, bar: QWidget):
+    def __init__(self, text: str, bar: QWidget, compact: str | None = None):
         super().__init__(text)
         self._bar = bar
+        self._full = text
+        self._compact = compact or text
+
+    def _text_width(self, html: str) -> int:
+        from PySide6.QtGui import QTextDocument
+
+        doc = QTextDocument()
+        doc.setDefaultFont(self.font())
+        doc.setDocumentMargin(0)
+        doc.setHtml(html)
+        m = self.contentsMargins()
+        return int(doc.idealWidth()) + m.left() + m.right() + 4
 
     def sizeHint(self) -> QSize:
-        s = super().sizeHint()
-        return QSize(s.width(), max(s.height(), self._bar.sizeHint().height()))
+        return QSize(self._text_width(self._full), max(super().sizeHint().height(), self._bar.sizeHint().height()))
 
     def minimumSizeHint(self) -> QSize:
-        s = super().minimumSizeHint()
-        return QSize(s.width(), max(s.height(), self._bar.sizeHint().height()))
+        return QSize(self._text_width(self._compact), max(super().minimumSizeHint().height(), self._bar.sizeHint().height()))
+
+    def resizeEvent(self, event) -> None:
+        want = self._full if event.size().width() >= self._text_width(self._full) else self._compact
+        if self.text() != want:
+            self.setText(want)
+        super().resizeEvent(event)
 
 
 MODES = ("sealed", "draft")        # the window's Sealed | Draft switch
@@ -137,7 +154,7 @@ class MainWindow(QMainWindow):
         self.mode_switch = _ModeSwitch(self.tabs.tabBar())
         self.mode_switch.changed.connect(self.set_mode)
         self.tabs.setCornerWidget(self.mode_switch, Qt.Corner.TopLeftCorner)
-        self.credit = _CreditLabel(credit_html(short=True), self.tabs.tabBar())        # 17Lands credit (CC BY 4.0 + their usage guidelines): always visible
+        self.credit = _CreditLabel(credit_html(short=True), self.tabs.tabBar(), credit_html(short="compact"))        # 17Lands credit (CC BY 4.0 + their usage guidelines): always visible
         self.credit.setObjectName("dataCredit")
         self.credit.setTextFormat(Qt.TextFormat.RichText)
         self.credit.setOpenExternalLinks(True)

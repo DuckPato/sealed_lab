@@ -540,7 +540,8 @@ GUESS_HELP = tip(
     "Card names that were guessed",
     "These lines of your list are not exact card names of the set.  For each, the closest card name was used so the build "
     "can go ahead (the match score is the similarity of the two names, 100% = identical).  Check the guess: pick another "
-    "of the five closest names, or 'remove this card'.  Changing a guess makes the current result out of date: build again.")
+    "of the five closest names, or 'remove this card'.  <b>These are right</b> writes the chosen names into your list and closes this "
+    "box.  Changing a guess makes the current result out of date: build again.")
 
 
 def set_status_tip(state: str, detail: str = "") -> str:

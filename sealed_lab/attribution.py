@@ -18,10 +18,12 @@ WOTC_DISCLAIMER = ("sealed_lab is unofficial Fan Content permitted under the Fan
 FAN_CONTENT_URL = "https://company.wizards.com/en/legal/fancontentpolicy"
 
 
-def credit_html(short: bool = False) -> str:
-    """The credit as HTML with links.  `short`: one compact line (the main window's tab bar)."""
+def credit_html(short: bool | str = False) -> str:
+    """The credit as HTML with links.  `short`: one line (the main window's tab bar); "compact": a shorter line for a narrow window."""
     src = f'<a href="{DATASETS_URL}">17Lands public datasets</a>'
     lic = f'<a href="{LICENSE_URL}">CC BY 4.0</a>'
+    if short == "compact":                     # a narrow window: still names 17Lands with a link, the license and no endorsement
+        return f'Data: <a href="{DATASETS_URL}">17Lands</a> ({lic}) · not affiliated'
     if short:
         return f"Data: {src} ({lic}) · not affiliated with 17Lands"
     return (f"Data: {src}, licensed {lic}. Win rates, scores and reports are this app's own model of that data; "

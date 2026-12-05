@@ -651,6 +651,19 @@ def test_guessed_card_names_are_flagged_and_can_be_changed(win):
     grab(win, "pool_guessed_names.png")
 
 
+def test_these_are_right_writes_the_names_into_the_list(win):
+    pt = win.pool_tab
+    paste(win, _typo_pool())
+    by_raw = {r: cb for r, _l, cb in pt.guess_rows}
+    cb = by_raw["Dawn Drak"]
+    cb.setCurrentIndex(cb.count() - 1)                                   # remove this one
+    cb.activated.emit(cb.count() - 1)
+    pt.guess_ok_btn.click()
+    wait_until(lambda: pt.detector.idle() and not pt.check_task.running and pt.guess_box.isHidden(), what="re-check")
+    text = pt.text.toPlainText()
+    assert "1 Dawn Knight\n" in text and "Dawn Knigth" not in text and "Dawn Dra" not in text and "Unknown Card Name" not in text
+
+
 def test_name_choices_are_forgotten_for_a_new_paste(win):
     pt = win.pool_tab
     paste(win, _typo_pool())
@@ -2419,7 +2432,7 @@ def test_one_report_tab_with_the_summary_as_first_section(win):
     assert "White-Blue is the best pair" in v.toPlainText() and "<!--" not in v.toPlainText()
     assert v.maximumWidth() <= 820 and v.font().pointSizeF() > rt.font().pointSizeF()      # a readable column, a little larger text
     assert v.height() > 150 and v.verticalScrollBar().maximum() == 0                         # as high as its text: the page scrolls, not the view
-    assert rt.export_btn.isEnabled() and rt.export_btn.parent() is rt                        # the export button sits in the header
+    assert rt.export_btn.isEnabled() and rt.export_btn.parent().parent() is rt               # the export button sits in the header (its wrapping row)
     pos = v.document().find("White-Blue is the best pair").selectionStart() + 1
     from PySide6.QtGui import QTextCursor
 
@@ -3098,7 +3111,7 @@ def test_cheat_sheet_button_saves_and_opens_the_page(win, tmp_path, monkeypatch)
 
     rt = report_ready(win)
     assert rt.cheat_btn.text().startswith("Cheat sheet") and rt.cheat_btn.isEnabled() and "one sheet of paper" in rt.cheat_btn.toolTip()
-    assert rt.cheat_btn.parent() is rt and rt.cheat_btn.toolTip() != rt.export_btn.toolTip()
+    assert rt.cheat_btn.parent().parent() is rt and rt.cheat_btn.toolTip() != rt.export_btn.toolTip()
     target = tmp_path / "sheet" / "mine.html"
     target.parent.mkdir()
     asked, opened = [], []
@@ -3320,3 +3333,15 @@ def test_calculate_tooltip_says_game_data_is_missing(win, monkeypatch):
     monkeypatch.setattr(st, "status_for", lambda sc: real)
     st._update_buttons()
     assert "Fit the model" in st.calc_btn.toolTip()
+
+
+def test_window_can_shrink_below_the_long_header_rows(win):
+    """The Report's buttons wrap and the 17Lands credit shortens, so neither sets the window's minimum width (Linux: about 1550 px
+    before, too wide for a laptop screen with scaling)."""
+    from sealed_lab.attribution import DATASETS_URL, LICENSE_URL
+
+    assert win.minimumSizeHint().width() < 1150
+    win.resize(win.minimumSizeHint().width(), 800)
+    QApplication.processEvents()
+    t = win.credit.text()
+    assert DATASETS_URL in t and LICENSE_URL in t and "not affiliated" in t

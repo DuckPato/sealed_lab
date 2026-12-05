@@ -3,6 +3,19 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.5 (2026-12-05)
+
+- **Pool, guessed card names:** a new "These are right" button writes the guessed names into your list, so you can confirm
+  them in one click instead of retyping each card.
+- **Fixed: Deck Search stopped showing decks.** Sorting by Model score scored every deck of the set first (several minutes),
+  and searches waited behind it. Searches now answer at once (in Best result order, with a note) while decks are scored
+  beside them; the list re-sorts by Model score when scoring is done.
+- **Smaller window:** the window can now shrink to about 1050 pixels wide (it needed about 1550 before, too wide for many
+  laptops, on Linux especially). The Report's header buttons wrap, and the 17Lands credit shortens in a narrow window.
+- **Tested, not shipped:** taking the cards already in your deck into account in Live pick, and card values that also use
+  which cards were in the opening hand or drawn (as 17lands' "improvement when drawn"), both predicted held-out games worse.
+  The model and the pick order are unchanged.
+
 ## 0.2.4 (2026-11-30)
 
 - **Fixed a rare crash in the Deck Builder:** building or scoring a new pool (or moving on in the Pool trainer) while the
