@@ -475,6 +475,67 @@ def splash_economics(set_code: str, fmt: str = "bo3", refresh: bool = False) -> 
     )
 
 
+def pair_cards(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict:
+    """Synthetic 'Cards by color pair' data for fake_api: the toy card universe over the two-color pairs, a few splash rows,
+    Sealed Bo3 is a thin format (effects near 0) and Sealed Bo1 has no data for the pair RG."""
+    from sealed_lab import pair_cards as PC
+
+    sc = set_code.upper()
+    _guard(sc)
+    picks = _is_pick_set(sc)
+    if picks:                                     # a pick-file set: Draft numbers from its rebuilt runs once it has a provisional model
+        from sealed_lab import provisional
+
+        if not (_models.get(sc) or {}).get("provisional"):
+            raise ValueError(provisional.UNAVAILABLE)
+        if fmt != "draft":
+            return dict(available=False, set_code=sc, fmt=fmt, source="picks", reason=f"{sc} has only 17Lands pick files so far "
+                        "(Premier Draft): Sealed numbers come with its game files.  Choose Draft.", note=PC.NOTE_PICKS, pairs=[], cards=[])
+    rng = random.Random(f"pair_cards_{sc}_{fmt}")
+    thin = fmt == "bo3"
+    scale = 0.12 if thin else 1.0
+    pairs_all = [p for p in PC.PAIRS if not (fmt == "bo1" and p == "RG")]
+    rarities = ["common", "common", "common", "uncommon", "uncommon", "rare", "mythic"]
+    cards: list[dict] = []
+    for cid, d in sorted(_CARDS.items()):
+        if d["is_land"]:
+            continue
+        cols = "".join(c for c in _COLORS if c in d["colors"])
+        skill = rng.gauss(0, 2.2) * scale
+        rows = []
+        for pk in pairs_all:
+            fits = all(c in pk for c in cols)
+            splash = not fits
+            if splash and (len(cols) > 1 or rng.random() > 0.18):
+                continue
+            n = int(rng.uniform(60, 400) if splash else rng.uniform(40, 1400) * (1.6 if len(cols) <= 1 else 1.0))
+            if fmt != "draft":
+                n = int(n * 0.3)
+            if n < PC.MIN_ROW_GAMES:
+                continue
+            raw = skill + rng.gauss(0, 1.8) * scale
+            eff = raw * n / (n + 250)
+            rows.append(dict(pair=pk, splash=splash, n=n, wr=round(55.0 + eff, 2), eff=round(eff, 3), eff_raw=round(raw, 3),
+                             se=round(40.0 / (n ** 0.5), 3), x=None))
+        if not rows:
+            continue
+        fit_rows = [r for r in rows if not r["splash"]] or rows
+        tot = sum(r["n"] for r in fit_rows)
+        mean = sum(r["eff"] * r["n"] for r in fit_rows) / tot
+        for r in rows:
+            r["x"] = None if len(fit_rows) < 2 or r["n"] < 45 else round(r["eff"] - mean, 3)
+        n_all = sum(r["n"] for r in rows)
+        cards.append(dict(card_id=cid, name=d["name"], rarity=rarities[cid % len(rarities)], colors=d["colors"], n_all=n_all,
+                          wr_all=round(55.0 + mean, 2), eff_avg=round(mean, 3), rows=rows))
+    pairs = []
+    for pk in pairs_all:
+        g = sum(r["n"] for c in cards for r in c["rows"] if r["pair"] == pk and not r["splash"])
+        pairs.append(dict(key=pk, games=g, wr=55.0, gih_wr=round(55.5 + rng.uniform(-1.5, 1.5), 2)))
+    return dict(available=True, set_code=sc, fmt=fmt, source="picks" if picks else "games", measure="in deck" if picks else "in hand",
+                note=PC.NOTE_PICKS if picks else PC.NOTE, n_games=sum(p["games"] for p in pairs) // 8, tau=0.004 if thin else 0.021,
+                thin=thin, min_row_games=PC.MIN_ROW_GAMES, pairs=pairs, cards=cards)
+
+
 def archetype_wins(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:
     """Synthetic 'How each archetype wins' profile for fake_api (ECL and FRA simulate no replay data)."""
     from sealed_lab import archetype_wins as AW

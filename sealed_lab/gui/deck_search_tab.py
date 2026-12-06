@@ -314,6 +314,7 @@ class DeckSearchTab(QWidget):
         self.searched: tuple[str, str] | None = None         # (set, card name) of the answer on screen
         self._format_boxes: dict[str, QCheckBox] = {}
         self._filling = False
+        self._want_fmt: str | None = None                    # format whose events get ticked once the set's events are known
         self._side_drafted = False                           # the shown deck is a pick-file set's: its "sideboard" is the rest of the drafted pool
 
         # Explorer mode, date window & multi-card constraints
@@ -1316,6 +1317,42 @@ class DeckSearchTab(QWidget):
         if self._usable() and self._has_matching_pool():
             self.request_search("new")
 
+    def search_card(self, set_code: str, card_name: str, colors: str = "", fmt: str | None = None) -> None:
+        """Decks view for one card: `set_code`, the card, decks whose main colors are exactly `colors` (e.g. "WU"; "" = any) and, with
+        `fmt` ("draft" / "bo1" / "bo3"), only that format's events; every other filter is reset.  The Format Explorer's button uses it."""
+        sc = (set_code or "").upper()
+        if self.mode != "decks":
+            self.set_mode("decks")
+        if sc and sc != self.set_code():
+            ix = self.set_combo.findData(sc)
+            if ix >= 0:
+                self.set_combo.setCurrentIndex(ix)
+                self._apply_set()
+        self.searched = None                       # (reset_filters would search again, with the old card)
+        self.reset_filters()
+        self.card_edit.setText(card_name)
+        self.color_pick.set_values([c for c in "WUBRG" if c in (colors or "").upper()], "exact")
+        self._want_fmt = fmt
+        self._apply_wanted_format()
+        self.request_search("new")
+
+    def _apply_wanted_format(self) -> None:
+        """Tick only the events of `_want_fmt` (once the set's events are known); no change when none of them matches."""
+        fmt = getattr(self, "_want_fmt", None)
+        if not fmt or not self._format_boxes or not self._meta_ok():
+            return
+        keep = [ev["event"] for ev in self.events if ev.get("fmt") == fmt]
+        if not keep:
+            return
+        self._filling = True
+        try:
+            for ev, box in self._format_boxes.items():
+                box.setChecked(ev in keep)
+        finally:
+            self._filling = False
+        self._want_fmt = None
+        self._on_filter_changed()
+
     def _filter_color_pair(self, pair: str) -> None:
         """Click a color pair pill in Corpus insights -> filter to that exact color pair."""
         cols = [c for c in "WUBRG" if c in (pair or "").upper()]
@@ -1567,6 +1604,7 @@ class DeckSearchTab(QWidget):
             self.format_flow.addWidget(box)
             self._format_boxes[ev["event"]] = box
         self._filling = False
+        self._apply_wanted_format()
 
     def apply_format_preset(self, kind: str) -> None:
         """The All / Sealed / Draft buttons: tick every event, only the Sealed events or only the draft events (what a manual tick does too)."""

@@ -3,6 +3,24 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.6 (2026-12-06)
+
+- **New Format Explorer tab:** Deck Search moved here, beside a new page, **Cards by color pair**. It shows how each card does
+  in each two-color deck:
+  - Every card is drawn as its image. Its height is how much the card adds to the pair's decks; its left-right position is how
+    much better it does in this pair than in its other pairs. Four zones name the cases: good everywhere, pair specialist,
+    best here but below average, better elsewhere.
+  - The numbers are adjusted for player skill, play/draw and mulligans, and cards with few games are pulled toward 0.
+  - Filters for format, rarity, minimum games and off-color splashes. Hover a card to read its numbers; click it to pin it, and
+    it stays pinned when you change pair or format.
+  - The side panel lists the card's win rate in each pair and how much it beats that pair's decks (as on 17Lands), and
+    "Find decks with this card" opens Deck Search on those decks.
+- **The newest set too:** a set with only 17Lands pick files so far (TRK today) gets its Draft numbers from the decks rebuilt
+  from its picks. A card then counts for every game its deck played, not only when drawn, so its differences come out about
+  half as large; a banner says so, and the chart switches to game data once 17Lands publishes it.
+- **Fixed: missing card images** for cards whose names 17Lands writes differently from Scryfall (All Good Things . . .).
+- The Report keeps its own tab.
+
 ## 0.2.5 (2026-12-05)
 
 - **Pool, guessed card names:** a new "These are right" button writes the guessed names into your list, so you can confirm

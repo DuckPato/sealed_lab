@@ -845,6 +845,16 @@ def splash_economics(set_code: str, fmt: str = "bo3", refresh: bool = False) -> 
     return SE.splash_economics(set_code.upper(), fmt, refresh=refresh)
 
 
+def pair_cards(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict:
+    """How each card does in each two-color pair (the Format Explorer chart): skill-adjusted in-hand effects, shrunk toward 0.
+    Purely descriptive; the model, the builder and the pick advice do not use it.  A set with only 17Lands pick files gets Draft numbers
+    from its rebuilt runs (in deck, not in hand); `available=False` without either."""
+    from sealed_lab import pair_cards as PC
+
+    _guard(set_code)
+    return PC.pair_cards(set_code.upper(), fmt, refresh=refresh)
+
+
 def archetype_wins(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:
     """Purely descriptive 'How each archetype wins' profile from replay data (short <= 7 vs long >= 11 skill-adjusted
     win rates with 95% CI, mean winning turn, mana spent T1-4 vs T5+, creatures cast by T4).  Observed in replay games

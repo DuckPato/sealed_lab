@@ -9,7 +9,7 @@ The full tour of every tab, setting and number. New here? Start with the [README
 2. [Calculating a set](#2-calculating-a-set)
 3. [Deck Builder tab](#3-deck-builder-tab)
 4. [Report tab](#4-report-tab)
-5. [Deck Search tab](#5-deck-search-tab)
+5. [Format Explorer tab (Cards by color pair, Deck Search)](#5-format-explorer-tab)
 6. [Draft Assistant tab](#6-draft-assistant-tab)
 7. [My Events tab](#7-my-events-tab)
 8. [What the numbers mean](#8-what-the-numbers-mean)
@@ -259,7 +259,25 @@ your best 23 playable cards in its colors. The Deck Builder's **See in Report** 
 
 ---
 
-## 5. Deck Search tab
+## 5. Format Explorer tab
+
+Two pages, switched at the top: **Cards by color pair** and **Deck Search**.
+
+### Cards by color pair
+
+A picture of each card, placed by how it did in one two-color pair. It follows the Sealed / Draft switch (Draft, or Sealed Bo1); the Format box changes it.
+
+- **Up and down:** better or worse than the pair's average card, in win-rate points. The players' skill, play or draw and mulligans are taken out first.
+- **Left and right:** better in this pair (right) or in the card's other pairs (left).
+- **Four zones:** pair specialist (top right), good everywhere (top left), best here but below average (bottom right), better elsewhere (bottom left).
+- **Card size** shows how many games the card has. Cards with few games are pulled toward 0, so they do not land in a corner by luck.
+- A dashed amber outline marks a splash (a card outside the pair's colors).
+- **Min games** and **Off-color splashes** hide cards with too few games. The rarity buttons filter C, U, R, M.
+- Point at a card to read its numbers in the side panel; click to pin it. **Find decks with this card** opens Deck Search for that card, in decks with exactly this pair's colors.
+- A format with too few games shows a note: most cards sit near 0.
+- It only describes the games. The model, the Deck Builder and the pick advice do not use it.
+
+### Deck Search
 
 Real 17Lands decks, searched by card.
 

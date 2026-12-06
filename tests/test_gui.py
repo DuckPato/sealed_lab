@@ -141,7 +141,7 @@ def test_backend_selection():
 def test_window_structure(win):
     assert win.windowTitle() == "Limited Lab"
     assert (win.width(), win.height()) == (1400, 900)
-    assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == ["Sets", "Report", "Deck Builder", "Draft Assistant", "Deck Search", "My Events"]
+    assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == ["Sets", "Report", "Deck Builder", "Draft Assistant", "Format Explorer", "My Events"]
     from sealed_lab.attribution import DATASETS_URL, LICENSE_URL
     credit = win.tabs.cornerWidget(Qt.Corner.TopRightCorner)                # 17Lands credit, visible at the top level
     assert credit is win.credit and credit.isVisible() and credit.openExternalLinks()
@@ -2419,7 +2419,7 @@ def section_top(rt, key):
 
 
 def test_one_report_tab_with_the_summary_as_first_section(win):
-    assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == ["Sets", "Report", "Deck Builder", "Draft Assistant", "Deck Search", "My Events"]
+    assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == ["Sets", "Report", "Deck Builder", "Draft Assistant", "Format Explorer", "My Events"]
     assert not hasattr(win, "written_tab")
     rt = report_ready(win)
     codes = lambda c: [c.itemData(i) for i in range(c.count())]

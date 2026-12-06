@@ -1,0 +1,1120 @@
+"""The Format Explorer tab: two pages, "Cards by color pair" (a chart of how each card does in each two-color pair) and "Deck Search"
+(the existing tab, unchanged).  The chart is purely descriptive: the model, the Deck Builder and the pick advice do not use it."""
+from __future__ import annotations
+
+import logging
+import math
+from html import escape
+from typing import Any
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QIcon, QLinearGradient, QPainter, QPalette, QPen, QPixmap,
+                           QResizeEvent)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGraphicsItem,
+                               QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QHBoxLayout, QHeaderView, QLabel, QPushButton,
+                               QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
+                               QVBoxLayout, QWidget)
+
+from . import helptext as H
+from .deckbuilder import ImageStore
+from .widgets import (COLOR_NAMES, MTG_COLORS, Collapsible, ElidedCombo, FlowLayout, empty_state, is_dark, muted, new_settings, semantic,
+                      short_error)
+from .workers import TaskController
+
+log = logging.getLogger(__name__)
+
+PAIRS = ("WU", "WB", "WR", "WG", "UB", "UR", "UG", "BR", "BG", "RG")
+FORMATS = (("Draft", "draft"), ("Sealed Bo1", "bo1"), ("Sealed Bo3", "bo3"))
+RARITIES = (("C", "common", "Common"), ("U", "uncommon", "Uncommon"), ("R", "rare", "Rare"), ("M", "mythic", "Mythic"))
+DEFAULT_MIN_GAMES = {"draft": 350, "bo1": 100, "bo3": 100}
+DEFAULT_SPLASH_MIN = 100
+MIN_GAMES_RANGE = (30, 3000)
+CARD_ASPECT = 680 / 488
+W_MIN, W_MAX = 22, 48
+MINUS = "−"
+ZONES = (("specialist", "Pair specialist", "good"), ("everywhere", "Good everywhere", "accent"),
+         ("best_here", "Best here, below average", "warn"), ("elsewhere", "Better elsewhere", "bad"))
+THIN_TEXT = "Too few games in this format to tell the cards apart: most cards sit near 0."
+PICKS_TEXT = ("<b>{sc}: from 17Lands pick files.</b>  Its game files are not out yet, so these numbers come from {games:,} Premier Draft "
+              "games, with each deck rebuilt from its picks.  A card counts when it is in the deck (not when it was drawn), so the "
+              "differences are about half as large as with game files.  The chart switches to game data once they are out.")
+
+
+def pair_names(pair: str) -> str:
+    return "-".join(COLOR_NAMES.get(c, c) for c in pair)
+
+
+def signed(v: float | None, digits: int = 1) -> str:
+    if v is None:
+        return "-"
+    s = f"{abs(v):.{digits}f}"
+    if float(s) == 0:
+        return s
+    return (MINUS if v < 0 else "+") + s
+
+
+def pct(v: float | None, digits: int = 1) -> str:
+    return "-" if v is None else f"{v:.{digits}f}%"
+
+
+def zone_of(x: float, y: float) -> str:
+    if y >= 0:
+        return "specialist" if x >= 0 else "everywhere"
+    return "best_here" if x >= 0 else "elsewhere"
+
+
+def card_tint(colors: str) -> QColor:
+    cols = [c for c in "WUBRG" if c in (colors or "")]
+    if not cols:
+        return QColor("#9aa0a6")
+    if len(cols) == 1:
+        return QColor(MTG_COLORS[cols[0]])
+    a, b = QColor(MTG_COLORS[cols[0]]), QColor(MTG_COLORS[cols[1]])
+    return QColor((a.red() + b.red()) // 2, (a.green() + b.green()) // 2, (a.blue() + b.blue()) // 2)
+
+
+def initials(name: str) -> str:
+    words = [w for w in name.replace(",", " ").split() if w and w[0].isalpha()]
+    return "".join(w[0].upper() for w in words[:2]) or "?"
+
+
+def placeholder_pixmap(name: str, colors: str, w: int, dpr: float = 1.0) -> QPixmap:
+    h = int(round(w * CARD_ASPECT))
+    pm = QPixmap(int(w * dpr), int(h * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    _paint_placeholder(p, QRectF(0.5, 0.5, w - 1, h - 1), name, colors)
+    p.end()
+    return pm
+
+
+def _paint_placeholder(p: QPainter, r: QRectF, name: str, colors: str) -> None:
+    tint = card_tint(colors)
+    p.setBrush(tint)
+    p.setPen(QPen(tint.darker(150), 1))
+    p.drawRoundedRect(r, max(2.0, r.width() * 0.12), max(2.0, r.width() * 0.12))
+    f = QFont(p.font())
+    f.setBold(True)
+    f.setPixelSize(max(7, int(r.width() * 0.36)))
+    p.setFont(f)
+    p.setPen(QColor("#1d1d1f") if tint.lightness() > 120 else QColor("#ffffff"))
+    p.drawText(r, Qt.AlignmentFlag.AlignCenter, initials(name))
+
+
+class PointItem(QGraphicsItem):
+    """One card in the chart: its picture (or a tinted placeholder with initials) centred on its (x, y)."""
+
+    def __init__(self, chart: "PairChart", info: dict, w: int):
+        super().__init__()
+        self.chart = chart
+        self.info = info                       # {key, card, row}
+        self.w = w
+        self.h = int(round(w * CARD_ASPECT))
+        self.hover = False
+        self.pinned = False
+        self.base_z = 1000.0 - w
+        self.setZValue(self.base_z)
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(-self.w / 2 - 3, -self.h / 2 - 3, self.w + 6, self.h + 6)
+
+    def shape(self):
+        from PySide6.QtGui import QPainterPath
+
+        path = QPainterPath()
+        path.addRect(QRectF(-self.w / 2, -self.h / 2, self.w, self.h))
+        return path
+
+    def paint(self, p: QPainter, _opt, _widget=None) -> None:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        r = QRectF(-self.w / 2, -self.h / 2, self.w, self.h)
+        card = self.info["card"]
+        dpr = self.chart.devicePixelRatioF()
+        pm = self.chart.store.pixmap(self.chart.set_code, card["name"], self.w, dpr) if self.chart.set_code else None
+        rad = max(2.0, self.w * 0.07)
+        if pm is not None:
+            p.drawPixmap(r.toRect().topLeft(), pm)
+        else:
+            _paint_placeholder(p, r, card["name"], card.get("colors", ""))
+        sem = semantic()
+        if self.info["row"].get("splash"):
+            pen = QPen(sem["warn"], 1.6, Qt.PenStyle.DashLine)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(pen)
+            p.drawRoundedRect(r.adjusted(-1.5, -1.5, 1.5, 1.5), rad, rad)
+        if self.hover or self.pinned:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(sem["accent"], 2.6 if self.pinned else 1.8))
+            p.drawRoundedRect(r.adjusted(-2, -2, 2, 2), rad, rad)
+
+
+class PairChart(QGraphicsView):
+    """The chart: four tinted zones around the zero lines, one card per row.  Hover raises a card, a click pins it."""
+
+    hovered = Signal(object)            # info of the card under the pointer (None: none)
+    clicked = Signal(object)            # info of the clicked card (None: empty space)
+
+    MARGIN_L, MARGIN_B, MARGIN_T, MARGIN_R = 58, 50, 8, 10
+
+    def __init__(self, store: ImageStore, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.store = store
+        self.set_code = ""
+        self.pair = ""
+        self.rows: list[dict] = []              # [{key, card, row}]
+        self.points: list[PointItem] = []
+        self._hover: PointItem | None = None
+        self._pinned_key: Any = None
+        self.setScene(QGraphicsScene(self))
+        self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setMinimumSize(300, 240)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setAccessibleName("Cards by color pair chart")
+        self.x_range = (-5.0, 5.0)
+        self.y_range = (-5.0, 5.0)
+        store.ready.connect(self._on_image)
+
+    def sizeHint(self) -> QSize:
+        return QSize(640, 460)
+
+    # ---------------------------------------------------------------- data
+    def set_rows(self, set_code: str, pair: str, rows: list[dict]) -> None:
+        """`rows`: [{key, card, row}] with row['x'] not None; the pair's name titles the y axis."""
+        self.set_code = set_code
+        self.pair = pair
+        self.rows = rows
+        self.rebuild()
+
+    def _on_image(self, _name: str) -> None:
+        self.scene().update()
+
+    def _ranges(self) -> None:
+        def rng(vals: list[float]) -> tuple[float, float]:
+            lo, hi = min(vals + [0.0]), max(vals + [0.0])
+            span = max(hi - lo, 2.0)
+            lo, hi = min(lo, -0.18 * span), max(hi, 0.18 * span)
+            pad = 0.05 * (hi - lo)
+            return lo - pad, hi + pad
+
+        if not self.rows:
+            self.x_range = self.y_range = (-5.0, 5.0)
+            return
+        self.x_range = rng([r["row"]["x"] for r in self.rows])
+        self.y_range = rng([r["row"]["eff"] for r in self.rows])
+
+    def plot_rect(self) -> QRectF:
+        w, h = max(self.viewport().width(), 10), max(self.viewport().height(), 10)
+        return QRectF(self.MARGIN_L, self.MARGIN_T, max(w - self.MARGIN_L - self.MARGIN_R, 10), max(h - self.MARGIN_T - self.MARGIN_B, 10))
+
+    def _inner(self, plot: QRectF) -> QRectF:
+        px = min(W_MAX / 2 + 4, plot.width() * 0.1)
+        py = min(W_MAX * CARD_ASPECT / 2 + 4, plot.height() * 0.12)
+        return plot.adjusted(px, py, -px, -py)
+
+    def to_scene(self, x: float, y: float) -> QPointF:
+        inner = self._inner(self.plot_rect())
+        x0, x1 = self.x_range
+        y0, y1 = self.y_range
+        return QPointF(inner.left() + (x - x0) / (x1 - x0) * inner.width(), inner.bottom() - (y - y0) / (y1 - y0) * inner.height())
+
+    @staticmethod
+    def _ticks(lo: float, hi: float, target: int) -> list[float]:
+        span = hi - lo
+        step = 1.0
+        for cand in (0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100):
+            step = cand
+            if span / cand <= max(target, 2):
+                break
+        k0, k1 = math.ceil(lo / step - 1e-9), math.floor(hi / step + 1e-9)
+        return [round(k * step, 6) for k in range(k0, k1 + 1)]
+
+    @staticmethod
+    def tick_text(v: float) -> str:
+        if abs(v) < 1e-9:
+            return "0"
+        txt = f"{abs(v):g}"
+        return (MINUS if v < 0 else "+") + txt
+
+    # ---------------------------------------------------------------- drawing
+    def rebuild(self) -> None:
+        sc = self.scene()
+        self._hover = None
+        sc.clear()
+        self.points = []
+        self._ranges()
+        plot = self.plot_rect()
+        sc.setSceneRect(QRectF(0, 0, self.viewport().width(), self.viewport().height()))
+        sem = semantic()
+        dark = is_dark()
+        pal = QApplication.palette()
+        text = pal.color(QPalette.ColorRole.WindowText)
+        faint = QColor(text)
+        faint.setAlpha(120)
+        grid = QColor(text)
+        grid.setAlpha(28)
+        alpha = 52 if dark else 36
+        zx, zy = self.to_scene(0, 0).x(), self.to_scene(0, 0).y()
+        zx = min(max(zx, plot.left()), plot.right())
+        zy = min(max(zy, plot.top()), plot.bottom())
+        quads = {"specialist": QRectF(zx, plot.top(), plot.right() - zx, zy - plot.top()),
+                 "everywhere": QRectF(plot.left(), plot.top(), zx - plot.left(), zy - plot.top()),
+                 "best_here": QRectF(zx, zy, plot.right() - zx, plot.bottom() - zy),
+                 "elsewhere": QRectF(plot.left(), zy, zx - plot.left(), plot.bottom() - zy)}
+        font = QFont(self.font())
+        small = QFont(font)
+        small.setPointSizeF(max(font.pointSizeF() - 1, 7.5))
+        bold = QFont(small)
+        bold.setBold(True)
+        fm_bold = QFontMetricsF(bold)
+        for key, label, tone in ZONES:
+            c = QColor(sem[tone])
+            c.setAlpha(alpha)
+            sc.addRect(quads[key], QPen(Qt.PenStyle.NoPen), QBrush(c)).setZValue(0)
+        frame = QColor(text)
+        frame.setAlpha(70)
+        sc.addRect(plot, QPen(frame, 1), QBrush(Qt.BrushStyle.NoBrush)).setZValue(1)
+        # ticks and grid
+        x0, x1 = self.x_range
+        y0, y1 = self.y_range
+        for v in self._ticks(x0, x1, max(int(plot.width() / 70), 2)):
+            px = self.to_scene(v, 0).x()
+            if plot.left() - 0.5 <= px <= plot.right() + 0.5:
+                if abs(v) > 1e-9:
+                    sc.addLine(px, plot.top(), px, plot.bottom(), QPen(grid, 1)).setZValue(1)
+                t = QGraphicsSimpleTextItem(self.tick_text(v))
+                t.setFont(small)
+                t.setBrush(faint)
+                t.setPos(px - t.boundingRect().width() / 2, plot.bottom() + 4)
+                sc.addItem(t)
+        for v in self._ticks(y0, y1, max(int(plot.height() / 45), 2)):
+            py = self.to_scene(0, v).y()
+            if plot.top() - 0.5 <= py <= plot.bottom() + 0.5:
+                if abs(v) > 1e-9:
+                    sc.addLine(plot.left(), py, plot.right(), py, QPen(grid, 1)).setZValue(1)
+                t = QGraphicsSimpleTextItem(self.tick_text(v))
+                t.setFont(small)
+                t.setBrush(faint)
+                t.setPos(plot.left() - 6 - t.boundingRect().width(), py - t.boundingRect().height() / 2)
+                sc.addItem(t)
+        zero = QPen(text, 1.4)
+        zero.setColor(QColor(text.red(), text.green(), text.blue(), 170))
+        sc.addLine(zx, plot.top(), zx, plot.bottom(), zero).setZValue(2)
+        sc.addLine(plot.left(), zy, plot.right(), zy, zero).setZValue(2)
+        # axis titles
+        xt = QGraphicsSimpleTextItem("vs the card's own average (pts)")
+        xt.setFont(small)
+        xt.setBrush(text)
+        xt.setPos(plot.center().x() - xt.boundingRect().width() / 2, plot.bottom() + 6 + QFontMetricsF(small).height())
+        sc.addItem(xt)
+        yt = QGraphicsSimpleTextItem(f"vs {self.pair or 'pair'} average (pts)")
+        yt.setFont(small)
+        yt.setBrush(text)
+        yt.setRotation(-90)
+        yt.setPos(6, plot.center().y() + yt.boundingRect().width() / 2)
+        sc.addItem(yt)
+        # corner labels
+        pad = 6
+        for key, label, tone in ZONES:
+            c = QColor(sem[tone])
+            r = quads[key]
+            t = QGraphicsSimpleTextItem(label)
+            t.setFont(bold)
+            t.setBrush(c)
+            w = fm_bold.horizontalAdvance(label)
+            if r.width() < w + 2 * pad or r.height() < fm_bold.height() + 2 * pad:
+                t.setVisible(False)
+            right = key in ("specialist", "best_here")
+            top = key in ("specialist", "everywhere")
+            t.setPos(r.right() - pad - w if right else r.left() + pad,
+                     r.top() + pad if top else r.bottom() - pad - fm_bold.height())
+            t.setZValue(3)
+            sc.addItem(t)
+        # cards: bigger ones below smaller ones
+        for info in self.rows:
+            it = PointItem(self, info, info["w"])
+            it.setPos(self.to_scene(info["row"]["x"], info["row"]["eff"]))
+            it.pinned = info["key"] == self._pinned_key
+            sc.addItem(it)
+            self.points.append(it)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.rebuild()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() in (event.Type.PaletteChange, event.Type.ApplicationPaletteChange):
+            self.rebuild()
+
+    # ---------------------------------------------------------------- pointer
+    def point_at(self, pos) -> PointItem | None:
+        for it in self.items(pos):
+            if isinstance(it, PointItem):
+                return it
+        return None
+
+    def set_hover(self, it: PointItem | None) -> None:
+        if it is self._hover:
+            return
+        if self._hover is not None:
+            self._hover.hover = False
+            self._hover.setZValue(self._hover.base_z)
+            self._hover.update()
+        self._hover = it
+        if it is not None:
+            it.hover = True
+            it.setZValue(10000.0)
+            it.update()
+        self.hovered.emit(it.info if it is not None else None)
+
+    def set_pinned(self, key: Any) -> None:
+        self._pinned_key = key
+        for it in self.points:
+            it.pinned = it.info["key"] == key
+            it.update()
+
+    def mouseMoveEvent(self, event) -> None:
+        self.set_hover(self.point_at(event.position().toPoint()))
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.set_hover(None)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            it = self.point_at(event.position().toPoint())
+            self.clicked.emit(it.info if it is not None else None)
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        """Keyboard: Tab-less browsing; arrows move the highlight to the nearest card in that direction, Enter pins it, Escape unpins."""
+        k = event.key()
+        if k == Qt.Key.Key_Escape:
+            self.clicked.emit(None)
+            return
+        if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self._hover is not None:
+            self.clicked.emit(self._hover.info)
+            return
+        dirs = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
+        if k in dirs and self.points:
+            dx, dy = dirs[k]
+            cur = self._hover.pos() if self._hover is not None else QPointF(self.plot_rect().center())
+            best, best_d = None, None
+            for it in self.points:
+                if it is self._hover:
+                    continue
+                vx, vy = it.pos().x() - cur.x(), it.pos().y() - cur.y()
+                along, across = vx * dx + vy * dy, abs(vx * dy) + abs(vy * dx)
+                if along <= 0.5 and self._hover is not None:
+                    continue
+                d = along + 2 * across
+                if best_d is None or d < best_d:
+                    best, best_d = it, d
+            if best is not None:
+                self.set_hover(best)
+            return
+        super().keyPressEvent(event)
+
+
+class PairCardsPage(QWidget):
+    """The "Cards by color pair" page: controls, the chart, and the side panel of the card under the pointer."""
+
+    def __init__(self, api: Any, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.api = api
+        self.store = ImageStore.for_api(api)
+        self.statuses: dict[str, Any] = {}
+        self.calculating: set[str] = set()
+        self.data: dict | None = None               # the answer on screen
+        self.cache: dict[tuple[str, str], dict] = {}
+        self._built: dict[str, str] = {}
+        self._want: tuple[str, str] | None = None
+        self._loading: tuple[str, str] | None = None
+        self._mode = "sealed"
+        self._pinned: Any = None                    # key of the pinned card
+        self._pin_info: dict | None = None              # panel info of a pinned card that has no point in this pair
+        self._pin_card: tuple[str, int] | None = None   # (set, card_id) of the pinned card: kept when the pair or format changes
+        self._shown: dict | None = None             # info of the card in the side panel
+        self.shown: list[dict] = []                 # the rows on the chart
+        self.zone_counts: dict[str, int] = {z[0]: 0 for z in ZONES}
+        self.splash_count = 0
+        self._filling = False
+
+        self.task = TaskController(self)
+        self.task.result.connect(self._on_result)
+        self.task.error.connect(self._on_error)
+        self.task.ended.connect(self._pump)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 10, 12, 12)
+        root.setSpacing(8)
+
+        # ---- controls (wrap in a narrow window)
+        flow = FlowLayout(spacing=14)
+        self.set_combo = ElidedCombo()
+        self.set_combo.setToolTip("Sets with game data")
+        self.set_combo.activated.connect(lambda _i: self._on_choice())
+        self.fmt_combo = QComboBox()
+        for label, key in FORMATS:
+            self.fmt_combo.addItem(label, key)
+        self.fmt_combo.setCurrentIndex(1)
+        self.fmt_combo.setToolTip("The games to look at: Draft (Premier and Traditional), Sealed Bo1 or Sealed Bo3")
+        self.fmt_combo.activated.connect(lambda _i: self._on_format_chosen())
+        flow.addWidget(self._group(muted(QLabel("Set")), self.set_combo))
+        flow.addWidget(self._group(muted(QLabel("Format")), self.fmt_combo))
+
+        self.pair_buttons: dict[str, QToolButton] = {}
+        self.pair_group = QButtonGroup(self)
+        self.pair_group.setExclusive(True)
+        pbox = QWidget()
+        pl = QHBoxLayout(pbox)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(3)
+        for key in PAIRS:
+            b = QToolButton()
+            b.setCheckable(True)
+            b.setText(key)
+            b.setIcon(self._pair_icon(key))
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            b.setToolTip(pair_names(key))
+            b.setObjectName("pairButton_" + key)
+            b.setEnabled(False)
+            self.pair_group.addButton(b)
+            pl.addWidget(b)
+            self.pair_buttons[key] = b
+            b.clicked.connect(lambda _c=False, k=key: self._on_pair(k))
+        flow.addWidget(self._group(muted(QLabel("Colors")), pbox))
+
+        self.rarity_buttons: dict[str, QToolButton] = {}
+        rbox = QWidget()
+        rl = QHBoxLayout(rbox)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(3)
+        for letter, key, name in RARITIES:
+            b = QToolButton()
+            b.setCheckable(True)
+            b.setText(letter)
+            b.setToolTip(f"{name} cards (none ticked: all rarities)")
+            b.toggled.connect(lambda _on: self._refilter())
+            rl.addWidget(b)
+            self.rarity_buttons[key] = b
+        flow.addWidget(self._group(muted(QLabel("Rarity")), rbox))
+
+        self.min_games = QSpinBox()
+        self.min_games.setRange(*MIN_GAMES_RANGE)
+        self.min_games.setSingleStep(50)
+        self.min_games.setValue(DEFAULT_MIN_GAMES["bo1"])
+        self.min_games.setToolTip("Only cards with at least this many games (in hand; in the deck for a pick-file set) in the pair (a card counts when it was in the opening "
+                                  "hand or drawn)")
+        self.min_games.valueChanged.connect(lambda _v: self._refilter())
+        flow.addWidget(self._group(muted(QLabel("Min games")), self.min_games))
+
+        self.splash_box = QCheckBox("Off-color splashes")
+        self.splash_box.setChecked(True)
+        self.splash_box.setToolTip("Also show cards outside the pair's colors that were played as a splash, with a dashed outline")
+        self.splash_box.toggled.connect(self._on_splash_toggled)
+        self.splash_min = QSpinBox()
+        self.splash_min.setRange(*MIN_GAMES_RANGE)
+        self.splash_min.setSingleStep(50)
+        self.splash_min.setValue(DEFAULT_SPLASH_MIN)
+        self.splash_min.setToolTip("Only splashes with at least this many games")
+        self.splash_min.valueChanged.connect(lambda _v: self._refilter())
+        sbox = QWidget()
+        sl = QHBoxLayout(sbox)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(6)
+        sl.addWidget(self.splash_box)
+        self._splash_min_lbl = muted(QLabel("min games"))
+        sl.addWidget(self._splash_min_lbl)
+        sl.addWidget(self.splash_min)
+        flow.addWidget(sbox)
+        root.addLayout(flow)
+
+        self.thin_banner = QLabel(THIN_TEXT)
+        self.thin_banner.setObjectName("thinBanner")
+        self.thin_banner.setWordWrap(True)
+        self.thin_banner.setProperty("card", True)
+        self.thin_banner.setContentsMargins(10, 6, 10, 6)
+        self.thin_banner.setVisible(False)
+        root.addWidget(self.thin_banner)
+        self.source_banner = QLabel("")
+        self.source_banner.setObjectName("sourceBanner")
+        self.source_banner.setWordWrap(True)
+        self.source_banner.setProperty("card", True)
+        self.source_banner.setContentsMargins(10, 6, 10, 6)
+        self.source_banner.setVisible(False)
+        root.addWidget(self.source_banner)
+
+        self.summary = muted(QLabel(""))
+        self.summary.setWordWrap(True)
+        root.addWidget(self.summary)
+
+        self.how_label = QLabel("")
+        self.how_label.setTextFormat(Qt.TextFormat.RichText)
+        self.how_label.setWordWrap(True)
+        self.how_box = Collapsible("How to read this chart", self.how_label, expanded=False)
+        self.how_box.toggle.setObjectName("howToRead")
+        root.addWidget(self.how_box)
+
+        # ---- chart (or a message) and the side panel
+        body = QHBoxLayout()
+        body.setSpacing(10)
+        left = QVBoxLayout()
+        left.setSpacing(4)
+        self.chart = PairChart(self.store)
+        self.chart.hovered.connect(self._on_hover)
+        self.chart.clicked.connect(self._on_click)
+        self.message = empty_state("")
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.chart)
+        self.stack.addWidget(self.message)
+        left.addWidget(self.stack, 1)
+        self.legend = QLabel("")
+        self.legend.setTextFormat(Qt.TextFormat.RichText)
+        self.legend.setWordWrap(True)
+        left.addWidget(self.legend)
+        body.addLayout(left, 1)
+        body.addWidget(self._build_panel())
+        root.addLayout(body, 1)
+
+        self.store.ready.connect(self._on_image)
+        self._refresh_how()
+        self._show_message("No set has game data yet.  Calculate a set on the Sets tab first.")
+        self._clear_panel()
+
+    # ---------------------------------------------------------------- building
+    @staticmethod
+    def _group(label: QLabel, w: QWidget) -> QWidget:
+        box = QWidget()
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        lay.addWidget(label)
+        lay.addWidget(w)
+        return box
+
+    @staticmethod
+    def _pair_icon(pair: str) -> QIcon:
+        pm = QPixmap(26, 14)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(0, 0, 0, 110), 1))
+        for i, c in enumerate(pair):
+            p.setBrush(QColor(MTG_COLORS[c]))
+            p.drawEllipse(QRectF(1 + i * 11, 1, 11, 11))
+        p.end()
+        return QIcon(pm)
+
+    def _build_panel(self) -> QWidget:
+        self.panel_scroll = QScrollArea()
+        self.panel_scroll.setObjectName("pairPanel")
+        self.panel_scroll.setWidgetResizable(True)
+        self.panel_scroll.setFrameShape(QFrame.Shape.StyledPanel)
+        self.panel_scroll.setFixedWidth(272)
+        self.panel_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+        self.panel_image = QLabel()
+        self.panel_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.panel_name = QLabel("")
+        self.panel_name.setWordWrap(True)
+        f = self.panel_name.font()
+        f.setBold(True)
+        f.setPointSizeF(f.pointSizeF() + 1)
+        self.panel_name.setFont(f)
+        self.panel_sub = muted(QLabel(""))
+        self.panel_pair_line = QLabel("")
+        self.panel_here = QLabel("")
+        self.panel_all = QLabel("")
+        for w in (self.panel_pair_line, self.panel_here, self.panel_all):
+            w.setWordWrap(True)
+            w.setTextFormat(Qt.TextFormat.RichText)
+        self.panel_table = QTableWidget(0, 4)
+        self.panel_table.setHorizontalHeaderLabels(["Pair", "In hand", "vs decks", "Games"])
+        self.panel_table.verticalHeader().setVisible(False)
+        self.panel_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.panel_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.panel_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.panel_table.setShowGrid(False)
+        self.panel_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.panel_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        hh = self.panel_table.horizontalHeader()
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setStretchLastSection(False)
+        hh.setMinimumSectionSize(30)
+        self.panel_table.horizontalHeaderItem(2).setToolTip(
+            "The card's win rate in the pair minus the win rate of all the pair's decks (as on 17Lands).\n"
+            "Hover a number for the skill-adjusted effect, which is the chart's height.")
+        self.find_btn = QPushButton("Find decks with this card")
+        self.find_btn.setObjectName("primary")
+        self.find_btn.setToolTip("Open Deck Search for this card, in decks whose main colors are exactly this pair")
+        self.find_btn.clicked.connect(self._on_find)
+        for w in (self.panel_image, self.panel_name, self.panel_sub, self.panel_pair_line, self.panel_here, self.panel_all,
+                  self.panel_table, self.find_btn):
+            lay.addWidget(w)
+        lay.addStretch(1)
+        self.panel_scroll.setWidget(inner)
+        return self.panel_scroll
+
+    # ---------------------------------------------------------------- state
+    findDecksRequested = Signal(str, str, str, str)       # set, card name, pair, format
+
+    def set_code(self) -> str:
+        d = self.set_combo.currentData()
+        return str(d) if d else ""
+
+    def fmt(self) -> str:
+        return str(self.fmt_combo.currentData() or "draft")
+
+    def pair(self) -> str:
+        return next((k for k, b in self.pair_buttons.items() if b.isChecked()), "")
+
+    def set_mode(self, mode: str) -> None:
+        """The window's Sealed | Draft switch picks the format (Draft, or Sealed Bo1)."""
+        mode = "draft" if mode == "draft" else "sealed"
+        if mode == self._mode:
+            return
+        self._mode = mode
+        want = "draft" if mode == "draft" else "bo1"
+        ix = self.fmt_combo.findData(want)
+        if ix >= 0 and self.fmt_combo.currentIndex() != ix:
+            self.fmt_combo.setCurrentIndex(ix)
+            self._on_format_chosen()
+
+    def _on_format_chosen(self) -> None:
+        self.min_games.blockSignals(True)
+        self.min_games.setValue(DEFAULT_MIN_GAMES.get(self.fmt(), 100))
+        self.min_games.blockSignals(False)
+        self._on_choice()
+
+    def refresh_sets(self, statuses: list) -> None:
+        """The Sets tab's list changed: the sets with game data (a rebuilt set drops its answers)."""
+        self.statuses = {st.set_code: st for st in statuses       # game data, or a provisional model from pick files (Draft only)
+                         if (getattr(st, "has_corpus", False) and not getattr(st, "provisional", False))
+                         or (getattr(st, "provisional", False) and getattr(st, "has_model", False))}
+        prev = self.set_code() or str(new_settings().value("formatexplorer/set", "") or "")
+        self.set_combo.blockSignals(True)
+        self.set_combo.clear()
+        for code in self.statuses:                    # (the Sets tab gives them newest release first)
+            self.set_combo.addItem(code, code)
+        ix = self.set_combo.findData(prev)
+        self.set_combo.setCurrentIndex(ix if ix >= 0 else (0 if self.statuses else -1))
+        self.set_combo.blockSignals(False)
+        for code, st in self.statuses.items():
+            built = str(getattr(st, "built_at", "") or "")
+            if self._built.get(code) not in (None, built):
+                self.cache = {k: v for k, v in self.cache.items() if k[0] != code}
+                if self.data is not None and self.data.get("set_code") == code:
+                    self.data = None
+            self._built[code] = built
+        if not self.statuses:
+            self.data = None
+            self._show_message("No set has game data yet.  Calculate a set on the Sets tab first.")
+            self._clear_panel()
+        else:
+            self._on_choice(save=False)
+
+    def set_calculating(self, sets: set[str]) -> None:
+        self.calculating = {s.upper() for s in sets}
+        sc = self.set_code()
+        for s in self.calculating:
+            self.cache = {k: v for k, v in self.cache.items() if k[0] != s}
+        if sc and sc in self.calculating:
+            self.data = None
+            self._want = None
+            self._show_message(f"{sc} is being recalculated: its cards can be shown again when the calculation finishes.")
+            self._clear_panel()
+        else:
+            self._on_choice(save=False)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._on_choice(save=False)
+
+    def _on_choice(self, save: bool = True) -> None:
+        """The set or the format changed (or the page appeared): show the answer for them, asking for it when needed."""
+        sc = self.set_code()
+        if save and sc:
+            new_settings().setValue("formatexplorer/set", sc)
+        if not sc:
+            return
+        if sc in self.calculating:
+            self.data = None
+            self._show_message(f"{sc} is being recalculated: its cards can be shown again when the calculation finishes.")
+            self._clear_panel()
+            return
+        if self.is_pick_set(sc) and self.fmt() != "draft":     # a pick-file set has Draft numbers only
+            self.fmt_combo.setCurrentIndex(self.fmt_combo.findData("draft"))
+            self.min_games.blockSignals(True)
+            self.min_games.setValue(DEFAULT_MIN_GAMES.get("draft", 100))
+            self.min_games.blockSignals(False)
+        key = (sc, self.fmt())
+        if key in self.cache:
+            self._want = None
+            self._adopt(self.cache[key])
+            return
+        if self.data is not None and (self.data.get("set_code"), self.data.get("fmt")) == key:
+            return
+        if not self.isVisible():
+            return                                    # (loaded when the page is shown)
+        self._want = key
+        self.data = None
+        self._clear_panel()
+        self._show_message(f"Loading {sc} ({self.fmt_combo.currentText()})…  The first time can take a few seconds.")
+        self._pump()
+
+    def is_pick_set(self, sc: str) -> bool:
+        st = self.statuses.get(sc)
+        return bool(st is not None and getattr(st, "provisional", False) and not getattr(st, "has_corpus", False))
+
+    def measure(self) -> str:
+        return str((self.data or {}).get("measure") or "in hand")
+
+    def _pump(self) -> None:
+        if self.task.running or self._want is None:
+            return
+        key = self._want
+        if key in self.cache or key[0] in self.calculating:
+            return
+        api = self.api
+        self._loading = key
+        self.task.run(lambda progress, cancel: (key, api.pair_cards(key[0], key[1])), label=f"cards by color pair {key[0]} {key[1]}")
+
+    def _on_result(self, res: object) -> None:
+        key, data = res                                # type: ignore[misc]
+        self._loading = None
+        self.cache[key] = data
+        if key == (self.set_code(), self.fmt()):
+            self._want = None
+            self._adopt(data)
+        elif self._want == key:
+            self._want = None
+
+    def _on_error(self, tb: str) -> None:
+        failed, self._loading = self._loading, None
+        if self._want is not None and self._want != failed:
+            return                                     # an error for an older choice: `ended` loads the current one
+        want, self._want = self._want, None
+        if "Cancelled" in tb:
+            return
+        self.data = None
+        if "SetBusy" in tb:
+            self._show_message(f"{want[0] if want else self.set_code()} is being recalculated: its cards can be shown again when the "
+                               "calculation finishes.")
+        else:
+            self._show_message(short_error(tb))
+        self._clear_panel()
+
+    def wait(self, ms: int = 8000) -> None:
+        self.task.wait(ms)
+
+    # ---------------------------------------------------------------- showing an answer
+    def _adopt(self, data: dict) -> None:
+        self.data = data
+        self.thin_banner.setVisible(bool(data.get("available") and data.get("thin")))
+        picks = data.get("source") == "picks" and bool(data.get("available"))
+        self.source_banner.setText(PICKS_TEXT.format(sc=data.get("set_code", ""), games=int(data.get("n_games") or 0)) if picks else "")
+        self.source_banner.setVisible(picks)
+        self.panel_table.setHorizontalHeaderItem(1, QTableWidgetItem("In deck" if self.measure() == "in deck" else "In hand"))
+        self._refresh_how()
+        if not data.get("available"):
+            self._show_message(str(data.get("reason") or "No data for this set and format."))
+            self.summary.setText("")
+            self._set_legend("")
+            self._clear_panel()
+            for b in self.pair_buttons.values():
+                b.setEnabled(False)
+            return
+        have = {p["key"]: p for p in data.get("pairs", [])}
+        for key, b in self.pair_buttons.items():
+            b.setEnabled(key in have)
+            b.setToolTip(pair_names(key) + (f": {have[key]['games']:,} games" if key in have else ": no data"))
+        cur = self.pair()
+        if cur not in have:
+            best = max(have.values(), key=lambda p: p.get("games", 0), default=None)
+            cur = best["key"] if best else ""
+            if cur:
+                self.pair_buttons[cur].setChecked(True)
+            else:
+                for b in self.pair_buttons.values():
+                    b.setChecked(False)
+        self._refilter()
+
+    def _show_message(self, text: str) -> None:
+        self.message.setText(text)
+        self.stack.setCurrentWidget(self.message)
+
+    def _on_splash_toggled(self, on: bool) -> None:
+        self.splash_min.setEnabled(on)
+        self._splash_min_lbl.setEnabled(on)
+        self._refilter()
+
+    def _on_pair(self, _key: str) -> None:
+        self._refilter()
+
+    def rarity_filter(self) -> set[str]:
+        return {k for k, b in self.rarity_buttons.items() if b.isChecked()}
+
+    def _rows_for(self, pair: str) -> list[dict]:
+        data = self.data or {}
+        rar = self.rarity_filter()
+        mn, smn, splash_on = self.min_games.value(), self.splash_min.value(), self.splash_box.isChecked()
+        out: list[dict] = []
+        for c in data.get("cards", []):
+            if rar and c.get("rarity") not in rar:
+                continue
+            for r in c.get("rows", []):
+                if r.get("pair") != pair or r.get("x") is None:
+                    continue
+                if r.get("splash"):
+                    if not splash_on or r["n"] < smn:
+                        continue
+                elif r["n"] < mn:
+                    continue
+                out.append(dict(key=(c["card_id"], pair), card=c, row=r))
+        return out
+
+    def _refilter(self) -> None:
+        """Rebuild the chart from the answer on screen and the controls (no new calculation)."""
+        data = self.data
+        if not data or not data.get("available"):
+            return
+        pair = self.pair()
+        rows = self._rows_for(pair) if pair else []
+        if rows:
+            roots = [math.sqrt(max(r["row"]["n"], 1)) for r in rows]
+            lo, hi = min(roots), max(roots)
+            for r, s in zip(rows, roots):
+                r["w"] = int(round(W_MIN + (W_MAX - W_MIN) * ((s - lo) / (hi - lo) if hi > lo else 0.5)))
+        self.shown = rows
+        self.zone_counts = {z[0]: 0 for z in ZONES}
+        for r in rows:
+            self.zone_counts[zone_of(r["row"]["x"], r["row"]["eff"])] += 1
+        self.splash_count = sum(1 for r in rows if r["row"].get("splash"))
+        keys = {r["key"] for r in rows}
+        sc = data.get("set_code", self.set_code())
+        self._pin_info = None
+        pin_card = None
+        if self._pin_card is not None and self._pin_card[0] == sc:
+            pin_card = next((c for c in data.get("cards", []) if c["card_id"] == self._pin_card[1]), None)
+        if pin_card is None:
+            self._pin_card = None
+        self._pinned = (pin_card["card_id"], pair) if pin_card is not None and (pin_card["card_id"], pair) in keys else None
+        self.stack.setCurrentWidget(self.chart)
+        self.chart.set_rows(sc, pair, rows)
+        self.chart.set_pinned(self._pinned)
+        info = next((r for r in rows if r["key"] == self._pinned), None)
+        if info is not None:
+            self._show_card(info)
+        elif pin_card is not None:
+            # the pinned card has no point in this pair (no games, or hidden by a filter): keep it in the panel
+            row = next((r for r in pin_card.get("rows", []) if r["pair"] == pair), None)
+            self._pin_info = dict(key=(pin_card["card_id"], pair), card=pin_card, row=row)
+            self._show_card(self._pin_info)
+        elif self._shown is None or self._shown["key"] not in keys:
+            self._clear_panel()
+        else:
+            self._show_card(next(r for r in rows if r["key"] == self._shown["key"]))
+        pinfo = next((p for p in data.get("pairs", []) if p["key"] == pair), None)
+        if pinfo is not None:
+            self.summary.setText(f"{len(rows)} shown · {pair} decks win {pct(pinfo.get('wr'))} ({int(pinfo.get('games', 0)):,} games) · "
+                                 f"cards: {self.measure()} win rates · card size = games")
+        else:
+            self.summary.setText(f"{len(rows)} shown")
+        sem = semantic()
+        parts = [f"<span style='color:{sem[tone].name()}'><b>{self.zone_counts[key]}</b> {label.lower() if key != 'specialist' else label.lower()}</span>"
+                 for key, label, tone in ZONES]
+        parts.append(f"<span style='color:{sem['warn'].name()}'><b>{self.splash_count}</b> splashes</span>")
+        self._set_legend("  ·  ".join(parts))
+
+    def _set_legend(self, html: str) -> None:
+        self.legend.setText(html)
+
+    def _refresh_how(self) -> None:
+        note = escape(str((self.data or {}).get("note") or ""))
+        self.how_label.setText(H.PAIR_CARDS_HOW.format(note=note))
+
+    # ---------------------------------------------------------------- side panel
+    def _on_hover(self, info: object) -> None:
+        if info is not None:
+            self._show_card(info)                           # type: ignore[arg-type]
+        elif self._pin_card is not None:
+            pin = next((r for r in self.shown if r["key"] == self._pinned), None)
+            if pin is not None:
+                self._show_card(pin)
+            elif self._pin_info is not None:
+                self._show_card(self._pin_info)
+
+    def _on_click(self, info: object) -> None:
+        if info is None:
+            self._pinned = None
+            self._pin_card = None
+            self.chart.set_pinned(None)
+            return
+        self._pinned = info["key"]                          # type: ignore[index]
+        self._pin_card = ((self.data or {}).get("set_code", self.set_code()), info["key"][0])   # type: ignore[index]
+        self.chart.set_pinned(self._pinned)
+        self._show_card(info)                               # type: ignore[arg-type]
+
+    def _clear_panel(self) -> None:
+        self._shown = None
+        self.panel_image.clear()
+        self.panel_name.setText("Point at a card")
+        self.panel_sub.setText("Hover a card to read its numbers; click to pin it.")
+        self.panel_sub.setWordWrap(True)
+        for w in (self.panel_pair_line, self.panel_here, self.panel_all):
+            w.setText("")
+        self.panel_table.setRowCount(0)
+        self.panel_table.setVisible(False)
+        self.find_btn.setEnabled(False)
+
+    def _show_card(self, info: dict) -> None:
+        self._shown = info
+        card, row = info["card"], info["row"]
+        pair = info["key"][1]
+        data = self.data or {}
+        pinfo = next((p for p in data.get("pairs", []) if p["key"] == pair), {})
+        sem = semantic()
+        cols = "/".join(COLOR_NAMES.get(c, c) for c in card.get("colors", "")) or "Colorless"
+        self.panel_name.setText(card["name"])
+        self.panel_sub.setText(f"{cols} · {card.get('rarity', '')}")
+        deck_wr = {p["key"]: p.get("wr") for p in data.get("pairs", [])}
+
+        def lift(r: dict) -> float | None:
+            base = deck_wr.get(r["pair"])
+            return None if base is None or r.get("wr") is None else r["wr"] - base
+
+        def tone(v: float | None) -> QColor:
+            return (sem["good"] if v is not None and v > 0 else sem["bad"] if v is not None and v < 0
+                    else QApplication.palette().color(QPalette.ColorRole.WindowText))
+
+        self.panel_pair_line.setText(f"{pair} decks win <b>{pct(pinfo.get('wr'))}</b> ({int(pinfo.get('games', 0)):,} games)")
+        if row is None:
+            self.panel_here.setText(f"In {pair}: no games with this card yet.")
+        else:
+            up = lift(row)
+            self.panel_here.setText(
+                f"In {pair}{' (splash)' if row.get('splash') else ''}: <b>{pct(row['wr'])}</b> {self.measure()} ({row['n']:,} games), "
+                f"<b style='color:{tone(up).name()}'>{signed(up)} pts</b> vs {pair} decks. "
+                f"Skill-adjusted: <b style='color:{tone(row['eff']).name()}'>{signed(row['eff'])}</b> (the chart's height)")
+        self.panel_all.setText(f"Across its pairs: <b>{pct(card.get('wr_all'))}</b> ({int(card.get('n_all', 0)):,} games)")
+        rows = sorted(card.get("rows", []), key=lambda r: (lift(r) is not None, lift(r) or 0.0), reverse=True)
+        t = self.panel_table
+        t.setVisible(True)
+        t.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            up = lift(r)
+            vals = [r["pair"] + (" splash" if r.get("splash") else ""), pct(r["wr"]), signed(up), f"{r['n']:,}"]
+            for j, v in enumerate(vals):
+                it = QTableWidgetItem(v)
+                it.setTextAlignment(Qt.AlignmentFlag.AlignLeft if j == 0 else Qt.AlignmentFlag.AlignRight)
+                if j == 2:
+                    it.setForeground(tone(up) if up else QBrush())
+                    it.setToolTip(f"Skill-adjusted effect: {signed(r['eff'])} (raw {signed(r.get('eff_raw'))})")
+                if r["pair"] == pair:
+                    f = it.font()
+                    f.setBold(True)
+                    it.setFont(f)
+                t.setItem(i, j, it)
+        t.resizeRowsToContents()
+        t.setFixedHeight(t.horizontalHeader().height() + sum(t.rowHeight(i) for i in range(len(rows))) + 4)
+        self.find_btn.setEnabled(True)
+        self._update_image()
+
+    def _update_image(self) -> None:
+        info = self._shown
+        if info is None:
+            return
+        card = info["card"]
+        dpr = self.devicePixelRatioF()
+        w = 220
+        pm = self.store.pixmap(self.set_code(), card["name"], w, dpr)
+        if pm is None:
+            pm = placeholder_pixmap(card["name"], card.get("colors", ""), w, dpr)
+        self.panel_image.setPixmap(pm)
+
+    def _on_image(self, name: str) -> None:
+        if self._shown is not None and self._shown["card"]["name"] == name:
+            self._update_image()
+
+    def _on_find(self) -> None:
+        info = self._shown
+        if info is None:
+            return
+        self.findDecksRequested.emit(self.set_code(), info["card"]["name"], info["key"][1], self.fmt())
+
+
+class FormatExplorerTab(QWidget):
+    """The Format Explorer tab: a small switch on top picks the page, "Cards by color pair" or "Deck Search"."""
+
+    def __init__(self, api: Any, deck_search: QWidget, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.api = api
+        self.deck_search = deck_search
+        self.pair_page = PairCardsPage(api)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 8, 0, 0)
+        root.setSpacing(0)
+        bar = QFrame()
+        bar.setProperty("card", True)
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(3, 3, 3, 3)
+        bl.setSpacing(3)
+        self.page_group = QButtonGroup(self)
+        self.page_group.setExclusive(True)
+        self.page_buttons: dict[str, QPushButton] = {}
+        for key, label, tip in (("pairs", "Cards by color pair", H.PAIR_CARDS_TIP),
+                                ("decks", "Deck Search", "Search real 17Lands decks by card")):
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.setStyleSheet("QPushButton { padding: 0.25em 0.85em; border-radius: 0.35em; }")
+            b.clicked.connect(lambda _c=False, k=key: self._pick(k))
+            self.page_group.addButton(b)
+            self.page_buttons[key] = b
+            bl.addWidget(b)
+        self.page_buttons["pairs"].setChecked(True)
+        top = QHBoxLayout()
+        top.setContentsMargins(12, 0, 12, 0)
+        top.addWidget(bar)
+        top.addStretch(1)
+        root.addLayout(top)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.pair_page)
+        self.stack.addWidget(self.deck_search)
+        root.addWidget(self.stack, 1)
+        self.pair_page.findDecksRequested.connect(self._find_decks)
+
+    def _pick(self, key: str) -> None:
+        self.stack.setCurrentWidget(self.pair_page if key == "pairs" else self.deck_search)
+        self.page_buttons[key].setChecked(True)
+
+    def show_pair_cards(self) -> None:
+        self._pick("pairs")
+
+    def show_deck_search(self) -> None:
+        self._pick("decks")
+
+    def current_page(self) -> str:
+        return "pairs" if self.stack.currentWidget() is self.pair_page else "decks"
+
+    def _find_decks(self, set_code: str, name: str, pair: str, fmt: str) -> None:
+        self.show_deck_search()
+        self.deck_search.search_card(set_code, name, pair, fmt)       # type: ignore[attr-defined]
+
+    def wait(self, ms: int = 8000) -> None:
+        self.pair_page.wait(ms)
+        self.deck_search.wait(ms)                                      # type: ignore[attr-defined]

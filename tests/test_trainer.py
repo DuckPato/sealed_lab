@@ -455,11 +455,11 @@ def test_gui_pool_trainer_blind_then_reveal_and_grade(qapp, tmp_path, monkeypatc
         t0 = time.monotonic()
         while time.monotonic() - t0 < 10.0:
             QApplication.processEvents()
-            if (win.tabs.currentWidget() is win.deck_search_tab and win.deck_search_tab.mode == "similar"
+            if (win.tabs.currentWidget() is win.format_explorer_tab and win.deck_search_tab.mode == "similar"
                     and win.deck_search_tab.results and not win.deck_search_tab.task.running):
                 break
             time.sleep(0.01)
-        assert win.tabs.currentWidget() is win.deck_search_tab
+        assert win.tabs.currentWidget() is win.format_explorer_tab
         assert win.deck_search_tab.mode == "similar" and win.deck_search_tab.results
 
         # Switch back, deal a Tricky (>=14/16 draws) pool, and verify exit cleans up

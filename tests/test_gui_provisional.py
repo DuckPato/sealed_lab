@@ -233,7 +233,7 @@ def test_report_tab_says_not_available_for_a_provisional_set(make_win, monkeypat
 def _open_deck_search(win: MainWindow):
     dt = win.deck_search_tab
     assert dt.set_combo.findData("PRV") >= 0                                         # the set list includes it
-    win.tabs.setCurrentWidget(dt)
+    win.show_deck_search_tab()
     dt.set_combo.setCurrentIndex(dt.set_combo.findData("PRV"))
     dt._apply_set()
     wait_until(lambda: dt._meta_ok() and not dt.task.running, what="names of the pick-deck set")
@@ -309,7 +309,7 @@ def test_unavailable_views_of_a_provisional_set_say_so_and_do_not_search(make_wi
 def test_a_normal_set_has_no_banner_and_the_pool_button_keeps_its_wording(make_win):
     win = make_win(calculated=True)
     dt = win.deck_search_tab
-    win.tabs.setCurrentWidget(dt)
+    win.show_deck_search_tab()
     dt.set_combo.setCurrentIndex(dt.set_combo.findData("TST"))
     dt._apply_set()
     wait_until(lambda: dt._meta_ok() and not dt.task.running, what="names")
@@ -317,3 +317,32 @@ def test_a_normal_set_has_no_banner_and_the_pool_button_keeps_its_wording(make_w
     assert len(dt._format_boxes) == 4
 
 
+
+
+# --------------------------------------------------------------------------- Format Explorer
+def test_format_explorer_shows_a_pick_set_from_its_pick_files(make_win):
+    win = make_win(calculated=True)
+    wait_until(lambda: fake_api.set_status("PRV").has_model and idle(win), what="the provisional model")
+    win.tabs.setCurrentWidget(win.format_explorer_tab)
+    p = win.format_explorer_tab.pair_page
+    wait_until(lambda: p.set_combo.findData("PRV") >= 0, what="PRV listed")
+    ix = p.set_combo.findData("PRV")
+    p.set_combo.setCurrentIndex(ix)
+    p.set_combo.activated.emit(ix)
+    wait_until(lambda: p.data is not None and p.data.get("set_code") == "PRV" and not p.task.running, what="PRV data")
+    assert p.fmt() == "draft" and p.data["source"] == "picks" and p.chart.points
+    assert p.source_banner.isVisible() and "pick files" in p.source_banner.text()
+    assert "in deck win rate" in p.summary.text() and p.panel_table.horizontalHeaderItem(1).text() == "In deck"
+    ix = p.set_combo.findData("TST")                          # back to a set with game data: the banner goes
+    p.set_combo.setCurrentIndex(ix)
+    p.set_combo.activated.emit(ix)
+    wait_until(lambda: p.data is not None and p.data.get("set_code") == "TST" and not p.task.running, what="TST data")
+    assert not p.source_banner.isVisible() and "in hand win rate" in p.summary.text()
+
+
+def test_format_explorer_leaves_out_a_pick_set_without_a_model(make_win):
+    win = make_win(calculated=False)
+    win.tabs.setCurrentWidget(win.format_explorer_tab)
+    p = win.format_explorer_tab.pair_page
+    wait_until(lambda: p.set_combo.count() >= 1, what="sets listed")
+    assert p.set_combo.findData("PRV") < 0

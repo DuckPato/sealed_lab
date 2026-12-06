@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from sealed_lab.config import BASICS, app_home, valid_set_code
-from sealed_lab.ingest.scryfall import API, HEADERS, allowed_url, front, json_capped, read_capped
+from sealed_lab.ingest.scryfall import API, HEADERS, allowed_url, fold, front, json_capped, read_capped
 
 log = logging.getLogger(__name__)
 
@@ -73,6 +73,12 @@ def _wait(kind: str) -> None:
         if delay > 0:
             time.sleep(delay)
         _last[kind] = time.monotonic()
+
+
+def _ask_name(name: str) -> str:
+    """The name to send to Scryfall: the front face, with 17lands' spaced ellipsis ("All Good Things . . .") written the
+    way Scryfall prints it ("All Good Things...")."""
+    return re.sub(r"\s*\.(?:\s*\.)+", lambda m: "." * m.group().count("."), front(name))
 
 
 def _url_of(card: dict) -> str | None:
@@ -131,7 +137,7 @@ def resolve_urls(set_code: str, names: list[str]) -> int:
                 left = [n for n in todo if n not in m]
                 for i in range(0, len(left), BATCH):
                     chunk = left[i:i + BATCH]
-                    ids = [dict(name=front(n), set=set_code.lower()) if with_set and n not in BASICS else dict(name=front(n))
+                    ids = [dict(name=_ask_name(n), set=set_code.lower()) if with_set and n not in BASICS else dict(name=_ask_name(n))
                            for n in chunk]
                     got, limited = _collection(ids)
                     if limited:
@@ -140,9 +146,9 @@ def resolve_urls(set_code: str, names: list[str]) -> int:
                     by_front = {}
                     for c in got:
                         for nm in [c.get("name", "")] + [f.get("name", "") for f in c.get("card_faces") or []]:
-                            by_front.setdefault(front(nm).casefold(), c)
+                            by_front.setdefault(fold(front(nm)), c)
                     for n in chunk:
-                        c = by_front.get(front(n).casefold())
+                        c = by_front.get(fold(front(n)))
                         url = _url_of(c) if c else None
                         if url:
                             m[n] = url

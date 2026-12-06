@@ -15,6 +15,7 @@ from sealed_lab.attribution import CREDIT_TEXT, credit_html
 from .datasets_ui import DatasetPanel
 from .deck_search_tab import DeckSearchTab
 from .draft_assistant_tab import DraftAssistantTab
+from .format_explorer import FormatExplorerTab
 from .my_events_tab import MyEventsTab
 from .pool_tab import PoolTab
 from .report_tab import ReportTab
@@ -95,7 +96,7 @@ class _ModeSwitch(QWidget):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setObjectName("modeSealed" if key == "sealed" else "modeDraft")
             b.setProperty("segment", "left" if i == 0 else "right")
-            b.setToolTip("Sealed or Draft: decides what the Report and the Deck Builder show. Sets and Deck Search do not change.")
+            b.setToolTip("Sealed or Draft: decides what the Report, the Deck Builder and the Format Explorer chart show. Sets and Deck Search do not change.")
             self.group.addButton(b)
             self.buttons[key] = b
             lay.addWidget(b)
@@ -148,7 +149,8 @@ class MainWindow(QMainWindow):
         self.deck_search_tab = DeckSearchTab(self.api)
         self.draft_assistant_tab = DraftAssistantTab(self.api)
         self.tabs.insertTab(self.tabs.indexOf(self.pool_tab) + 1, self.draft_assistant_tab, "Draft Assistant")   # live pick, pick list, colors so far
-        self.tabs.addTab(self.deck_search_tab, "Deck Search")      # real decks that played a card
+        self.format_explorer_tab = FormatExplorerTab(self.api, self.deck_search_tab)
+        self.tabs.addTab(self.format_explorer_tab, "Format Explorer")      # cards by color pair, and the Deck Search page (real decks that played a card)
         self.my_events_tab = MyEventsTab(self.api)
         self.tabs.addTab(self.my_events_tab, "My Events")          # your own Sealed and Draft events, from the Arena log
         self.mode_switch = _ModeSwitch(self.tabs.tabBar())
@@ -203,6 +205,7 @@ class MainWindow(QMainWindow):
         self.sets_tab.setsChanged.connect(self.pool_tab.refresh_sets)
         self.sets_tab.setsChanged.connect(self.report_tab.refresh_sets)
         self.sets_tab.setsChanged.connect(self.deck_search_tab.refresh_sets)
+        self.sets_tab.setsChanged.connect(self.format_explorer_tab.pair_page.refresh_sets)
         self.pool_tab.modeRequested.connect(self.set_mode)
         self.sets_tab.setsChanged.connect(self.draft_assistant_tab.refresh_sets)
         self.pool_tab.archetypeRequested.connect(self.show_archetype)
@@ -254,7 +257,7 @@ class MainWindow(QMainWindow):
         return self._mode
 
     def set_mode(self, mode: str, save: bool = True) -> None:
-        """Switch the window between Sealed and Draft: the Report and the Deck Builder follow it (Sets and Deck Search do not)."""
+        """Switch the window between Sealed and Draft: the Report, the Deck Builder and the Format Explorer's chart follow it (Sets and Deck Search do not)."""
         if mode not in MODES:
             mode = "sealed"
         self.mode_switch.set_mode(mode)
@@ -265,6 +268,7 @@ class MainWindow(QMainWindow):
         self._mode = mode
         self.pool_tab.set_mode(mode)
         self.report_tab.set_mode(mode)
+        self.format_explorer_tab.pair_page.set_mode(mode)      # (the Deck Search page does not follow it)
         self.modeChanged.emit(mode)
 
     # ------------------------------------------------------------------ new 17lands data
@@ -279,6 +283,7 @@ class MainWindow(QMainWindow):
         self.pool_tab.set_calculating(sets)
         self.report_tab.set_calculating(sets)
         self.deck_search_tab.set_calculating(sets)
+        self.format_explorer_tab.pair_page.set_calculating(sets)
         self.draft_assistant_tab.set_calculating(sets)
         self.datasets.set_locked_sets(sets)
 
@@ -288,9 +293,14 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.report_tab)
         self.report_tab.show_pair(code, fmt, pair)
 
+    def show_deck_search_tab(self) -> None:
+        """The Format Explorer tab, on its Deck Search page."""
+        self.tabs.setCurrentWidget(self.format_explorer_tab)
+        self.format_explorer_tab.show_deck_search()
+
     def show_similar_pools(self, code: str, pool: dict) -> None:
         """Pool trainer's "Find similar pools" button: switch to Deck Search in Similar pools mode for that pool."""
-        self.tabs.setCurrentWidget(self.deck_search_tab)
+        self.show_deck_search_tab()
         self.deck_search_tab.open_similar_for_pool(code, pool)
 
     def open_live_pick(self) -> None:
@@ -393,7 +403,7 @@ class MainWindow(QMainWindow):
         self.sets_tab.wait(8000)
         self.pool_tab.wait(8000)
         self.report_tab.wait(8000)
-        self.deck_search_tab.wait(8000)
+        self.format_explorer_tab.wait(8000)                 # (the Deck Search page's tasks too)
         self.my_events_tab.wait(8000)
         self.draft_assistant_tab.wait(8000)
         self.datasets.wait(8000)

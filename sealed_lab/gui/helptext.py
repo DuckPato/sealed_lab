@@ -555,3 +555,28 @@ def set_status_tip(state: str, detail: str = "") -> str:
         "untracked": "The app does not track this set yet: pick a folder with its 17lands files, or download them.",
     }
     return tip(state.capitalize() if state != "pending" else "Recalculation pending", texts.get(state, ""), detail)
+
+
+# Format Explorer > Cards by color pair
+PAIR_CARDS_HOW = (
+    "<p><b>Up and down:</b> how much better or worse the card did in this pair than the pair's average card, in win-rate points.  "
+    "The players' skill, play or draw and mulligans are taken out first, so a card is not praised for being played by strong players.</p>"
+    "<p><b>Left and right:</b> how this pair compares with the card's other pairs.  To the right, the card does better here than in "
+    "its other pairs.  To the left, it does better elsewhere.</p>"
+    "<p><b>The four zones:</b> top right is a <b>pair specialist</b> (good, and better here than elsewhere); top left is <b>good "
+    "everywhere</b>; bottom right is <b>best here, but below average</b>; bottom left is <b>better elsewhere</b>.</p>"
+    "<p><b>Small samples:</b> a card with few games is pulled toward 0 on both axes, so it cannot reach a corner by luck.  "
+    "A big card has many games; a small one has few.</p>"
+    "<p><b>Dashed amber outline:</b> the card is a splash here (outside the pair's colors).</p>"
+    "<p>{note}</p>")
+
+PAIR_CARDS_TIP = tip(
+    "Cards by color pair",
+    "<b>What:</b> each card of the set as a picture, placed by how it did in the chosen two-color pair: up is better than the pair's "
+    "average card, right is better here than in the card's other pairs.  A card counts in a game when it was in the opening hand or drawn.",
+    "<b>Read:</b> it describes 17Lands games.  The model, the Deck Builder and the pick advice do not use it.")
+
+FORMAT_EXPLORER_TIP = tip(
+    "Format Explorer",
+    "Two pages.  <b>Cards by color pair</b> shows how each card does in each two-color pair.  <b>Deck Search</b> finds real 17Lands "
+    "decks that played a card.")

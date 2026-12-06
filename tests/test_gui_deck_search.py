@@ -70,7 +70,7 @@ def win(qapp, tmp_path, calls):
     fake_api.fake_data_dir = str(tmp_path)
     w = MainWindow(fake_api, auto_refresh=True, auto_check=False)
     w.show()
-    w.tabs.setCurrentWidget(w.deck_search_tab)
+    w.show_deck_search_tab()
     t = w.deck_search_tab
     wait_until(lambda: t.set_combo.count() >= 1 and t._meta_ok() and not t.task.running, what="names loaded")
     yield w
@@ -93,7 +93,7 @@ def search(t, card: str = "Dawn Knight") -> None:
 
 def test_tab_exists_and_set_combo(win):
     t = win.deck_search_tab
-    assert win.tabs.tabText(win.tabs.indexOf(t)) == "Deck Search"
+    assert win.tabs.tabText(win.tabs.indexOf(win.format_explorer_tab)) == "Format Explorer"
     assert [t.set_combo.itemText(i) for i in range(t.set_combo.count())] == ["TST"]       # only sets with a corpus
     t.refresh_sets([])
     assert t.set_combo.count() == 0 and "Calculate a set" in t.message.text()

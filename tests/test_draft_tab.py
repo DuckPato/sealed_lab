@@ -434,7 +434,7 @@ def test_draft_tab_and_main_window_gui(tmp_path, monkeypatch):
     try:
         # 1. The pick list lives in the Draft Assistant tab (Limited Lab), between Deck Builder and Deck Search
         assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
-            "Sets", "Report", "Deck Builder", "Draft Assistant", "Deck Search", "My Events"]
+            "Sets", "Report", "Deck Builder", "Draft Assistant", "Format Explorer", "My Events"]
         da = win.draft_assistant_tab
         assert win.tabs.widget(3) is da
 

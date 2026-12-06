@@ -409,7 +409,7 @@ def test_live_pick_panel_gui_offscreen():
     win = MainWindow(fake_api, auto_refresh=False, auto_check=False)
     try:
         assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
-            "Sets", "Report", "Deck Builder", "Draft Assistant", "Deck Search", "My Events"]
+            "Sets", "Report", "Deck Builder", "Draft Assistant", "Format Explorer", "My Events"]
         win.open_live_pick()
         assert win.tabs.currentWidget() is win.draft_assistant_tab
         assert win.draft_assistant_tab.tabs.currentWidget() is win.draft_assistant_tab.live_panel

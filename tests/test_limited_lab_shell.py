@@ -125,9 +125,9 @@ def test_title_and_tab_order(make_win):
     win = make_win()
     assert win.windowTitle() == "Limited Lab"
     assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
-        "Sets", "Report", "Deck Builder", "Draft Assistant", "Deck Search", "My Events"]
+        "Sets", "Report", "Deck Builder", "Draft Assistant", "Format Explorer", "My Events"]
     assert win.tabs.widget(1) is win.report_tab and win.tabs.widget(2) is win.pool_tab
-    assert win.tabs.widget(3) is win.draft_assistant_tab and win.tabs.widget(4) is win.deck_search_tab
+    assert win.tabs.widget(3) is win.draft_assistant_tab and win.tabs.widget(4) is win.format_explorer_tab
     assert win.tabs.widget(5) is win.my_events_tab
 
 
@@ -333,7 +333,7 @@ def test_report_of_a_provisional_set_in_both_modes(make_win):
 
 def search_ready(win: MainWindow):
     t = win.deck_search_tab
-    win.tabs.setCurrentWidget(t)
+    win.show_deck_search_tab()
     wait_until(lambda: t.set_combo.count() >= 1 and t._meta_ok() and not t.task.running and bool(t._format_boxes), what="names loaded")
     return t
 
