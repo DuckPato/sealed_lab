@@ -12,6 +12,9 @@ For one set and format, from the corpus games of decks with exactly two main col
   - y = the shrunk effect in the pair ("vs the pair's average"); x = the shrunk effect minus the card's games-weighted mean shrunk
     effect over the pairs whose colors it fits ("vs the card's own average": positive = better here than elsewhere).
   - A card outside the pair's colors is a splash there (its row is kept apart from the pair's baseline).
+  - Spread ("how specialized"): over the pairs whose colors the card fits (at least TAU_MIN_GAMES games each; fewer let luck top the list), the spread of its
+    real effects with the luck taken out (DerSimonian-Laird: the scatter of the raw effects beyond what their standard errors
+    explain).  0 = it does the same in every pair; a card that fits one pair only (gold) has none.
 
 The builder, the model and the pick advice do not use these figures.  Cached per set and format in
 `sets/<SET>/cache/pair_cards_<fmt>.json`, keyed on the corpus build time.
@@ -32,7 +35,7 @@ from sealed_lab import config
 
 log = logging.getLogger(__name__)
 
-VERSION = 2
+VERSION = 3
 FORMATS = ("draft", "bo1", "bo3")
 PAIRS = ("WU", "WB", "WR", "WG", "UB", "UR", "UG", "BR", "BG", "RG")
 MIN_ROW_GAMES = 30            # card x pair rows with fewer in-hand games are left out of the file
@@ -114,6 +117,15 @@ def _tau2(d: np.ndarray, se2: np.ndarray) -> float:
     return max(TAU_FLOOR ** 2, float(np.var(d, ddof=1)) - float(np.mean(se2)))
 
 
+def card_spread(d: np.ndarray, se2: np.ndarray) -> float:
+    """Between-pair variance of one card's real effects (DerSimonian-Laird; 0 when the scatter is all luck).  Needs 2+ pairs."""
+    w = 1.0 / se2
+    mean = float(np.sum(w * d) / np.sum(w))
+    q = float(np.sum(w * (d - mean) ** 2))
+    c = float(np.sum(w) - np.sum(w ** 2) / np.sum(w))
+    return max(0.0, (q - (d.size - 1)) / c) if c > 0 else 0.0
+
+
 def _unavailable(sc: str, fmt: str, reason: str) -> dict:
     return dict(version=VERSION, available=False, set_code=sc, fmt=fmt, reason=reason, note=NOTE, pairs=[], cards=[])
 
@@ -163,6 +175,13 @@ def _summarise(h: pl.DataFrame, pair_games: pl.DataFrame, meta: pl.DataFrame, fm
             eff=round(PP * r["ds"], 2), eff_raw=round(PP * r["d"], 2), se=round(PP * math.sqrt(r["se2"]), 2),
             x=None if x is None else round(x, 2)))
     home_of = {int(r["card_id"]): r for r in home.iter_rows(named=True)}
+    spread: dict[int, tuple[float | None, int]] = {}
+    for g in rows.filter(~pl.col("splash") & (pl.col("n") >= TAU_MIN_GAMES)).partition_by("card_id"):
+        k = g.height
+        sp = PP * math.sqrt(card_spread(g["d"].to_numpy(), g["se2"].to_numpy())) if k >= 2 else None
+        spread[int(g["card_id"][0])] = (None if sp is None else round(sp, 2), k)
+    known = sorted(v for v, _ in spread.values() if v is not None)
+    q = (lambda f: known[min(len(known) - 1, int(f * len(known)))] if known else None)
     out_cards = []
     for r in meta.filter(pl.col("card_id").is_in(list(by_card))).sort("name").iter_rows(named=True):
         cid = int(r["card_id"])
@@ -170,7 +189,8 @@ def _summarise(h: pl.DataFrame, pair_games: pl.DataFrame, meta: pl.DataFrame, fm
         out_cards.append(dict(
             card_id=cid, name=r["name"], rarity=(r["rarity"] or "").lower(), colors=r["colors"],
             n_all=int(hm["n_all"]) if hm else 0, wr_all=round(PP * hm["wr_all"], 2) if hm else None,
-            eff_avg=round(PP * hm["eff_avg"], 2) if hm else None, rows=by_card[cid]))
+            eff_avg=round(PP * hm["eff_avg"], 2) if hm else None,
+            spread=spread.get(cid, (None, 0))[0], spread_pairs=spread.get(cid, (None, 0))[1], rows=by_card[cid]))
     pg = {r["pair"]: r for r in pair_games.iter_rows(named=True)}
     out_pairs = []
     for r in base.iter_rows(named=True):
@@ -180,7 +200,8 @@ def _summarise(h: pl.DataFrame, pair_games: pl.DataFrame, meta: pl.DataFrame, fm
     return dict(version=VERSION, available=True, set_code=set_code, fmt=fmt, source=source,
                 measure="in hand" if source == "games" else "in deck", note=NOTE if source == "games" else NOTE_PICKS,
                 n_games=int(n_games), tau=round(PP * math.sqrt(tau2), 2), thin=bool(tau2 < (THIN_TAU if source == "games" else THIN_TAU_DECK) ** 2),
-                min_row_games=MIN_ROW_GAMES, pairs=out_pairs, cards=out_cards)
+                min_row_games=MIN_ROW_GAMES, spread_q=dict(q50=q(0.5), q75=q(0.75), q90=q(0.9)) if known else None,
+                pairs=out_pairs, cards=out_cards)
 
 
 def _meta(cards: pl.DataFrame) -> pl.DataFrame:

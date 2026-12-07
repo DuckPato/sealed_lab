@@ -141,3 +141,23 @@ def test_a_pick_set_has_draft_only(home, monkeypatch):
     assert not s["available"] and "Choose Draft" in s["reason"]
     monkeypatch.setattr(provisional, "is_provisional", lambda sc: False)
     assert not PC.pair_cards("PRV", "draft", refresh=True)["available"]
+
+
+def test_spread_takes_the_luck_out():
+    import numpy as np
+    from sealed_lab.pair_cards import card_spread
+
+    se2 = np.full(4, 0.02 ** 2)
+    assert card_spread(np.array([0.01, -0.01, 0.0, 0.005]), se2) == 0.0          # scatter within luck
+    assert card_spread(np.array([0.10, -0.10, 0.08, -0.08]), se2) > 0.05 ** 2     # real differences
+
+
+def test_spread_text_says_what_it_can():
+    from sealed_lab.gui.format_explorer import spread_text
+
+    q = dict(q50=0.3, q75=0.9, q90=1.8)
+    assert "fits one pair only" in spread_text(dict(spread=None, spread_pairs=1, colors="WB"), q)
+    assert "too few games" in spread_text(dict(spread=None, spread_pairs=1, colors="W"), q)
+    assert "no clear difference" in spread_text(dict(spread=0.0, spread_pairs=4, colors="W"), q)
+    assert "most specialized" in spread_text(dict(spread=2.5, spread_pairs=4, colors="W"), q)
+    assert "2.5 pts" in spread_text(dict(spread=2.5, spread_pairs=4, colors="W"), q)

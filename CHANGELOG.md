@@ -3,6 +3,15 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.7 (2026-12-07)
+
+- **Compare cards on the Cards by color pair chart:** Ctrl+click up to 4 cards. Each gets a numbered colored ring on the chart
+  and stays marked when you change pair or format. A "Comparing" table in the side panel shows each card's win rate against
+  each pair's decks (the best one underlined) and how specialized each card is. "Clear" ends the comparison.
+- **How specialized:** the card panel says how much the card's effect differs between the pairs it fits, with the luck taken
+  out (only pairs with 300+ games count), and whether that is more than most cards of the set. Gold cards say "fits one pair
+  only". It describes the data; the pick advice does not use it.
+
 ## 0.2.6 (2026-12-06)
 
 - **New Format Explorer tab:** Deck Search moved here, beside a new page, **Cards by color pair**. It shows how each card does

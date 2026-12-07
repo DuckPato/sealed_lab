@@ -184,6 +184,7 @@ def test_hover_and_click_fill_the_side_panel(win):
     assert p.panel_name.text() == card["name"]
     assert f"{row['n']:,} games" in p.panel_here.text() and p.pair() in p.panel_here.text() and "Skill-adjusted" in p.panel_here.text()
     assert "Across its pairs" in p.panel_all.text() and "decks win" in p.panel_pair_line.text()
+    assert "How specialized" in p.panel_all.text()
     assert p.panel_table.rowCount() == len(card["rows"]) and p.find_btn.isEnabled()
     effs = [float(p.panel_table.item(i, 2).text().replace("\u2212", "-")) for i in range(p.panel_table.rowCount())]
     assert effs == sorted(effs, reverse=True)
@@ -241,6 +242,41 @@ def test_a_pinned_card_stays_pinned_when_the_pair_changes(win):
     p.chart.clicked.emit(None)
     p.pair_buttons[other].click()
     assert p._pinned is None
+
+
+def test_ctrl_click_compares_cards_across_pairs(win):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    p = page(win)
+    p.min_games.setValue(30)
+    p.pair_buttons["WU"].click()
+    assert p.cmp_hint.isVisibleTo(p) and not p.cmp_box.isVisibleTo(p)
+    pts = list(p.chart.points)[:5]
+    # a real Ctrl+click on the first card
+    first = pts[0]
+    pos = p.chart.mapFromScene(first.scenePos())
+    QTest.mouseClick(p.chart.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, QPoint(pos.x(), pos.y()))
+    assert p._compare == [first.info["key"][0]] and p._pinned is None
+    for it in pts[1:]:
+        p.chart.compareToggled.emit(it.info)
+    assert len(p._compare) == 4 and "Up to 4" in p.cmp_hint.text()           # the fifth is refused
+    assert p.cmp_box.isVisibleTo(p) and p.cmp_table.columnCount() == 5
+    marked = sorted(it.compare for it in p.chart.points if it.compare is not None)
+    assert marked == [0, 1, 2, 3]
+    names = p.cmp_names.text()
+    assert all(c["name"].replace("&", "&amp;")[:10] in names for c in p.compared())
+    assert p.cmp_table.item(p.cmp_table.rowCount() - 1, 0).text() == "Spec."
+    # kept across pairs
+    other = next(k for k, b in p.pair_buttons.items() if b.isEnabled() and k != "WU")
+    p.pair_buttons[other].click()
+    assert len(p._compare) == 4 and p.cmp_box.isVisibleTo(p)
+    # Ctrl+click again takes one out; Clear empties
+    p.chart.compareToggled.emit(next(it.info for it in p.chart.points if it.compare == 0) if any(it.compare == 0 for it in p.chart.points)
+                                else dict(key=(p._compare[0], other)))
+    assert len(p._compare) == 3
+    p.cmp_clear.click()
+    assert p._compare == [] and not p.cmp_box.isVisibleTo(p) and all(it.compare is None for it in p.chart.points)
 
 
 def test_find_decks_with_this_card_opens_deck_search_for_the_pair(win):

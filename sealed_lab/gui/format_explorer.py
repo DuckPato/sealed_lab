@@ -34,6 +34,9 @@ W_MIN, W_MAX = 22, 48
 MINUS = "−"
 ZONES = (("specialist", "Pair specialist", "good"), ("everywhere", "Good everywhere", "accent"),
          ("best_here", "Best here, below average", "warn"), ("elsewhere", "Better elsewhere", "bad"))
+COMPARE_MAX = 4
+COMPARE_COLORS = ("#f08c00", "#1c7ed6", "#e64980", "#2f9e44")   # badge colors of the compared cards, in order
+COMPARE_HINT = "Ctrl+click cards to compare them (up to 4); they stay when you change the pair."
 THIN_TEXT = "Too few games in this format to tell the cards apart: most cards sit near 0."
 PICKS_TEXT = ("<b>{sc}: from 17Lands pick files.</b>  Its game files are not out yet, so these numbers come from {games:,} Premier Draft "
               "games, with each deck rebuilt from its picks.  A card counts when it is in the deck (not when it was drawn), so the "
@@ -55,6 +58,29 @@ def signed(v: float | None, digits: int = 1) -> str:
 
 def pct(v: float | None, digits: int = 1) -> str:
     return "-" if v is None else f"{v:.{digits}f}%"
+
+
+SPREAD_TIP = ("How specialized: how much the card's skill-adjusted effect differs between the pairs it fits, with the luck "
+              "taken out (only pairs with 300+ games).  0 = no clear difference.  It describes the data; the pick advice does not use "
+              "it (ranking versatile cards first was tested and made worse decks).")
+
+
+def spread_text(card: dict, q: dict | None) -> str:
+    """The side panel's "How specialized" line."""
+    sp, k = card.get("spread"), int(card.get("spread_pairs") or 0)
+    if sp is None:
+        return ("How specialized: <i>too few games outside one pair to tell</i>" if k <= 1 and len(set(card.get("colors") or "")) < 2
+                else "How specialized: <i>fits one pair only</i>" if k <= 1 else "How specialized: <i>too few games to tell</i>")
+    q = q or {}
+    if sp <= 0:
+        word = "no clear difference between its pairs"
+    elif q.get("q90") is not None and sp >= q["q90"]:
+        word = "among the most specialized in the set"
+    elif q.get("q75") is not None and sp >= q["q75"]:
+        word = "more specialized than most"
+    else:
+        word = "a little"
+    return f"How specialized: <b>{sp:.1f} pts</b> over {k} pairs ({word})"
 
 
 def zone_of(x: float, y: float) -> str:
@@ -114,11 +140,13 @@ class PointItem(QGraphicsItem):
         self.h = int(round(w * CARD_ASPECT))
         self.hover = False
         self.pinned = False
+        self.compare: int | None = None        # 0-based place in the comparison, None when not compared
         self.base_z = 1000.0 - w
         self.setZValue(self.base_z)
 
     def boundingRect(self) -> QRectF:
-        return QRectF(-self.w / 2 - 3, -self.h / 2 - 3, self.w + 6, self.h + 6)
+        m = 12                                 # room for the comparison badge
+        return QRectF(-self.w / 2 - m, -self.h / 2 - m, self.w + 2 * m, self.h + 2 * m)
 
     def shape(self):
         from PySide6.QtGui import QPainterPath
@@ -149,6 +177,21 @@ class PointItem(QGraphicsItem):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(sem["accent"], 2.6 if self.pinned else 1.8))
             p.drawRoundedRect(r.adjusted(-2, -2, 2, 2), rad, rad)
+        if self.compare is not None:
+            c = QColor(COMPARE_COLORS[self.compare % len(COMPARE_COLORS)])
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(c, 3.0))
+            p.drawRoundedRect(r.adjusted(-3, -3, 3, 3), rad, rad)
+            d = max(14.0, min(20.0, self.w * 0.34))
+            badge = QRectF(r.left() - d / 3, r.top() - d / 3, d, d)
+            p.setBrush(c)
+            p.setPen(QPen(QColor("white"), 1.4))
+            p.drawEllipse(badge)
+            f = p.font()
+            f.setBold(True)
+            f.setPixelSize(int(d * 0.62))
+            p.setFont(f)
+            p.drawText(badge, int(Qt.AlignmentFlag.AlignCenter), str(self.compare + 1))
 
 
 class PairChart(QGraphicsView):
@@ -156,6 +199,7 @@ class PairChart(QGraphicsView):
 
     hovered = Signal(object)            # info of the card under the pointer (None: none)
     clicked = Signal(object)            # info of the clicked card (None: empty space)
+    compareToggled = Signal(object)     # info of a Ctrl+clicked card
 
     MARGIN_L, MARGIN_B, MARGIN_T, MARGIN_R = 58, 50, 8, 10
 
@@ -168,6 +212,7 @@ class PairChart(QGraphicsView):
         self.points: list[PointItem] = []
         self._hover: PointItem | None = None
         self._pinned_key: Any = None
+        self._compare: dict[int, int] = {}      # card_id -> place in the comparison
         self.setScene(QGraphicsScene(self))
         self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -342,6 +387,10 @@ class PairChart(QGraphicsView):
             it = PointItem(self, info, info["w"])
             it.setPos(self.to_scene(info["row"]["x"], info["row"]["eff"]))
             it.pinned = info["key"] == self._pinned_key
+            it.compare = self._compare.get(info["key"][0])
+            if it.compare is not None:
+                it.base_z += 5000.0
+                it.setZValue(it.base_z)
             sc.addItem(it)
             self.points.append(it)
 
@@ -381,6 +430,16 @@ class PairChart(QGraphicsView):
             it.pinned = it.info["key"] == key
             it.update()
 
+    def set_compare(self, places: dict[int, int]) -> None:
+        """`places`: card_id -> 0-based place of the compared cards."""
+        self._compare = dict(places)
+        for it in self.points:                  # in place: the card under the pointer stays highlighted
+            it.compare = self._compare.get(it.info["key"][0])
+            it.base_z = 1000.0 - it.w + (5000.0 if it.compare is not None else 0.0)
+            if not it.hover:
+                it.setZValue(it.base_z)
+            it.update()
+
     def mouseMoveEvent(self, event) -> None:
         self.set_hover(self.point_at(event.position().toPoint()))
         super().mouseMoveEvent(event)
@@ -392,7 +451,10 @@ class PairChart(QGraphicsView):
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             it = self.point_at(event.position().toPoint())
-            self.clicked.emit(it.info if it is not None else None)
+            if it is not None and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.compareToggled.emit(it.info)
+            else:
+                self.clicked.emit(it.info if it is not None else None)
         super().mousePressEvent(event)
 
     def keyPressEvent(self, event) -> None:
@@ -402,7 +464,10 @@ class PairChart(QGraphicsView):
             self.clicked.emit(None)
             return
         if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self._hover is not None:
-            self.clicked.emit(self._hover.info)
+            if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.compareToggled.emit(self._hover.info)
+            else:
+                self.clicked.emit(self._hover.info)
             return
         dirs = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
         if k in dirs and self.points:
@@ -443,6 +508,8 @@ class PairCardsPage(QWidget):
         self._pinned: Any = None                    # key of the pinned card
         self._pin_info: dict | None = None              # panel info of a pinned card that has no point in this pair
         self._pin_card: tuple[str, int] | None = None   # (set, card_id) of the pinned card: kept when the pair or format changes
+        self._compare: list[int] = []               # card_ids of the compared cards, in order
+        self._compare_set: str = ""                 # their set: a different set clears them
         self._shown: dict | None = None             # info of the card in the side panel
         self.shown: list[dict] = []                 # the rows on the chart
         self.zone_counts: dict[str, int] = {z[0]: 0 for z in ZONES}
@@ -573,6 +640,7 @@ class PairCardsPage(QWidget):
         self.chart = PairChart(self.store)
         self.chart.hovered.connect(self._on_hover)
         self.chart.clicked.connect(self._on_click)
+        self.chart.compareToggled.connect(self.toggle_compare)
         self.message = empty_state("")
         self.stack = QStackedWidget()
         self.stack.addWidget(self.chart)
@@ -662,12 +730,155 @@ class PairCardsPage(QWidget):
         self.find_btn.setObjectName("primary")
         self.find_btn.setToolTip("Open Deck Search for this card, in decks whose main colors are exactly this pair")
         self.find_btn.clicked.connect(self._on_find)
+        lay.addWidget(self._build_compare())
         for w in (self.panel_image, self.panel_name, self.panel_sub, self.panel_pair_line, self.panel_here, self.panel_all,
                   self.panel_table, self.find_btn):
             lay.addWidget(w)
         lay.addStretch(1)
         self.panel_scroll.setWidget(inner)
         return self.panel_scroll
+
+    def _build_compare(self) -> QWidget:
+        self.cmp_box = QFrame()
+        self.cmp_box.setObjectName("compareBox")
+        self.cmp_box.setFrameShape(QFrame.Shape.StyledPanel)
+        lay = QVBoxLayout(self.cmp_box)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(4)
+        top = QHBoxLayout()
+        title = QLabel("<b>Comparing</b>")
+        top.addWidget(title)
+        top.addStretch(1)
+        self.cmp_clear = QPushButton("Clear")
+        self.cmp_clear.setToolTip("Stop comparing these cards")
+        self.cmp_clear.clicked.connect(self.clear_compare)
+        top.addWidget(self.cmp_clear)
+        lay.addLayout(top)
+        self.cmp_names = QLabel("")
+        self.cmp_names.setTextFormat(Qt.TextFormat.RichText)
+        self.cmp_names.setWordWrap(True)
+        lay.addWidget(self.cmp_names)
+        self.cmp_table = QTableWidget(0, 1)
+        self.cmp_table.verticalHeader().setVisible(False)
+        self.cmp_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.cmp_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.cmp_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.cmp_table.setShowGrid(False)
+        self.cmp_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.cmp_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        hh = self.cmp_table.horizontalHeader()
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        hh.setMinimumSectionSize(30)
+        lay.addWidget(self.cmp_table)
+        self.cmp_note = muted(QLabel("Win rate vs the pair's decks (pts); hover a number for the chart's x and y."))
+        self.cmp_note.setWordWrap(True)
+        lay.addWidget(self.cmp_note)
+        self.cmp_hint = muted(QLabel(COMPARE_HINT))
+        self.cmp_hint.setWordWrap(True)
+        self.cmp_box.setVisible(False)
+        outer = QWidget()
+        ol = QVBoxLayout(outer)
+        ol.setContentsMargins(0, 0, 0, 0)
+        ol.setSpacing(4)
+        ol.addWidget(self.cmp_box)
+        ol.addWidget(self.cmp_hint)
+        return outer
+
+    # ---------------------------------------------------------------- comparison
+    def compared(self) -> list[dict]:
+        """The compared cards found in the answer on screen, in order (a card the format has no row for is left out)."""
+        cards = {c["card_id"]: c for c in (self.data or {}).get("cards", [])}
+        return [cards[cid] for cid in self._compare if cid in cards]
+
+    def toggle_compare(self, info: object) -> None:
+        cid = int(info["key"][0])                           # type: ignore[index]
+        sc = (self.data or {}).get("set_code", self.set_code())
+        if sc != self._compare_set:
+            self._compare, self._compare_set = [], sc
+        if cid in self._compare:
+            self._compare.remove(cid)
+        elif len(self._compare) < COMPARE_MAX:
+            self._compare.append(cid)
+        else:
+            self.cmp_hint.setText(f"Up to {COMPARE_MAX} cards: Ctrl+click one of them to take it out.")
+            self.cmp_hint.setVisible(True)
+            return
+        self._update_compare()
+
+    def clear_compare(self) -> None:
+        self._compare = []
+        self._update_compare()
+
+    def _update_compare(self) -> None:
+        data = self.data or {}
+        if self._compare and data.get("set_code", self.set_code()) != self._compare_set:
+            self._compare = []
+        cards = self.compared()
+        places = {c["card_id"]: i for i, c in enumerate(cards)}
+        self.chart.set_compare(places)
+        self.cmp_hint.setText(COMPARE_HINT)
+        self.cmp_hint.setVisible(not cards)
+        self.cmp_box.setVisible(bool(cards))
+        if not cards:
+            return
+        pair = self.pair()
+        deck_wr = {p["key"]: p.get("wr") for p in data.get("pairs", [])}
+        on_chart = {r["key"][0] for r in self.shown}
+        names = []
+        for i, c in enumerate(cards):
+            col = COMPARE_COLORS[i % len(COMPARE_COLORS)]
+            off = "" if c["card_id"] in on_chart else f" <i>(not on the {pair} chart)</i>"
+            names.append(f"<span style='color:{col}'>&#9679;</span> <b>{i + 1}</b> {escape(c['name'])}{off}")
+        self.cmp_names.setText("<br>".join(names))
+        rows_of = [{r["pair"]: r for r in c.get("rows", []) if not r.get("splash")} for c in cards]
+        pairs = [p for p in PAIRS if any(p in ro for ro in rows_of)]
+        t = self.cmp_table
+        t.clear()
+        t.setColumnCount(1 + len(cards))
+        t.setHorizontalHeaderLabels(["Pair"] + [str(i + 1) for i in range(len(cards))])
+        for i, c in enumerate(cards):
+            t.horizontalHeaderItem(i + 1).setToolTip(c["name"])
+            t.horizontalHeaderItem(i + 1).setForeground(QColor(COMPARE_COLORS[i % len(COMPARE_COLORS)]))
+        t.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        sem = semantic()
+        t.setRowCount(len(pairs) + 1)
+        for ri, p in enumerate(pairs):
+            vals = []
+            for ro in rows_of:
+                r = ro.get(p)
+                up = None if r is None or deck_wr.get(p) is None else r["wr"] - deck_wr[p]
+                vals.append((r, up))
+            best = max((up for _, up in vals if up is not None), default=None)
+            items = [QTableWidgetItem(p)]
+            for r, up in vals:
+                it = QTableWidgetItem("—" if r is None else signed(up))
+                it.setTextAlignment(Qt.AlignmentFlag.AlignRight)
+                if r is not None:
+                    it.setForeground(sem["good"] if up and up > 0 else sem["bad"] if up and up < 0 else QBrush())
+                    it.setToolTip(f"{r['n']:,} games · chart: x {signed(r.get('x'))}, y {signed(r['eff'])} (skill-adjusted)")
+                    if best is not None and up == best and len([v for _, v in vals if v is not None]) > 1:
+                        f = it.font()
+                        f.setUnderline(True)
+                        it.setFont(f)
+                items.append(it)
+            for j, it in enumerate(items):
+                if p == pair:
+                    f = it.font()
+                    f.setBold(True)
+                    it.setFont(f)
+                t.setItem(ri, j, it)
+        last = len(pairs)
+        head = QTableWidgetItem("Spec.")
+        head.setToolTip(SPREAD_TIP)
+        t.setItem(last, 0, head)
+        for j, c in enumerate(cards):
+            sp = c.get("spread")
+            it = QTableWidgetItem("—" if sp is None else f"{sp:.1f}")
+            it.setTextAlignment(Qt.AlignmentFlag.AlignRight)
+            it.setToolTip(spread_text(c, data.get("spread_q")).replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", ""))
+            t.setItem(last, j + 1, it)
+        t.resizeRowsToContents()
+        t.setFixedHeight(t.horizontalHeader().height() + sum(t.rowHeight(i) for i in range(t.rowCount())) + 4)
 
     # ---------------------------------------------------------------- state
     findDecksRequested = Signal(str, str, str, str)       # set, card name, pair, format
@@ -914,8 +1125,10 @@ class PairCardsPage(QWidget):
             self._pin_card = None
         self._pinned = (pin_card["card_id"], pair) if pin_card is not None and (pin_card["card_id"], pair) in keys else None
         self.stack.setCurrentWidget(self.chart)
+        self.chart._compare = {c["card_id"]: i for i, c in enumerate(self.compared())} if sc == self._compare_set else {}
         self.chart.set_rows(sc, pair, rows)
         self.chart.set_pinned(self._pinned)
+        self._update_compare()
         info = next((r for r in rows if r["key"] == self._pinned), None)
         if info is not None:
             self._show_card(info)
@@ -1010,7 +1223,9 @@ class PairCardsPage(QWidget):
                 f"In {pair}{' (splash)' if row.get('splash') else ''}: <b>{pct(row['wr'])}</b> {self.measure()} ({row['n']:,} games), "
                 f"<b style='color:{tone(up).name()}'>{signed(up)} pts</b> vs {pair} decks. "
                 f"Skill-adjusted: <b style='color:{tone(row['eff']).name()}'>{signed(row['eff'])}</b> (the chart's height)")
-        self.panel_all.setText(f"Across its pairs: <b>{pct(card.get('wr_all'))}</b> ({int(card.get('n_all', 0)):,} games)")
+        self.panel_all.setText(f"Across its pairs: <b>{pct(card.get('wr_all'))}</b> ({int(card.get('n_all', 0)):,} games)<br>"
+                               + spread_text(card, data.get("spread_q")))
+        self.panel_all.setToolTip(SPREAD_TIP)
         rows = sorted(card.get("rows", []), key=lambda r: (lift(r) is not None, lift(r) or 0.0), reverse=True)
         t = self.panel_table
         t.setVisible(True)
