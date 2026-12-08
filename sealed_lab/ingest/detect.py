@@ -11,7 +11,7 @@ import os
 import tarfile
 from pathlib import Path
 
-from sealed_lab.config import FILE_NAME_RE, event_format, valid_set_code
+from sealed_lab.config import FILE_NAME_RE, canonical_event, event_format, is_combined_event, valid_set_code
 from sealed_lab.types import FileInfo
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,25 @@ def normalize_header(header: list[str]) -> list[str]:
     """Rename old column names to the current ones (only when the current name is absent)."""
     hset = set(header)
     return [HEADER_ALIASES[h] if h in HEADER_ALIASES and HEADER_ALIASES[h] not in hset else h for h in header]
+
+
+def read_csv_block(header: list[str], buf: bytes, columns: list[str], schema_overrides: dict | None = None,
+                   **kw) -> "pl.DataFrame":
+    """Polars `read_csv` of a block of data rows (no header line) whose columns are `header` (names as `csv.reader` parsed
+    them), keeping `columns`.  Polars does not unescape a quoted header field (`"Dr. Leonard ""Bones"" McCoy"` stays with its
+    doubled quotes), so the block is read under positional names c0, c1, ... and renamed back: any card name works."""
+    import io
+
+    import polars as pl
+
+    pos: dict[str, int] = {}
+    for i, h in enumerate(header):
+        pos.setdefault(h, i)
+    alias = {c: f"c{pos[c]}" for c in columns}
+    line = (",".join(f"c{i}" for i in range(len(header))) + "\n").encode("ascii")
+    ov = {alias[c]: t for c, t in (schema_overrides or {}).items() if c in alias}
+    df = pl.read_csv(io.BytesIO(line + buf), columns=[alias[c] for c in columns], schema_overrides=ov, **kw)
+    return df.rename({alias[c]: c for c in columns})
 
 
 def csv_stream(raw):
@@ -226,6 +245,9 @@ def detect_file(path: str | Path) -> FileInfo:
         set_code = _cards_single_set(p)
         if set_code is None:
             notes.append("card list covers several sets (or none): shared by all sets")
+    if kind in ("game", "draft", "replay") and is_combined_event(event):
+        notes.append(f"17Lands combined file: filed under {canonical_event(event)}")
+        event = canonical_event(event)
     fmt = event_format(event) if kind in ("game", "draft", "replay") and event else None
     return FileInfo(str(p), kind, set_code, event, fmt, size, fp, note="; ".join(notes))
 

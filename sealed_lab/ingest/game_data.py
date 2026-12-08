@@ -22,8 +22,8 @@ from typing import Callable
 import numpy as np
 import polars as pl
 
-from sealed_lab.config import BASICS, event_format
-from sealed_lab.ingest.detect import csv_stream, normalize_header, open_binary
+from sealed_lab.config import BASICS, combined_keeps, event_format, is_combined_file
+from sealed_lab.ingest.detect import csv_stream, normalize_header, open_binary, read_csv_block
 from sealed_lab.types import Cancelled
 
 log = logging.getLogger(__name__)
@@ -112,7 +112,6 @@ def process_game_file(
     try:
         stream = csv_stream(raw)
         header = normalize_header(read_header(stream))
-        header_line = (",".join(_q(h) for h in header) + "\n").encode("utf-8")
 
         hset = set(header)
         deck_cols = [h for h in header if h.startswith("deck_")]
@@ -140,6 +139,10 @@ def process_game_file(
         ev = event or ""
         file_tag = int(fingerprint[:6], 16)
         fmt = event_format(ev) if ev else None
+        # a 17Lands Combined file mixes events: each row keeps its own (`event_type`), and rows of the other Sealed events are set
+        # aside (config.combined_keeps)
+        combined = bool(ev) and is_combined_file(path) and "event_type" in hset
+        aside: dict[str, int] = {}
 
         games_parts: list[pl.DataFrame] = []
         deck_h_parts: list[np.ndarray] = []
@@ -179,12 +182,11 @@ def process_game_file(
             if progress:
                 progress(min(raw.tell() / size, 0.999))
             try:
-                df = pl.read_csv(io.BytesIO(header_line + buf), columns=select, schema_overrides=overrides,
-                                 infer_schema_length=0)
+                df = read_csv_block(header, buf, select, overrides, infer_schema_length=0)
             except pl.exceptions.ComputeError:
                 # some files write card counts as "0.0" / "1.0" (EOE): read this block's counts as floats and round
-                df = pl.read_csv(io.BytesIO(header_line + buf), columns=select, infer_schema_length=0,
-                                 schema_overrides={c: (pl.Float32 if t == pl.Int16 else t) for c, t in overrides.items()})
+                df = read_csv_block(header, buf, select, {c: (pl.Float32 if t == pl.Int16 else t) for c, t in overrides.items()},
+                                    infer_schema_length=0)
                 df = df.with_columns(pl.col(c).round(0).cast(pl.Int16, strict=False) for c, t in overrides.items() if t == pl.Int16)
             n0 = df.height
             if n0 == 0:
@@ -225,7 +227,8 @@ def process_game_file(
             g = df.select(
                 pl.Series("game_key", gk),
                 pl.lit(fingerprint).alias("src"),
-                (sc("event_type") if not ev and "event_type" in hset else pl.lit(ev)).alias("event"),
+                (sc("event_type").fill_null(ev).replace("", ev) if combined
+                 else sc("event_type") if not ev and "event_type" in hset else pl.lit(ev)).alias("event"),
                 pl.lit(fmt or "").alias("fmt"),
                 sc("draft_id").alias("draft_id"),
                 nc("build_index", 0.0).cast(pl.Int16, strict=False).alias("build_index"),
@@ -251,8 +254,17 @@ def process_game_file(
             valid = g["_valid"].to_numpy()
             rows_total += n0
             row_base += n0
+            rows_dropped += int((~valid).sum())
+            if combined:
+                evs = g["event"].to_numpy()
+                keep = np.ones(n0, dtype=bool)
+                for e in np.unique(evs):
+                    if not combined_keeps(str(e), ev):
+                        m_e = (evs == e)
+                        keep &= ~m_e
+                        aside[str(e)] = aside.get(str(e), 0) + int((m_e & valid).sum())
+                valid = valid & keep
             if not valid.all():
-                rows_dropped += int((~valid).sum())
                 g = g.filter(pl.Series(valid))
                 Dm, Om, Am = Dm[valid], Om[valid], Am[valid]
                 if Sm is not None:
@@ -384,7 +396,7 @@ def process_game_file(
         names=names, rows=int(games.height), rows_read=int(rows_total), rows_dropped=int(rows_dropped),
         n_decks=int(deck_cards["deck_key"].n_unique()) if deck_cards.height else 0,
         deck_size_hist={str(i): int(v) for i, v in enumerate(size_hist) if v},
-        hand_violations=int(hand_viol), missing_columns=missing_meta,
+        hand_violations=int(hand_viol), missing_columns=missing_meta, set_aside_events=aside,
         draft_pools_v=1 if fmt == "draft" else None,
         pool_games=int(audit["n_games"].sum()) if audit.height else 0,
         pool_events=int(audit.height), pool_invariant=int(audit["invariant"].sum()) if audit.height else 0,

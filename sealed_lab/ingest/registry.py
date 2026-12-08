@@ -13,6 +13,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from sealed_lab import config
 from sealed_lab.config import app_home, ensure_set_dirs, set_dir, sets_dir
 from sealed_lab.types import FileInfo, SetBusy
 
@@ -73,7 +74,12 @@ def _read(path: Path) -> list[dict]:
     except ValueError:
         quarantine(path)
         return []
-    return d.get("files", []) if isinstance(d, dict) else []
+    ents = d.get("files", []) if isinstance(d, dict) else []
+    for e in ents:                    # a Combined file registered by an app version that filed it under its own name
+        if isinstance(e, dict) and config.is_combined_event(e.get("event")):
+            e["event"] = config.canonical_event(e["event"])
+            e["fmt"] = config.event_format(e["event"])
+    return ents
 
 
 def _write(path: Path, files: list[dict]) -> None:
@@ -241,9 +247,19 @@ def _migrate_replays(path: Path, ents: list[dict]) -> list[dict]:
     return _read(path)
 
 
-def files(set_code: str, include_shared: bool = True) -> list[FileInfo]:
-    """Files registered for a set (plus shared cards/scryfall files when `include_shared`)."""
+def files(set_code: str, include_shared: bool = True, include_held: bool = False) -> list[FileInfo]:
+    """Files registered for a set (plus shared cards/scryfall files when `include_shared`).  Files held back because this app
+    version could not use them (`ingest/held.py`) are left out unless `include_held`: every calculation and status check then
+    sees the set as if they were not there."""
     out = [_to_info(d) for d in entries(set_code)]
+    if not include_held:
+        from sealed_lab.ingest import held as held_mod
+
+        hb = held_mod.held(set_code)
+        if hb:
+            out = [f for f in out if f.fingerprint not in hb]
+            have = {f.fingerprint for f in out}
+            out += [_to_info(d) for d in held_mod.fallbacks(set_code) if d["fingerprint"] not in have]
     if include_shared:
         have = {f.fingerprint for f in out}
         for d in _read(_global_path()):
@@ -254,6 +270,12 @@ def files(set_code: str, include_shared: bool = True) -> list[FileInfo]:
 
 def shared_files() -> list[FileInfo]:
     return [_to_info(d) for d in _read(_global_path())]
+
+
+def _stem(path: str) -> str:
+    """File name without `.gz`, case folded: the .csv and .csv.gz copies of one dataset share it (a Combined file does not)."""
+    n = Path(path).name.casefold()
+    return n[:-3] if n.endswith(".gz") else n
 
 
 def _register_in(path: Path, info: FileInfo, mtime: float) -> RegisterResult:
@@ -270,7 +292,7 @@ def _register_locked(path: Path, info: FileInfo, mtime: float) -> RegisterResult
     replaced: list[FileInfo] = []
     for d in same:
         new_gz, old_gz = info.path.lower().endswith(".gz"), d["path"].lower().endswith(".gz")
-        if d["path"] != info.path and new_gz != old_gz and os.path.exists(d["path"]):
+        if d["path"] != info.path and new_gz != old_gz and _stem(d["path"]) == _stem(info.path) and os.path.exists(d["path"]):
             # the same dataset as .csv and as .csv.gz: the server publishes the .gz, so when the two differ the .gz is the one to
             # use whatever the file times say (a decompressed older download can be the newer file)
             csv_p, gz_p = (d["path"], info.path) if new_gz else (info.path, d["path"])

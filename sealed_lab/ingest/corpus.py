@@ -23,7 +23,7 @@ from sealed_lab.config import BASICS
 from sealed_lab.config import corpus_dir as _corpus_dir
 from sealed_lab.config import ensure_set_dirs
 from sealed_lab.ingest import cards as cards_mod
-from sealed_lab.ingest import game_data, registry, scryfall
+from sealed_lab.ingest import game_data, held, registry, scryfall
 from sealed_lab.ingest.detect import detect_file
 from sealed_lab.types import Cancelled, FileInfo
 
@@ -67,8 +67,9 @@ def ingest_worker(task: dict) -> dict:
 
 
 def run_ingest_tasks(tasks: list[dict], n_jobs: int, progress: Callable[[float, str], None] | None,
-                     cancel: threading.Event | None) -> dict[str, dict]:
-    """Run ingest tasks in a spawn ProcessPoolExecutor. Returns {fingerprint: shard meta}."""
+                     cancel: threading.Event | None, failures: dict[str, str] | None = None) -> dict[str, dict]:
+    """Run ingest tasks in a spawn ProcessPoolExecutor. Returns {fingerprint: shard meta}.  With `failures`, a file whose ingest
+    raises is recorded there ({fingerprint: error}) and the others go on; without it the error is raised."""
     if not tasks:
         return {}
     ctx = multiprocessing.get_context("spawn")
@@ -109,7 +110,16 @@ def run_ingest_tasks(tasks: list[dict], n_jobs: int, progress: Callable[[float, 
                 if f.cancelled():
                     continue
                 t = futs[f]
-                meta = f.result()  # re-raises worker exceptions (incl. Cancelled)
+                try:
+                    meta = f.result()  # re-raises worker exceptions (incl. Cancelled)
+                except Cancelled:
+                    raise
+                except Exception as e:  # noqa: BLE001 - one unreadable file: recorded, the others go on
+                    if failures is None or (cancel is not None and cancel.is_set()):
+                        raise
+                    failures[t["fingerprint"]] = f"{type(e).__name__}: {e}"
+                    frac[t["fingerprint"]] = 1.0
+                    continue
                 out[t["fingerprint"]] = meta
                 frac[t["fingerprint"]] = 1.0
         if cancel is not None and cancel.is_set():
@@ -272,8 +282,26 @@ def build_corpus(
             warnings.append(f"source file missing and not cached: {f.path}")
     _check(cancel)
     if tasks:
-        new = run_ingest_tasks(tasks, n_jobs, lambda fr, m: prog(0.02 + 0.78 * fr, m), cancel)
+        failed: dict[str, str] = {}
+        new = run_ingest_tasks(tasks, n_jobs, lambda fr, m: prog(0.02 + 0.78 * fr, m), cancel, failures=failed)
         metas.update(new)
+        if failed:
+            # a file this version cannot read is held back (ingest/held.py): the set is built from the others, and the
+            # Sets tab says so; the hold ends with the next app update
+            bad = [f for f in games_files if f.fingerprint in failed]
+            for f in bad:
+                held.hold(set_code, [f], failed[f.fingerprint])
+            games_files = [f for f in games_files if f.fingerprint not in failed]
+            for fp in failed:
+                statuses.pop(fp, None)
+            have = {f.fingerprint for f in games_files}
+            for d in held.fallbacks(set_code):         # an earlier version of a held-back file: its data stays in use
+                meta = game_data.shard_valid(cdir, d["fingerprint"])
+                if meta and d["fingerprint"] not in have:
+                    games_files.append(FileInfo(d["path"], "game", set_code, d.get("event"), d.get("fmt"), d.get("size", 0),
+                                                d["fingerprint"]))
+                    metas[d["fingerprint"]] = meta
+                    statuses[d["fingerprint"]] = "cached"
     prog(0.80, "Building card table")
     _check(cancel)
     used = [f for f in games_files if f.fingerprint in metas]
@@ -439,6 +467,8 @@ def build_corpus(
         audit=audit_d, card_meta_sources=src_counts, n_cards=cards.height, warnings=warnings,
         scryfall=dict(requested=bool(fetch_scryfall), searched=bool(cache.get("searched")), complete=bool(cache.get("searched")) and not miss,
                       cards_cached=len(cache["cards"])),
+        previous_files=[d for d in ((prev or {}).get("files") or [])
+                        if d.get("kind") == "game" and d.get("fingerprint") not in {f.fingerprint for f in games_files}],
         stats={"files_ingested": sum(1 for s in statuses.values() if s == "ingested"),
                "files_cached": sum(1 for s in statuses.values() if s == "cached")},
         seconds=round(time.time() - t_start, 2), up_to_date=False,
@@ -457,7 +487,8 @@ def build_corpus(
     _commit_tables(staged, manifest_path(set_code))
     os.replace(tmp, manifest_path(set_code))
     # garbage-collect shards of files no longer registered
-    keep = {f.fingerprint for f in games_files}
+    # (the previous generation's shards are kept too: a newer version that turns out unusable falls back to them, ingest/held.py)
+    keep = {f.fingerprint for f in games_files} | {d.get("fingerprint") for d in manifest["previous_files"]}
     root = game_data.shard_root(cdir)
     if root.exists():
         for d in root.iterdir():

@@ -366,6 +366,7 @@ def test_routing_game_file_keeps_the_normal_path(registered, home, monkeypatch):
         raise Stop()
 
     monkeypatch.setattr(corpus_mod, "build_corpus", fake_build)
+    monkeypatch.setattr(api, "_new_input_files", lambda sc: [])     # routing only (the new-data safety net is tested in test_held_back)
     monkeypatch.setattr(prov, "calculate", lambda *a, **k: pytest.fail("a set with a game file never gets a provisional model"))
     with pytest.raises(Stop):
         api.calculate_set(SET, fetch_scryfall=False)

@@ -3,6 +3,23 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.8 (2026-12-08)
+
+- **TRK fully calculated:** the ready-made TRK now uses 17Lands' game data instead of pick files only: Sealed Bo1 (48,499
+  games), Sealed Bo3 (4,910), Premier Draft (194,362) and Traditional Draft (20,795). The Bo1 Sealed and Premier Draft models beat
+  the baseline on held-out games. Contender Draft games were tested and left out (no gain on the hold-out).
+- **17Lands' new "Combined" files:** from TRK on, 17Lands publishes `PremierDraftCombined` (Premier + Contender Draft) and
+  `SealedCombined` (Sealed + Arena Direct + Qualifier Play-In) in place of the plain Premier Draft and Sealed files. The app
+  downloads, scans and reads them as the event they extend, and they replace the plain file, so no game is counted twice.
+  Contender Draft goes through the same hold-out test as Pick-Two and Quick Draft. Arena Direct and Qualifier Sealed games are set
+  aside for now, because their players and decks differ from the Sealed queue.
+- **New data can no longer break a calculation:** when a newly added 17Lands file cannot be read (a changed layout, an
+  unexpected card name), the set is calculated without it. If it replaced an earlier version, the earlier one is used. The Sets tab
+  explains this in a "New data set aside" box, and the file is tried again automatically after the next app update.
+- **Fixed: TRK's calculation failed** on a card name with quotes (Dr. Leonard "Bones" McCoy).
+- **Format Explorer, Deck shape:** each color pair shows the deck-composition rules that held up on held-out drafts (how many
+  creatures, removal, flyers... the 6+ win decks run), and the card panel lists each card's roles.
+
 ## 0.2.7 (2026-12-07)
 
 - **Compare cards on the Cards by color pair chart:** Ctrl+click up to 4 cards. Each gets a numbered colored ring on the chart

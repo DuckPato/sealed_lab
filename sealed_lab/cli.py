@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="opponent color flags (W U B R G multi-hot + number of colors) in the game covariates; default off because 17lands opp_colors are the colors shown during the game (docs/opp_flags/RESULT.md): auto = only if the "
                         "chain with them beats the chain without on the hold-out (confirmed on the later half), on = always, off = never")
     c.add_argument("--extra-draft", default="auto", choices=["auto", "on", "off"],
-                   help="draft games of PickTwo / QuickDraft events: auto = keep them only if the plain chain with them beats the one "
+                   help="draft games of PickTwo / QuickDraft / Contender events: auto = keep them only if the plain chain with them beats the one "
                         "without them on the hold-out (decided first), on = always, off = never")
     c.add_argument("--draft-formats", action="store_true",
                    help="also fit the draft target formats dbo1 (PremierDraft) and dbo3 (TradDraft) for the Deck builder "

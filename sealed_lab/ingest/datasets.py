@@ -56,6 +56,8 @@ LEGACY_DATA_DIR = str(Path.home() / "Documents" / "Claude" / "17LandsData" / "17
 # Events offered for download.  The extra draft events (PickTwo, QuickDraft: config.EXTRA_DRAFT_EVENTS) are never offered: they are
 # optional, the model keeps them only if they pass a hold-out test.  Game files of them that are already on disk are still checked
 # for updates (a local file is always wanted, see `_wanted`) and the folder scan registers them.
+# 17Lands' Combined files (`PremierDraftCombined`, `SealedCombined`) count as the event they extend (config.canonical_event) and are
+# offered instead of the plain file when a set has both.
 RELEVANT_EVENTS = ("Sealed", "TradSealed", "PremierDraft", "TradDraft")
 KIND_ORDER = {"game": 0, "replay": 1, "draft": 2}
 OPTIONAL_KINDS = ("draft",)
@@ -556,7 +558,7 @@ def _iso_to_ts(s: str) -> float | None:
 def _wanted(rf: RemoteFile, local: bool) -> bool:
     if local:
         return True
-    return rf.event in RELEVANT_EVENTS and rf.kind in KIND_ORDER
+    return config.canonical_event(rf.event) in RELEVANT_EVENTS and rf.kind in KIND_ORDER
 
 
 def _priority_sets(files: list[RemoteFile], app_sets: set[str]) -> set[str]:
@@ -575,9 +577,13 @@ def _candidates(files: list[RemoteFile], local: dict[str, list[LocalFile]], prio
     for rf in files:
         for lf in local.get(_stem(rf.name) or "", []):
             local_by_set[rf.set_code] = max(local_by_set.get(rf.set_code, 0.0), lf.mtime)
+    # a 17Lands Combined file holds the plain file's games and more: when a set has both, only the Combined one is offered
+    combined = {(rf.set_code, rf.kind, config.canonical_event(rf.event)) for rf in files if config.is_combined_event(rf.event)}
     out = []
     for rf in files:
         has_local = (_stem(rf.name) or "") in local
+        if not has_local and (rf.set_code, rf.kind, rf.event) in combined:
+            continue
         if rf.set_code in priority:
             if _wanted(rf, has_local):
                 out.append(rf)
@@ -744,7 +750,7 @@ def _check(res: DatasetCheck, data_dir: str, force: bool, session, budget: float
         # the local file is current: does the app still use an older one for this set / kind / event?
         if locals_ and rf.set_code in app_sets:
             lf = _best_local(locals_)
-            ent = reg.get(rf.set_code, {}).get((rf.kind, rf.event))
+            ent = reg.get(rf.set_code, {}).get((rf.kind, config.canonical_event(rf.event)))
             if ent is not None and _norm(ent.get("path", "")) != _norm(lf.path):
                 why = _unregistered_reason(h, ent["path"], lf)
                 if why:
@@ -790,9 +796,10 @@ def items_for_set(set_code: str, data_dir: str | None = None) -> list[DatasetIte
     stored = state.get("files") or {}
     has_model = bool(config.valid_set_code(sc) and (config.model_dir(sc) / "meta.json").exists())
     in_app = sc in registry_sets()
+    combined = {(rf.kind, config.canonical_event(rf.event)) for rf in remote if config.is_combined_event(rf.event)}
     out: list[DatasetItem] = []
     for rf in remote:
-        if not _wanted(rf, False) or local.get(_stem(rf.name) or ""):
+        if not _wanted(rf, False) or local.get(_stem(rf.name) or "") or (rf.kind, rf.event) in combined:
             continue
         h = stored.get(rf.url) or {}
         out.append(DatasetItem(url=rf.url, name=rf.name, kind=rf.kind, set_code=sc, event=rf.event, status="new", size=h.get("size"),

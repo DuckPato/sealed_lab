@@ -306,16 +306,15 @@ def parse_range_task(task: dict) -> dict:
     """Top-level (picklable) worker. task: path, ri, start, end (None for gzip), header, parts_dir, event."""
     header: list[str] = task["header"]
     want, hset = _header_fields(header)
-    header_line = (",".join(_q(h) for h in want) + "\n").encode("utf-8")
-    # re-quote only the selected columns' header: polars needs a header that matches the row layout, so keep the full one
-    full_header = (",".join(_q(h) for h in header) + "\n").encode("utf-8")
     overrides = {c: pl.String for c in want}
     outdir = Path(task["parts_dir"])
     ri = task["ri"]
     parts = []
 
     def parse(buf: bytes) -> tuple:
-        df = pl.read_csv(io.BytesIO(full_header + buf), columns=want, schema_overrides=overrides, infer_schema_length=0)
+        from sealed_lab.ingest.detect import read_csv_block
+
+        df = read_csv_block(header, buf, want, overrides, infer_schema_length=0)
         return _extract(df, hset, task["event"])
 
     if task.get("gz"):

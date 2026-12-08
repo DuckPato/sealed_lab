@@ -127,6 +127,7 @@ class ScanReport:
 
 def _scanned(kind: str, event: str) -> bool:
     """Whether the scan registers a file of this kind (game / draft / replay) and event."""
+    event = config.canonical_event(event)          # 17Lands Combined files count as the event they extend
     return event in SCAN_EVENTS or (kind.lower() == "game" and event in SCAN_GAME_EVENTS)
 
 

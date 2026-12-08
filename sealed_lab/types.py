@@ -40,6 +40,7 @@ class SetStatus:
     folder: str = ""                                    # the set's own tracked folder ("" = the sub-folder of the data folder)
     note: str = ""                                      # "ready-made model from sealed_lab X (built D)" for a set that came in the release zip
     provisional: bool = False                           # the model is a provisional one, built from 17Lands pick files (no game data yet)
+    held_back: str = ""                                 # plain-language note on new files set aside (ingest/held.py); "" = none
 
 
 @dataclass

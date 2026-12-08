@@ -1,4 +1,4 @@
-"""Extra draft events (PickTwo / QuickDraft): the game filtering, the keep-or-drop decision, the report section and one small
+"""Extra draft events (PickTwo / QuickDraft / Contender): the game filtering, the keep-or-drop decision, the report section and one small
 end-to-end run on synthetic data (no process pool: n_jobs=1)."""
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ def test_meta_summary_and_report_section():
 def test_api_labels_and_cli_flag():
     from sealed_lab import cli
 
-    assert api.COMPONENT_LABELS["extra_draft"] == "Extra draft events (PickTwo / QuickDraft)"
+    assert api.COMPONENT_LABELS["extra_draft"] == "Extra draft events (PickTwo / QuickDraft / Contender)"
     with pytest.raises(ValueError):
         pipeline.calculate("TST", extra_draft="sometimes")
     with pytest.raises(SystemExit):

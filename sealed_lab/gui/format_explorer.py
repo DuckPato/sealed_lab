@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
                                QVBoxLayout, QWidget)
 
+from .. import role_rules as RR
 from . import helptext as H
 from .deckbuilder import ImageStore
 from .widgets import (COLOR_NAMES, MTG_COLORS, Collapsible, ElidedCombo, FlowLayout, empty_state, is_dark, muted, new_settings, semantic,
@@ -63,6 +64,52 @@ def pct(v: float | None, digits: int = 1) -> str:
 SPREAD_TIP = ("How specialized: how much the card's skill-adjusted effect differs between the pairs it fits, with the luck "
               "taken out (only pairs with 300+ games).  0 = no clear difference.  It describes the data; the pick advice does not use "
               "it (ranking versatile cards first was tested and made worse decks).")
+
+
+SHAPE_TIP = ("Deck composition rules from a study of this set's Premier Draft decks: every card got roles from its text (removal, "
+             "flyer, combat trick...), and for each pair the count of each role was compared with how the decks did.\n"
+             "A rule was found on half of the drafts and kept only if it held up on the other half.  Win rates are skill-adjusted.\n"
+             "'Beyond card strength': it still held after taking out how strong the deck's cards are; otherwise the gain may "
+             "just be that those cards are good cards.")
+SHAPE_MEANS = (("creature", "creatures"), ("removal", "removal"), ("card_advantage", "card advantage"), ("flyer", "flyers"),
+               ("offense_early", "offensive early drops"), ("defense_early", "defensive early drops"),
+               ("late_payoff", "late payoffs"), ("trick", "tricks"), ("synergy", "archetype cards"))
+
+
+def muted_color() -> str:
+    return QApplication.palette().color(QPalette.ColorRole.PlaceholderText).name()
+
+
+def _rule_line(r: dict, sem: dict) -> str:
+    tone = sem["good"].name() if r["beyond_strength"] else sem["warn"].name()
+    how = "beyond card strength" if r["beyond_strength"] else "may just be stronger cards"
+    return (f"<b>{escape(RR.range_text(r))}</b>: {signed(r['gap'])} pts "
+            f"<span style='color:{tone}'>({how})</span> · {round(100 * r['share'])}% of decks")
+
+
+def shape_html(sc: str, pair: str, g: dict, all_pairs: dict | None) -> str:
+    """The deck-shape box: the pair's rules, its average deck next to its 6+ win decks, and the set-wide rules."""
+    sem = semantic()
+    parts = []
+    if g["rules"]:
+        parts.append(f"{pair} decks inside the range won more than the rest:<br>"
+                     + "<br>".join("• " + _rule_line(r, sem) for r in g["rules"]))
+    else:
+        parts.append(f"No count of any role made a clear difference for {pair} decks.")
+    ma, m6 = g["mean_all"], g["mean_6plus"]
+    typ = ", ".join(f"{label} {ma[k]:.1f}" + (f" → <b>{m6[k]:.1f}</b>" if m6.get(k) is not None else "")
+                    for k, label in SHAPE_MEANS if k in ma)
+    parts.append(f"<span style='color:{muted_color()}'>Average {pair} deck → decks that won 6+ ({g['decks']:,} decks, "
+                 f"{g['decks_6plus']:,} with 6+ wins): {typ}</span>")
+    if all_pairs and all_pairs["rules"]:
+        top = [r for r in all_pairs["rules"] if r["beyond_strength"]][:4]
+        if top:
+            parts.append(f"<span style='color:{muted_color()}'>All {sc} pairs, beyond card strength: "
+                         + "; ".join(f"{escape(RR.range_text(r))} ({signed(r['gap'])})" for r in top) + "</span>")
+    if RR.source(sc) == "picks":
+        parts.append(f"<span style='color:{sem['warn'].name()}'>{sc}: decks rebuilt from pick files, fewer runs: read these as "
+                     "hints.</span>")
+    return "<br><br>".join(parts)
 
 
 def spread_text(card: dict, q: dict | None) -> str:
@@ -632,6 +679,16 @@ class PairCardsPage(QWidget):
         self.how_box.toggle.setObjectName("howToRead")
         root.addWidget(self.how_box)
 
+        self.shape_label = QLabel("")
+        self.shape_label.setObjectName("deckShape")
+        self.shape_label.setTextFormat(Qt.TextFormat.RichText)
+        self.shape_label.setWordWrap(True)
+        self.shape_box = Collapsible("Deck shape", self.shape_label, expanded=False)
+        self.shape_box.toggle.setObjectName("deckShapeToggle")
+        self.shape_box.toggle.setToolTip(SHAPE_TIP)
+        self.shape_box.setVisible(False)
+        root.addWidget(self.shape_box)
+
         # ---- chart (or a message) and the side panel
         body = QHBoxLayout()
         body.setSpacing(10)
@@ -703,6 +760,9 @@ class PairCardsPage(QWidget):
         f.setPointSizeF(f.pointSizeF() + 1)
         self.panel_name.setFont(f)
         self.panel_sub = muted(QLabel(""))
+        self.panel_roles = muted(QLabel(""))
+        self.panel_roles.setWordWrap(True)
+        self.panel_roles.setToolTip("What the card does in a deck, read from its rules text (the deck-shape study's roles)")
         self.panel_pair_line = QLabel("")
         self.panel_here = QLabel("")
         self.panel_all = QLabel("")
@@ -731,7 +791,7 @@ class PairCardsPage(QWidget):
         self.find_btn.setToolTip("Open Deck Search for this card, in decks whose main colors are exactly this pair")
         self.find_btn.clicked.connect(self._on_find)
         lay.addWidget(self._build_compare())
-        for w in (self.panel_image, self.panel_name, self.panel_sub, self.panel_pair_line, self.panel_here, self.panel_all,
+        for w in (self.panel_image, self.panel_name, self.panel_sub, self.panel_roles, self.panel_pair_line, self.panel_here, self.panel_all,
                   self.panel_table, self.find_btn):
             lay.addWidget(w)
         lay.addStretch(1)
@@ -1046,6 +1106,7 @@ class PairCardsPage(QWidget):
             self.summary.setText("")
             self._set_legend("")
             self._clear_panel()
+            self.shape_box.setVisible(False)
             for b in self.pair_buttons.values():
                 b.setEnabled(False)
             return
@@ -1152,6 +1213,23 @@ class PairCardsPage(QWidget):
                  for key, label, tone in ZONES]
         parts.append(f"<span style='color:{sem['warn'].name()}'><b>{self.splash_count}</b> splashes</span>")
         self._set_legend("  ·  ".join(parts))
+        self._update_shape(sc, pair)
+
+    def _update_shape(self, sc: str, pair: str) -> None:
+        """The deck-shape rules of the pair (docs/role_rules), for sets the study covered."""
+        g = RR.group(sc, pair) if pair else None
+        if g is None:
+            self.shape_box.setVisible(False)
+            return
+        self.shape_box.setVisible(True)
+        if self.fmt() != "draft":
+            self.shape_box.set_title(f"Deck shape: rules come from Draft")
+            self.shape_label.setText("The deck-shape rules were measured on Premier Draft decks.  Choose <b>Draft</b> to see them.")
+            return
+        n = len(g["rules"])
+        self.shape_box.set_title(f"Deck shape: {n} rule{'' if n == 1 else 's'} held up for {pair} decks" if n
+                                 else f"Deck shape: no rule held up for {pair} decks")
+        self.shape_label.setText(shape_html(sc, pair, g, RR.group(sc, "all")))
 
     def _set_legend(self, html: str) -> None:
         self.legend.setText(html)
@@ -1188,6 +1266,8 @@ class PairCardsPage(QWidget):
         self.panel_name.setText("Point at a card")
         self.panel_sub.setText("Hover a card to read its numbers; click to pin it.")
         self.panel_sub.setWordWrap(True)
+        self.panel_roles.setText("")
+        self.panel_roles.setVisible(False)
         for w in (self.panel_pair_line, self.panel_here, self.panel_all):
             w.setText("")
         self.panel_table.setRowCount(0)
@@ -1204,6 +1284,9 @@ class PairCardsPage(QWidget):
         cols = "/".join(COLOR_NAMES.get(c, c) for c in card.get("colors", "")) or "Colorless"
         self.panel_name.setText(card["name"])
         self.panel_sub.setText(f"{cols} · {card.get('rarity', '')}")
+        roles = [RR.SHORT.get(r, r) for r in RR.card_roles(data.get("set_code", self.set_code()), card["name"])]
+        self.panel_roles.setText(("Roles: " + ", ".join(roles)) if roles else "")
+        self.panel_roles.setVisible(bool(roles))
         deck_wr = {p["key"]: p.get("wr") for p in data.get("pairs", [])}
 
         def lift(r: dict) -> float | None:

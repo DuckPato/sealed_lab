@@ -137,6 +137,10 @@ class SetPanel(QScrollArea):
         self.failed_box.lay.addWidget(self.trace)
         self.lay.addWidget(self.failed_box)
 
+        self.held_box = _Box("New data set aside")
+        self.held_label = self.held_box.add_label()
+        self.lay.addWidget(self.held_box)
+
         self.pending_box = _Box("Recalculation pending")
         self.pending_label = self.pending_box.add_label()
         self.lay.addWidget(self.pending_box)
@@ -201,7 +205,7 @@ class SetPanel(QScrollArea):
         self.code = ""
         self.empty.setVisible(False)
         self.header.setText("<span style='color:gray'>Select a set.</span>")
-        for w in (self.pending_box, self.failed_box, self.warn_box, self.data_box, self.model_box, self.draft_box, self.top_box,
+        for w in (self.held_box, self.pending_box, self.failed_box, self.warn_box, self.data_box, self.model_box, self.draft_box, self.top_box,
                   self.files, self.untracked_box):
             w.setVisible(False)
 
@@ -290,6 +294,9 @@ class SetPanel(QScrollArea):
             self.pending_label.setText("<ul style='margin:0 0 0 -18px'>" + "".join(f"<li>{escape(x)}</li>" for x in (st.pending or [
                 "the data changed since the model was built"])) + "</ul>Press <b>Calculate</b> to refit the model.")
             self.pending_box.setVisible(True)
+        if getattr(st, "held_back", ""):
+            self.held_label.setText(f"<span style='color:{semantic()['warn'].name()}'>{escape(st.held_back)}</span>")
+            self.held_box.setVisible(True)
         fail = state.get("failed")
         if fail:
             self.failed_label.setText(f"<span style='color:{semantic()['bad'].name()}'><b>{escape(fail[0])}</b></span><br>"

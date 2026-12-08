@@ -67,7 +67,7 @@ def tiny(home, tmp_path, monkeypatch):
     generate(str(out), set_code="TST", seed=1, scale=0.03)
     api.add_files([str(out)])
     monkeypatch.setattr(corpus, "run_ingest_tasks",
-                        lambda tasks, n_jobs, progress, cancel: {t["fingerprint"]: corpus.ingest_worker(t) for t in tasks})
+                        lambda tasks, n_jobs, progress, cancel, failures=None: {t["fingerprint"]: corpus.ingest_worker(t) for t in tasks})
     corpus.build_corpus("TST", n_jobs=1, fetch_scryfall=False)
     return home
 

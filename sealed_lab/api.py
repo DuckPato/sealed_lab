@@ -256,9 +256,13 @@ def set_status(set_code: str) -> SetStatus:
             except OSError:
                 built_at = None
     n_games = dict(man["audit"]["n_games_by_fmt"]) if tables_ok and man.get("audit") else {}
+    from sealed_lab.ingest import held as held_mod
+
+    held_note = held_mod.message(set_code) or ""
     return SetStatus(set_code=set_code, files=files, has_corpus=tables_ok, has_model=has_model, stale=stale,
                      formats=formats, n_games=n_games, built_at=built_at, warnings=warnings, pending=pending if stale else [],
-                     missing=missing, folder=folders.set_folders().get(set_code, ""), note=note, provisional=prov)
+                     missing=missing, folder=folders.set_folders().get(set_code, ""), note=note, provisional=prov,
+                     held_back=held_note)
 
 
 def list_sets() -> list[SetStatus]:
@@ -276,7 +280,61 @@ def set_release_dates(codes) -> dict[str, str]:
 # calculation
 # ---------------------------------------------------------------------------------------------
 
-def calculate_set(set_code: str, progress: Progress | None = None, cancel: threading.Event | None = None,
+def _new_input_files(set_code: str) -> list:
+    """Registered files the calculation would read that the current model was not computed from (the files that arrived
+    since the last successful calculation; all of them when there is no model).  Card-metadata files are not counted."""
+    from sealed_lab import provisional
+
+    files = registry.files(set_code)
+    meta = _read_json(config.model_dir(set_code) / "meta.json") or {}
+    old = set(meta.get("source_files") or [])
+    if provisional.applies(set_code):
+        rel = [f for f in provisional.input_files(files) if f.kind == "draft"]
+    else:
+        rel = [f for f in files if f.kind in ("game", "replay")]
+    return [f for f in rel if f"{f.kind}:{f.fingerprint}" not in old]
+
+
+def calculate_set(set_code: str, progress: Progress | None = None, cancel: threading.Event | None = None, **options) -> SetStatus:
+    """`_calculate_set` (see there), with a safety net for new data: when the calculation fails and files arrived since the last
+    successful one, those files are held back (`ingest/held.py`: the Sets tab says so, an app update tries them again) and the
+    set is calculated again without them.  If that also fails, the hold is lifted and the first error is raised: the problem
+    was not the new data."""
+    import traceback
+
+    from sealed_lab.ingest import held
+
+    set_code = set_code.upper()
+    before = set(held.held(set_code))
+    try:
+        return _calculate_set(set_code, progress, cancel, **options)
+    except (Cancelled, SetBusy):
+        raise
+    except Exception as first:  # noqa: BLE001 - decided below
+        if cancel is not None and cancel.is_set():
+            raise
+        held_in_run = set(held.held(set_code)) - before          # files the ingest already held back during this attempt
+        cand = _new_input_files(set_code)
+        if not cand and not held_in_run:
+            raise
+        last = (traceback.format_exception_only(type(first), first) or [str(first)])[-1].strip()
+        if cand:
+            held.hold(set_code, cand, last)
+        log.warning("%s: calculation failed with new data (%s); calculating again without %d new file(s)", set_code, last,
+                    len(cand) + len(held_in_run))
+        if progress:
+            progress(0.0, "New data could not be used: calculating without it")
+        try:
+            return _calculate_set(set_code, progress, cancel, **options)
+        except (Cancelled, SetBusy):
+            raise
+        except Exception:  # noqa: BLE001 - not the new data's fault: lift the hold, report the first error
+            log.exception("%s: the calculation also failed without the new data", set_code)
+            held.release(set_code, [f.fingerprint for f in cand] + list(held_in_run))
+            raise first from None
+
+
+def _calculate_set(set_code: str, progress: Progress | None = None, cancel: threading.Event | None = None,
                   n_jobs: int | None = None, n_boot: int = 16, fetch_scryfall: bool = True,
                   recency: str = "auto", attributes: str = "auto", crossset: str = "auto", synergy: str = "auto",
                   archcond: str = "auto", matchups: str = "pooled", manasim: str = "auto", castability: str = "auto",
@@ -367,6 +425,15 @@ def calculate_set(set_code: str, progress: Progress | None = None, cancel: threa
     _precompute_analysis(set_code)
     mono(1.0, "Done")
     return set_status(set_code)
+
+
+def _calc_signature():
+    import inspect
+
+    return inspect.signature(_calculate_set)
+
+
+calculate_set.__signature__ = _calc_signature()        # its options are `_calculate_set`'s (callers and tests read them)
 
 
 def _precompute_analysis(set_code: str) -> None:
@@ -1437,7 +1504,7 @@ def dataset_files_for_set(set_code: str, data_dir: str | None = None):
 _JSON_CACHE: dict[str, tuple[int, dict | None]] = {}
 _RANGE_CACHE: dict[str, tuple[int, dict]] = {}
 _KIND_ORDER = {"game": 0, "replay": 1, "draft": 2, "cards": 3, "scryfall": 4}
-COMPONENT_LABELS = {"extra_draft": "Extra draft events (PickTwo / QuickDraft)", "pickprior": "Cold-start pick prior (LUCE5)",
+COMPONENT_LABELS = {"extra_draft": "Extra draft events (PickTwo / QuickDraft / Contender)", "pickprior": "Cold-start pick prior (LUCE5)",
                     "recency": "Recency weighting", "attributes": "Card-attribute prior", "crossset": "Cross-set prior",
                     "synergy": "Card-pair synergies", "archcond": "Archetype-conditional values", "matchups": "Opponent matchups",
                     "manasim": "Mana simulator v2", "castability": "Castability", "playdraw": "Play/draw card effects",

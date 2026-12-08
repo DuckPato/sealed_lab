@@ -102,6 +102,44 @@ def event_format(event: str | None) -> str | None:
     return "draft"
 
 
+# 17Lands' "Combined" files (from TRK on): `PremierDraftCombined` = PremierDraft + ContenderDraft, `SealedCombined` = Sealed +
+# ArenaDirect_Sealed + QualifierPlayInSealed, one row per game with its real event in `event_type`.  The app files them under the
+# event they extend (so a Combined file replaces the plain one and the games are never counted twice) and reads each row's own
+# event: the extra draft events go through the extra-draft hold-out test like PickTwo / QuickDraft, and the other Sealed events
+# are set aside (their decks and opponents differ from the Sealed queue; they have no hold-out test yet).
+COMBINED_SUFFIX = "Combined"
+_KNOWN_EVENTS = frozenset().union(*FORMAT_EVENTS.values())
+
+
+def canonical_event(event: str | None) -> str | None:
+    """The event a file belongs to: `PremierDraftCombined` -> `PremierDraft`, `SealedCombined` -> `Sealed` (any known event +
+    "Combined"); every other name unchanged."""
+    if event and event.endswith(COMBINED_SUFFIX) and event[:-len(COMBINED_SUFFIX)] in _KNOWN_EVENTS:
+        return event[:-len(COMBINED_SUFFIX)]
+    return event
+
+
+def is_combined_event(event: str | None) -> bool:
+    """True for a 17Lands Combined event name (`PremierDraftCombined`, `SealedCombined` ...)."""
+    return bool(event) and canonical_event(event) != event
+
+
+def is_combined_file(path) -> bool:
+    """True when a data file's name is a 17Lands Combined file (`game_data_public.TRK.SealedCombined.csv.gz`)."""
+    m = FILE_NAME_RE.search(Path(str(path)).name)
+    return bool(m) and is_combined_event(m.group(3))
+
+
+def combined_keeps(row_event: str | None, file_event: str) -> bool:
+    """Whether a row of a Combined file is used: every draft event of a draft file (the extra ones are tested by the pipeline),
+    only the file's own event for Sealed."""
+    if not row_event:
+        return True
+    if event_format(file_event) == "draft":
+        return event_format(row_event) == "draft"
+    return row_event == file_event
+
+
 def is_extra_draft_event(event: str | None) -> bool:
     """True for a draft event outside the standard draft data (PremierDraft / TradDraft)."""
     return bool(event) and event_format(event) == "draft" and event not in CORE_DRAFT_EVENTS

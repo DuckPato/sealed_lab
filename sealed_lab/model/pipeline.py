@@ -695,7 +695,7 @@ def decide_recency_formats(mode: str, chosen: dict, inner: dict, val: dict, conf
 # extra draft events (PickTwo / QuickDraft ...): kept or dropped before anything else is fitted
 # ---------------------------------------------------------------------------------------------
 
-EXTRA_DRAFT_WHAT = "the extra draft events (PickTwo / QuickDraft)"
+EXTRA_DRAFT_WHAT = "the extra draft events (PickTwo / QuickDraft / Contender)"
 
 
 def _is_extra_draft() -> pl.Expr:
@@ -798,7 +798,7 @@ def decide_extra_draft(mode: str, events: dict[str, int], core_draft_games: int,
     out = dict(mode=mode, available=bool(events), applied=False, events=dict(events), games=int(sum(events.values())),
                core_draft_games=int(core_draft_games), formats=[], gain={})
     if not events:
-        out["reason"] = "no extra draft events (PickTwo / QuickDraft) in this set's data"
+        out["reason"] = "no extra draft events (PickTwo / QuickDraft / Contender) in this set's data"
         return out
     if mode == "on":
         out.update(applied=True, reason="forced on by the user (the hold-out test was skipped)")

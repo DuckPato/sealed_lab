@@ -1687,7 +1687,7 @@ def render_extra_draft(xd: dict) -> str:
     """Report section: the extra draft events (PickTwo / QuickDraft ...) kept or dropped by a hold-out test; empty when the set has none."""
     if not xd.get("available"):
         return ""
-    P = ["<h2>Extra draft events (PickTwo / QuickDraft)</h2>"]
+    P = ["<h2>Extra draft events (PickTwo / QuickDraft / Contender)</h2>"]
     ev = xd.get("events") or {}
     P.append("<p class='small mut'>The draft stage is the prior of the Sealed stages. Its standard data are PremierDraft and TradDraft games; the games of "
              "other draft events are used only if they pass a hold-out test, decided before any other component is tested. Test: the plain chain "

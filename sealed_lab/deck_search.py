@@ -38,10 +38,11 @@ EVENT_LABELS = {
     "QuickDraft": "Quick Draft (Bo1)",
     "PickTwoDraft": "Pick-Two Draft (Bo1)",
     "PickTwoTradDraft": "Pick-Two Traditional Draft (Bo3)",
+    "ContenderDraft": "Contender Draft (Bo1)",
     "Sealed": "Sealed (Bo1)",
     "TradSealed": "Traditional Sealed (Bo3)",
 }
-EVENT_ORDER = ["PremierDraft", "TradDraft", "QuickDraft", "PickTwoDraft", "PickTwoTradDraft", "Sealed", "TradSealed"]
+EVENT_ORDER = ["PremierDraft", "TradDraft", "QuickDraft", "PickTwoDraft", "PickTwoTradDraft", "ContenderDraft", "Sealed", "TradSealed"]
 SORTS = ("result", "win_rate", "newest", "oldest", "model")
 COLOR_MATCH = ("exact", "include")   # ticked colors: exactly the main colors, or all of them among the main colors
 COLOR_PAIRS = ("WU", "UB", "BR", "RG", "WG", "WB", "UR", "BG", "WR", "UG")

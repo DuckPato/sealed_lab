@@ -2970,7 +2970,7 @@ def set_overview(set_code: str) -> dict:
                             logloss=0.597, auc=0.69, calibration_slope=1.08 if fmt == "bo3" else 0.99, level_pp=1.9, level_ci=[0.9, 2.9],
                             n_holdout_games=1782, holdout_start="2026-10-05 12:00:00")
     comps = [dict(key=k, label=lab, applied=ap, mode="auto", reason=why) for k, lab, ap, why in (
-        ("extra_draft", "Extra draft events (PickTwo / QuickDraft)", False, "not better than the standard draft events alone on the hold-out"),
+        ("extra_draft", "Extra draft events (PickTwo / QuickDraft / Contender)", False, "not better than the standard draft events alone on the hold-out"),
         ("recency", "Recency weighting", False, "no half-life beat equal weights"),
         ("attributes", "Card-attribute prior", False, "worse on the hold-out in bo1"),
         ("crossset", "Cross-set prior", False, "below the materiality floor"),

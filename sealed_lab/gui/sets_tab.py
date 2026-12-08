@@ -412,7 +412,7 @@ class SetsTab(QWidget):
         for label, key in RECENCY_ITEMS:
             self.extra_combo.addItem(label, key)
         self.extra_combo.setToolTip(
-            "Extra draft events: the draft games of PickTwo / QuickDraft events (the standard draft data are PremierDraft and\n"
+            "Extra draft events: the draft games of PickTwo / QuickDraft / Contender events (the standard draft data are PremierDraft and\n"
             "TradDraft). Only sets that have such game files are affected.\n"
             "Auto: they are kept only if the model with them beats the model without them on the hold-out (decided first,\n"
             "with a 95% interval above zero, confirmed on the later half). On: always kept. Off: never.")
@@ -1088,6 +1088,8 @@ class SetsTab(QWidget):
         self.progress_label.setText(f"Done: {st.set_code} model built")
         for w in st.warnings:
             self.logMessage.emit(f"WARNING {w}")
+        if getattr(st, "held_back", ""):
+            self.logMessage.emit(f"NOTE {st.held_back}")
         self.failed.pop(st.set_code, None)
         self.overviews.pop(st.set_code, None)
         self._apply_lists(res)  # type: ignore[arg-type]

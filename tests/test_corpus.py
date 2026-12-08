@@ -215,8 +215,8 @@ def test_incremental_rebuild_skips_unchanged(synth_dir, home, tmp_path):
     assert m3["stats"] == {"files_ingested": 1, "files_cached": 3}
     now = {p.name: (p / "meta.json").stat().st_mtime_ns for p in shards.iterdir()}
     kept = [k for k in now if k in mt]
-    assert len(kept) == 3 and all(now[k] == mt[k] for k in kept)  # untouched shards
-    assert len(now) == 4  # replaced file's shard garbage-collected
+    assert len(kept) == 4 and all(now[k] == mt[k] for k in kept)  # untouched shards (the replaced file's one included)
+    assert len(now) == 5  # the replaced file's shard is kept one generation (an unusable update falls back to it, ingest/held.py)
     games = load_corpus("TST")["games"].collect()
     assert games.filter(pl.col("event") == "TradSealed").height == _csv_rows(d2, "TradSealed")
     # removing a file drops its rows

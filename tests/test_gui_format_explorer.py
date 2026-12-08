@@ -382,3 +382,49 @@ def test_changing_format_while_loading_loads_the_new_choice(win, monkeypatch):
     pick("bo3")                                                     # picked while draft is still loading
     wait_until(lambda: p.data is not None and p.data.get("fmt") == "bo3" and not p.task.running, timeout=10, what="bo3 shown")
     assert p.thin_banner.isVisible()
+
+
+def test_deck_shape_box_shows_the_pairs_rules_and_card_roles(win, monkeypatch):
+    from sealed_lab import role_rules as RR
+
+    p = page(win)
+    assert not p.shape_box.isVisibleTo(p)                       # the fake set is not in the study
+    sc = p.data["set_code"]
+    means = {k: 1.0 for k, _ in __import__("sealed_lab.gui.format_explorer", fromlist=["x"]).SHAPE_MEANS}
+    rule = dict(role="removal", lo=5, hi=9, open=True, share=0.4, gap=2.3, ci=[1.0, 3.6], gap_strength=1.2,
+                ci_strength=[0.2, 2.2], beyond_strength=True)
+    weak = dict(rule, role="trick", lo=0, hi=0, open=False, gap=1.1, beyond_strength=False)
+    grp = dict(decks=5000, decks_6plus=600, mean_all=means, mean_6plus=means, rules=[rule, weak])
+    card = p.data["cards"][0]
+    fake = {"sets": {sc: {"source": "games", "groups": {"WU": grp, "all": dict(grp, rules=[rule])},
+                          "cards": {card["name"]: ["removal", "flyer"]}}}}
+    monkeypatch.setattr(RR, "_load", lambda: fake)
+
+    def choose(fmt):
+        ix = p.fmt_combo.findData(fmt)
+        p.fmt_combo.setCurrentIndex(ix)
+        p.fmt_combo.activated.emit(ix)
+        wait_until(lambda: p.data is not None and p.data.get("fmt") == fmt and not p.task.running, what=fmt + " loaded")
+
+    p.min_games.setValue(30)
+    choose("bo1")
+    p.pair_buttons["WU"].click()
+    assert p.shape_box.isVisibleTo(p) and "come from Draft" in p.shape_box.toggle.text()      # Sealed: the rules are Draft's
+    choose("draft")
+    p.min_games.setValue(30)
+    p.pair_buttons["WU"].click()
+    assert p.shape_box.isVisibleTo(p) and "2 rules held up for WU" in p.shape_box.toggle.text()
+    assert not p.shape_label.isVisibleTo(p)
+    p.shape_box.toggle.click()
+    txt = p.shape_label.text()
+    assert "5+ removal spells" in txt and "beyond card strength" in txt and "0 combat tricks" in txt and "stronger cards" in txt
+    assert "Average WU deck" in txt and "All " + sc in txt
+    # a pair the study has no entry for hides the box
+    other = next(k for k, b in p.pair_buttons.items() if b.isEnabled() and k != "WU")
+    p.pair_buttons[other].click()
+    assert not p.shape_box.isVisibleTo(p)
+    # the card panel lists the roles
+    p.pair_buttons["WU"].click()
+    info = next(it.info for it in p.chart.points if it.info["card"]["name"] == card["name"])
+    p.chart.clicked.emit(info)
+    assert p.panel_roles.text() == "Roles: removal, flyer" and p.panel_roles.isVisibleTo(p)
