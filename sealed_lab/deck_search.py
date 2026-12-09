@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from sealed_lab.config import cache_dir, corpus_dir, event_format, model_dir
+from sealed_lab.config import EXTRA_SEALED_FMT, cache_dir, corpus_dir, event_format, model_dir
 
 log = logging.getLogger(__name__)
 
@@ -41,8 +41,14 @@ EVENT_LABELS = {
     "ContenderDraft": "Contender Draft (Bo1)",
     "Sealed": "Sealed (Bo1)",
     "TradSealed": "Traditional Sealed (Bo3)",
+    "ArenaDirect_Sealed": "Arena Direct Sealed (Bo1)",
+    "QualifierPlayInSealed": "Qualifier Play-In Sealed (Bo1)",
 }
-EVENT_ORDER = ["PremierDraft", "TradDraft", "QuickDraft", "PickTwoDraft", "PickTwoTradDraft", "ContenderDraft", "Sealed", "TradSealed"]
+EVENT_ORDER = ["PremierDraft", "TradDraft", "QuickDraft", "PickTwoDraft", "PickTwoTradDraft", "ContenderDraft", "Sealed",
+               "ArenaDirect_Sealed", "QualifierPlayInSealed", "TradSealed"]
+# The formats whose runs have a Sealed pool: the model formats and the extra Sealed events (corpus fmt "bo1x"), which are described
+# here and nowhere else (no model, run rule or rate reads them)
+SEALED_FMTS = ("bo1", "bo3", EXTRA_SEALED_FMT)
 SORTS = ("result", "win_rate", "newest", "oldest", "model")
 COLOR_MATCH = ("exact", "include")   # ticked colors: exactly the main colors, or all of them among the main colors
 COLOR_PAIRS = ("WU", "UB", "BR", "RG", "WG", "WB", "UR", "BG", "WR", "UG")
@@ -211,7 +217,8 @@ def _finish_runs(runs: pl.DataFrame, builds_enriched: pl.DataFrame) -> tuple[pl.
         ok = [int(w) for w, n in vc.iter_rows() if n >= need]
         cap = max(ok) if ok else int(r["res_wins"].max() or 0)
         caps[ev] = max(cap, 1)
-        events.append(dict(event=ev, label=event_label(ev), fmt=event_format(ev) or "", bo3=is_bo3_event(ev), max_wins=caps[ev],
+        fmt = EXTRA_SEALED_FMT if (r["fmt"] == EXTRA_SEALED_FMT).any() else (event_format(ev) or "")
+        events.append(dict(event=ev, label=event_label(ev), fmt=fmt, bo3=is_bo3_event(ev), max_wins=caps[ev],
                            n_runs=int(r.height), n_games=int(r["games"].sum())))
     cap_df = pl.DataFrame({"event": list(caps), "max_wins": list(caps.values())}, schema={"event": pl.String, "max_wins": pl.Int32})
     runs = runs.join(cap_df, on="event", how="left").with_columns(
@@ -1052,7 +1059,7 @@ def _compute_companions(idx: _SetIndex, r: pl.DataFrame, skip_ids: set[int],
 def _compute_inclusion_gap(idx: _SetIndex, cid: int, events: list[str] | None, cut_dt=None) -> dict | None:
     if not idx.has_pools:
         return None
-    sealed_evs = [e["event"] for e in idx.events if e["fmt"] in ("bo1", "bo3") or idx.provisional]   # Sealed pools; a pick-file set: drafted pools
+    sealed_evs = [e["event"] for e in idx.events if e["fmt"] in SEALED_FMTS or idx.provisional]   # Sealed pools; a pick-file set: drafted pools
     if events:
         sealed_evs = [e for e in sealed_evs if e in events]
     if not sealed_evs:
@@ -1311,7 +1318,7 @@ def _similar_pools(set_code, pool_counts, events, min_skill, trophy_only, limit,
         return dict(set_code=idx.set_code, total=0, shown=0, n_pool_cards=0, days=days, date_cutoff=None, color_breakdown=[], results=[])
 
     # Filter candidate Sealed runs
-    sealed_evs = [e["event"] for e in idx.events if e["fmt"] in ("bo1", "bo3")]
+    sealed_evs = [e["event"] for e in idx.events if e["fmt"] in SEALED_FMTS]
     if events:
         sealed_evs = [e for e in sealed_evs if e in events]
     if not sealed_evs:
@@ -1704,7 +1711,7 @@ def _search_rebuilds(set_code, card, events, min_skill, rescue_only, color_pivot
             ms_map[(int(k), str(f_))] = (float(mq_), float(ms_))
 
     pools: dict[str, dict[int, int]] = {}
-    sealed_ids = page.filter(pl.col("fmt").is_in(["bo1", "bo3"]))["draft_id"].to_list()
+    sealed_ids = page.filter(pl.col("fmt").is_in(list(SEALED_FMTS)))["draft_id"].to_list()
     if sealed_ids and idx.has_pools:
         pdf = pl.scan_parquet(idx.pools_path).filter(pl.col("draft_id").is_in(sealed_ids)).collect()
         for d, c_, n_ in pdf.select("draft_id", "card_id", "n").iter_rows():
@@ -1749,7 +1756,7 @@ def _search_rebuilds(set_code, card, events, min_skill, rescue_only, color_pivot
         last_cnt = decks.get(int(row["b1_dk"]), {})
         last_main = hist[-1]["main"] if hist else []
         sideboard, note = None, ""
-        if row["fmt"] in ("bo1", "bo3"):
+        if row["fmt"] in SEALED_FMTS:
             pool = pools.get(row["draft_id"])
             if pool:
                 sb = {c_: n_ - last_cnt.get(c_, 0) for c_, n_ in pool.items() if c_ not in basics and n_ - last_cnt.get(c_, 0) > 0}
@@ -2181,7 +2188,7 @@ def _result_rows(idx: _SetIndex, page: pl.DataFrame) -> list[dict]:
         decks.setdefault(int(k), {})[int(c)] = int(n)
     pools: dict[str, dict[int, int]] = {}
     exact: dict[str, bool] = {}
-    pooled = ["bo1", "bo3", "draft"] if idx.provisional else ["bo1", "bo3"]          # a pick-file set: the drafted pool is the "pool"
+    pooled = [*SEALED_FMTS, "draft"] if idx.provisional else list(SEALED_FMTS)          # a pick-file set: the drafted pool is the "pool"
     sealed_ids = page.filter(pl.col("fmt").is_in(pooled))["draft_id"].to_list()
     if sealed_ids and idx.has_pools:
         try:

@@ -23,18 +23,7 @@ BASICS = ("Plains", "Island", "Swamp", "Mountain", "Forest")
 DRAFT_BOOT = 3
 
 
-def _recalc(src_home, dst_home, monkeypatch_ctx, **kw) -> dict:
-    shutil.copytree(src_home, dst_home)                       # a COPY (never a link): the shared home stays as `calc` left it
-    with monkeypatch_ctx() as mp:
-        mp.setenv("SEALED_LAB_HOME", str(dst_home))
-        return pipeline.calculate("TST", n_jobs=2, n_boot=4, **kw)
-
-
-@pytest.fixture(scope="session")
-def draft_calc(calc, tmp_path_factory):
-    home = tmp_path_factory.mktemp("draft_home") / "h"
-    meta = _recalc(calc["home"], home, pytest.MonkeyPatch.context, draft_formats=True, draft_boot=DRAFT_BOOT)
-    return dict(home=home, meta=meta)
+# (the session fixture `draft_calc` lives in conftest.py: it is shared with test_format_compare.py)
 
 
 @pytest.fixture()

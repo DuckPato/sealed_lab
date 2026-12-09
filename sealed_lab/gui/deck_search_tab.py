@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
+from ..config import EXTRA_SEALED_FMT
 from .deckbuilder import ImageStore, PileView
 from .widgets import (
     BusyStrip,
@@ -2269,6 +2270,8 @@ class DeckSearchTab(QWidget):
                 if ms is not None:
                     it.setToolTip(8, f"Model score {ms:.0f}: better than {ms:.0f}% of the real builds of this format by the set model"
                                      + ("" if mq is None else f"; the model's game win rate for this deck is {mq * 100:.1f}%") + ".")
+                elif r.get("fmt") == EXTRA_SEALED_FMT:
+                    it.setToolTip(8, "Not scored: the Arena Direct / Qualifier Play-In Sealed games are in no model.")
                 elif r.get("fmt") not in ("bo1", "bo3") and not r.get("drafted_pool"):
                     it.setToolTip(8, "Draft run: not scored because the set model is Sealed-only.")
                 if r.get("trophy"):
@@ -2292,7 +2295,7 @@ class DeckSearchTab(QWidget):
                 if r.get("is_rescue"):
                     ba = "★ " + ba
                 b0m, b1m, md = r.get("b0_model_score"), r.get("b1_model_score"), r.get("model_score_delta")
-                is_draft = r.get("fmt") not in ("bo1", "bo3")
+                is_draft = r.get("fmt") not in ("bo1", "bo3", EXTRA_SEALED_FMT)
                 if b0m is not None and b1m is not None and md is not None:
                     md_s = f"{b0m:.0f} → {b1m:.0f} ({md:+.0f})"
                 else:
@@ -2333,6 +2336,8 @@ class DeckSearchTab(QWidget):
         if not fmts:
             return None
         rf = str(r.get("fmt") or "")
+        if rf == EXTRA_SEALED_FMT:                           # Arena Direct / Qualifier Sealed plays Bo1: the card values shown are the Bo1 ones
+            rf = "bo1"
         if r.get("drafted_pool") and "bo1" in fmts:          # a draft run of a pick-file set: Premier Draft plays Bo1
             return "bo1"
         if rf in fmts:
@@ -2609,7 +2614,7 @@ class DeckSearchTab(QWidget):
         if r is None:
             return
         sc = self.set_code()
-        fmt = "bo1" if r.get("drafted_pool") else str(r.get("fmt") or "bo3")
+        fmt = "bo1" if r.get("drafted_pool") or r.get("fmt") == EXTRA_SEALED_FMT else str(r.get("fmt") or "bo3")
         text = self.api.deck_search_text(sc, r)
         self.openInBuilderRequested.emit(sc, fmt, text)
         self.statusMessage.emit(f"Opened {sc} deck in Deck Builder")

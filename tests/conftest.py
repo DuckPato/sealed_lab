@@ -222,6 +222,22 @@ def calc(tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
+def draft_calc(calc, tmp_path_factory):
+    """`calc`'s home copied (never linked) and recalculated with the draft formats on (4 Sealed draws, 3 draft draws): a TST model with
+    dbo1 / dbo3.  Shared by the draft-format and Sealed-vs-Draft tests."""
+    import shutil
+
+    from sealed_lab.model import pipeline
+
+    home = tmp_path_factory.mktemp("draft_home") / "h"
+    shutil.copytree(calc["home"], home)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("SEALED_LAB_HOME", str(home))
+        meta = pipeline.calculate("TST", n_jobs=2, n_boot=4, draft_formats=True, draft_boot=3)
+    return dict(home=home, meta=meta)
+
+
+@pytest.fixture(scope="session")
 def model(calc):
     from sealed_lab.model.artifact import SetModel
 

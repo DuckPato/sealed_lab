@@ -36,7 +36,7 @@ from sealed_lab import config
 log = logging.getLogger(__name__)
 
 VERSION = 3
-FORMATS = ("draft", "bo1", "bo3")
+FORMATS = ("draft", "bo1", "bo3", config.EXTRA_SEALED_FMT)       # (the last one: Arena Direct / Qualifier Sealed games, shown here only)
 PAIRS = ("WU", "WB", "WR", "WG", "UB", "UR", "UG", "BR", "BG", "RG")
 MIN_ROW_GAMES = 30            # card x pair rows with fewer in-hand games are left out of the file
 TAU_MIN_GAMES = 300           # cards with at least this many in-hand games in a pair estimate the spread tau

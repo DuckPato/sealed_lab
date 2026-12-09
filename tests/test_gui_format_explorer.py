@@ -428,3 +428,71 @@ def test_deck_shape_box_shows_the_pairs_rules_and_card_roles(win, monkeypatch):
     info = next(it.info for it in p.chart.points if it.info["card"]["name"] == card["name"])
     p.chart.clicked.emit(info)
     assert p.panel_roles.text() == "Roles: removal, flyer" and p.panel_roles.isVisibleTo(p)
+
+
+def test_the_extra_sealed_format_is_offered_only_for_a_set_with_those_games(win):
+    import dataclasses
+
+    p = win.format_explorer_tab.pair_page
+    sc = p.set_code()
+    assert p.fmt_combo.findData("bo1x") < 0                      # the fake sets have none: Draft, Bo1, Bo3 only
+    p.statuses[sc] = dataclasses.replace(p.statuses[sc], n_extra_games=500)
+    p._sync_extra_format(sc)
+    ix = p.fmt_combo.findData("bo1x")
+    assert ix >= 0 and p.fmt_combo.itemText(ix) == "Arena Direct / Qualifier Sealed"
+    p.fmt_combo.setCurrentIndex(ix)
+    assert p.fmt() == "bo1x"
+    p.statuses[sc] = dataclasses.replace(p.statuses[sc], n_extra_games=0)
+    p._sync_extra_format(sc)                                     # the set changed to one without them: back to Sealed Bo1
+    assert p.fmt_combo.findData("bo1x") < 0 and p.fmt() == "bo1"
+
+
+# ------------------------------------------------------------------------------------------------------ Sealed vs Draft page
+
+def _open_compare(win, pair="bo1"):
+    tab = win.format_explorer_tab
+    c = tab.compare_page
+    c.cache.clear()
+    c.data = None
+    ix = c.pair_combo.findData(pair)
+    c.pair_combo.setCurrentIndex(ix)
+    tab.page_buttons["compare"].click()
+    c.sync()
+    wait_until(lambda: tab.current_page() == "compare" and c.data is not None and not c.task.running, what="comparison loaded")
+    return tab, c
+
+
+def _num(text: str) -> float:
+    return float(text.replace("−", "-"))
+
+
+def test_sealed_vs_draft_page_has_the_headline_columns_and_note(win):
+    tab, c = _open_compare(win, "bo1")
+    assert list(tab.page_buttons) == ["pairs", "decks", "compare"] and tab.page_buttons["compare"].text() == "Sealed vs Draft"
+    assert c.set_code() == tab.pair_page.set_code()
+    assert [c.table.horizontalHeaderItem(i).text() for i in range(7)] == [
+        "Card", "Sealed", "Draft", "Difference seen", "Likely difference", "Certainty", "Games (Sealed / Draft)"]
+    assert c.headline.isVisibleTo(c) and c.headline.text().startswith("Small real differences exist")
+    assert c.table.rowCount() == c.n_shown > 5
+    assert "hundreds of cards are compared at once" in c.note.text()
+    assert c.pair_combo.count() == 2
+
+
+def test_sealed_vs_draft_default_sort_is_the_size_of_the_likely_difference_and_clear_rows_are_marked(win):
+    tab, c = _open_compare(win, "bo1")
+    sizes = [abs(_num(c.table.item(i, 4).text())) for i in range(c.table.rowCount())]
+    assert sizes == sorted(sizes, reverse=True)
+    assert c.table.item(0, 5).text().endswith("clear") and c.table.item(0, 5).font().bold()
+    assert c.data["rows"][0]["name"] == c.table.item(0, 0).text()
+    c.table.sortByColumn(5, Qt.SortOrder.AscendingOrder)                         # every column sorts
+    certs = [float(c.table.item(i, 5).text().split("%")[0]) for i in range(c.table.rowCount())]
+    assert certs == sorted(certs)
+    c.search.setText("zzzz-no-card")
+    assert c.table.rowCount() == 0
+
+
+def test_sealed_vs_draft_bo3_is_only_luck_and_says_so(win):
+    tab, c = _open_compare(win, "bo3")
+    assert c.headline.text().startswith("With this much data, the differences between Sealed and Draft are no bigger than luck")
+    assert all(c.table.item(i, 5).text() == "50%" for i in range(c.table.rowCount()))
+

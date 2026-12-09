@@ -22,7 +22,7 @@ from typing import Callable
 import numpy as np
 import polars as pl
 
-from sealed_lab.config import BASICS, combined_keeps, event_format, is_combined_file
+from sealed_lab.config import BASICS, EXTRA_SEALED_FMT, combined_keeps, event_format, is_combined_file
 from sealed_lab.ingest.detect import csv_stream, normalize_header, open_binary, read_csv_block
 from sealed_lab.types import Cancelled
 
@@ -71,6 +71,14 @@ def shard_valid(corpus_dir: Path, fingerprint: str) -> dict | None:
         return None
     if meta.get("version") != SHARD_VERSION or not meta.get("ok"):
         return None
+    if is_combined_file(meta.get("path") or "") and not meta.get("combined_v"):
+        # a Combined shard written before the other Sealed events were kept (as their own events): re-ingest it while its source
+        # file is still there (a shard whose source is gone stays valid, without those events)
+        try:
+            if Path(meta.get("path") or "").exists():
+                return None
+        except OSError:
+            pass
     if meta.get("fmt") == "draft" and not meta.get("draft_pools_v"):
         # a draft shard written before draft pools were stored: re-ingest it while its source file is still there (a shard whose
         # source is gone stays valid: it is all there is, and a corpus without draft pools loads and models as before)
@@ -80,6 +88,14 @@ def shard_valid(corpus_dir: Path, fingerprint: str) -> dict | None:
         except OSError:
             pass
     return meta
+
+
+def _model_decks(games: pl.DataFrame, deck_cards: pl.DataFrame) -> int:
+    """Distinct decks of the shard's model games (decks only the extra Sealed events play are not counted)."""
+    if not games.height or not (games["fmt"] == EXTRA_SEALED_FMT).any():
+        return deck_cards["deck_key"].n_unique()
+    keys = games.filter(pl.col("fmt") != EXTRA_SEALED_FMT).select("deck_key").unique()
+    return deck_cards.join(keys, on="deck_key", how="semi")["deck_key"].n_unique()
 
 
 def _group_reduce(codes: np.ndarray, X: np.ndarray):
@@ -153,7 +169,8 @@ def process_game_file(
         color_acc: dict[str, np.ndarray] = {}
         size_hist = np.zeros(128, dtype=np.int64)
         row_base = 0
-        rows_total = rows_dropped = hand_viol = 0
+        rows_total = rows_dropped = hand_viol = rows_model = 0
+        extra_ids: set = set()          # draft_ids of the rows kept out of the model (pool audit and counts leave them out)
         carry = b""
         eof = False
         # Sealed pools = deck + sideboard of the build (basics excluded).  Draft events store theirs the same way (docs/draft_mode/RULE.md),
@@ -255,6 +272,8 @@ def process_game_file(
             rows_total += n0
             row_base += n0
             rows_dropped += int((~valid).sum())
+            g = g.drop("_valid")
+            passes = [(valid, False)]
             if combined:
                 evs = g["event"].to_numpy()
                 keep = np.ones(n0, dtype=bool)
@@ -263,48 +282,60 @@ def process_game_file(
                         m_e = (evs == e)
                         keep &= ~m_e
                         aside[str(e)] = aside.get(str(e), 0) + int((m_e & valid).sum())
-                valid = valid & keep
-            if not valid.all():
-                g = g.filter(pl.Series(valid))
-                Dm, Om, Am = Dm[valid], Om[valid], Am[valid]
-                if Sm is not None:
-                    Sm = Sm[valid]
-                deck_key = deck_key[valid]
-                gk = gk[valid]
-            g = g.drop("_valid")
-            n = g.height
-            if n == 0:
-                continue
-            games_parts.append(g)
-            mulligan_total += int(g["num_mulligans"].sum() or 0)
-            # --- decks (unique within chunk; keyed on the exact 63-bit deck_key to prevent bit-0 collisions)
-            uh, first = np.unique(deck_key, return_index=True)
-            U = Dm[first]
-            r, c = np.nonzero(U)
-            deck_trip_parts.append((r.astype(np.int64) + n_decks_seen, c.astype(np.int16), U[r, c]))
-            deck_h_parts.append(uh)
-            n_decks_seen += len(uh)
-            sizes = np.clip(Dm.sum(axis=1, dtype=np.int64), 0, 127)
-            size_hist += np.bincount(sizes, minlength=128)
-            # --- hands
-            hand_mask = (Om > 0) | (Am > 0)
-            hr, hc = np.nonzero(hand_mask)
-            hands_parts.append((gk[hr], hc.astype(np.int16), Om[hr, hc], Am[hr, hc]))
-            hand_viol += int(((Om.astype(np.int16) + Am) > Dm).any(axis=1).sum())
-            # --- color stats for the inferred-metadata fallback
-            mc = g["main_colors"].to_numpy()
-            umc, inv = np.unique(mc, return_inverse=True)
-            B = (Dm > 0)
-            for k, key in enumerate(umc):
-                cnt = B[inv == k].sum(axis=0, dtype=np.int64)
-                color_acc[key] = color_acc.get(key, 0) + cnt
-            # --- pools
-            if want_pools and Sm is not None:
-                P = (Dm[:, nonbasic_idx].astype(np.int16) + Sm[:, nonbasic_idx])
-                did = g["draft_id"].to_numpy()
-                ud, dinv = np.unique(did, return_inverse=True)
-                codes, mx, mn, cnt = _group_reduce(dinv, P)
-                pool_parts.append((ud[codes], mx, mn, cnt))
+                # the rows kept out of the model are not dropped: they are stored as their own events (fmt EXTRA_SEALED_FMT) for the
+                # descriptive views (Deck Search, Format Explorer).  They go through a pass of their own that feeds only the tables
+                # (games, decks, deck_cards, hands, pools): the model-row statistics (size histogram, violations, colour stats,
+                # row counts) are computed over the model rows exactly as before.
+                passes = [(valid & keep, False)]
+                if fmt in ("bo1", "bo3") and (valid & ~keep).any():
+                    passes.append((valid & ~keep, True))
+            g_all, Dm_all, Om_all, Am_all, Sm_all, dk_all, gk_all = g, Dm, Om, Am, Sm, deck_key, gk
+            for sel, extra in passes:
+                if sel.all():
+                    g, Dm, Om, Am, Sm, deck_key, gk = g_all, Dm_all, Om_all, Am_all, Sm_all, dk_all, gk_all
+                else:
+                    g = g_all.filter(pl.Series(sel))
+                    Dm, Om, Am, deck_key, gk = Dm_all[sel], Om_all[sel], Am_all[sel], dk_all[sel], gk_all[sel]
+                    Sm = Sm_all[sel] if Sm_all is not None else None
+                n = g.height
+                if n == 0:
+                    continue
+                if extra:
+                    g = g.with_columns(pl.lit(EXTRA_SEALED_FMT).alias("fmt"))
+                games_parts.append(g)
+                # --- decks (unique within chunk; keyed on the exact 63-bit deck_key to prevent bit-0 collisions)
+                uh, first = np.unique(deck_key, return_index=True)
+                U = Dm[first]
+                r, c = np.nonzero(U)
+                deck_trip_parts.append((r.astype(np.int64) + n_decks_seen, c.astype(np.int16), U[r, c]))
+                deck_h_parts.append(uh)
+                n_decks_seen += len(uh)
+                if not extra:
+                    rows_model += n
+                    sizes = np.clip(Dm.sum(axis=1, dtype=np.int64), 0, 127)
+                    size_hist += np.bincount(sizes, minlength=128)
+                # --- hands
+                hand_mask = (Om > 0) | (Am > 0)
+                hr, hc = np.nonzero(hand_mask)
+                hands_parts.append((gk[hr], hc.astype(np.int16), Om[hr, hc], Am[hr, hc]))
+                if not extra:
+                    hand_viol += int(((Om.astype(np.int16) + Am) > Dm).any(axis=1).sum())
+                    # --- color stats for the inferred-metadata fallback
+                    mc = g["main_colors"].to_numpy()
+                    umc, inv = np.unique(mc, return_inverse=True)
+                    B = (Dm > 0)
+                    for k, key in enumerate(umc):
+                        cnt = B[inv == k].sum(axis=0, dtype=np.int64)
+                        color_acc[key] = color_acc.get(key, 0) + cnt
+                # --- pools
+                if want_pools and Sm is not None:
+                    P = (Dm[:, nonbasic_idx].astype(np.int16) + Sm[:, nonbasic_idx])
+                    did = g["draft_id"].to_numpy()
+                    ud, dinv = np.unique(did, return_inverse=True)
+                    codes, mx, mn, cnt = _group_reduce(dinv, P)
+                    pool_parts.append((ud[codes], mx, mn, cnt))
+                    if extra:
+                        extra_ids.update(ud[codes].tolist())
             if progress:
                 progress(min(raw.tell() / size, 0.999))
     finally:
@@ -391,15 +422,23 @@ def process_game_file(
                        "n": [r[2] for r in cs_rows]}, schema={"main_colors": pl.String, "card": pl.Int32, "n": pl.Int64})
     cs.write_parquet(tmp / "colorstats.parquet", **zs)
 
+    # the pool audit lines and counts of the shard cover the model rows only (the extra Sealed events are audited apart)
+    audit_m = audit
+    if extra_ids:
+        only_x = extra_ids - set(games.filter(pl.col("fmt") != EXTRA_SEALED_FMT)["draft_id"].unique().to_list())      # (an event of its own: never mixed with model games in 17Lands' data, but safe)
+        audit_m = audit.filter(~pl.col("draft_id").is_in(list(only_x)))
+
     meta = dict(
         version=SHARD_VERSION, ok=True, fingerprint=fingerprint, path=str(path), set_code=set_code, event=ev, fmt=fmt,
-        names=names, rows=int(games.height), rows_read=int(rows_total), rows_dropped=int(rows_dropped),
-        n_decks=int(deck_cards["deck_key"].n_unique()) if deck_cards.height else 0,
+        names=names, rows=int(rows_model), rows_extra=int(games.height - rows_model), rows_read=int(rows_total), rows_dropped=int(rows_dropped),
+        n_decks=int(_model_decks(games, deck_cards)) if deck_cards.height else 0,
         deck_size_hist={str(i): int(v) for i, v in enumerate(size_hist) if v},
         hand_violations=int(hand_viol), missing_columns=missing_meta, set_aside_events=aside,
         draft_pools_v=1 if fmt == "draft" else None,
-        pool_games=int(audit["n_games"].sum()) if audit.height else 0,
-        pool_events=int(audit.height), pool_invariant=int(audit["invariant"].sum()) if audit.height else 0,
+        combined_v=1 if is_combined_file(path) else None,
+        pool_games=int(audit_m["n_games"].sum()) if audit_m.height else 0,
+        pool_events=int(audit_m.height), pool_invariant=int(audit_m["invariant"].sum()) if audit_m.height else 0,
+        pool_events_extra=int(audit.height - audit_m.height),
         seconds=round(time.time() - t0, 3),
     )
     (tmp / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")

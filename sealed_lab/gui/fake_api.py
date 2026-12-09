@@ -6,6 +6,7 @@ default 0.04; ``calculate_set`` takes ~40 steps).
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import random
 import re
@@ -534,6 +535,53 @@ def pair_cards(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict
     return dict(available=True, set_code=sc, fmt=fmt, source="picks" if picks else "games", measure="in deck" if picks else "in hand",
                 note=PC.NOTE_PICKS if picks else PC.NOTE, n_games=sum(p["games"] for p in pairs) // 8, tau=0.004 if thin else 0.021,
                 thin=thin, min_row_games=PC.MIN_ROW_GAMES, pairs=pairs, cards=cards)
+
+
+def format_compare(set_code: str, pair: str = "bo1", refresh: bool = False) -> dict:
+    """Synthetic 'Sealed vs Draft' table for fake_api: Best of 1 has a few clearly different cards (tau > 0), Best of 3 only luck
+    (tau = 0, every certainty 0.5); a pick-file set has no games and NEO has no Traditional Draft games."""
+    from sealed_lab import format_compare as FC
+
+    sc = set_code.upper()
+    _guard(sc)
+    fs, ev = FC.PAIRS[pair]
+    base = dict(version=FC.VERSION, set_code=sc, pair=pair, formats=[fs, ev], note=FC.NOTE, headline="", n_cards=0, n_clear=0, rows=[])
+    if _is_pick_set(sc):
+        return dict(base, available=False, reason=f"{sc} needs game data: this comparison is made from games, and the set has only pick files so far.")
+    if pair == "bo3" and sc == "NEO":
+        return dict(base, available=False, reason=f"{sc} has no Draft games for this comparison.")
+    rng = random.Random(f"format_compare_{sc}_{pair}")
+    real = pair == "bo1"
+    raw = []
+    for cid, d in sorted(_CARDS.items()):
+        if d["is_land"] or cid % 7 == 3:
+            continue
+        s_se, d_se = rng.uniform(0.8, 2.5), rng.uniform(0.4, 1.2)
+        true = (4.0 if cid % 13 == 0 else rng.gauss(0, 0.6)) if real else 0.0
+        vd = rng.gauss(0, 3.0)
+        vs = vd + true + rng.gauss(0, math.hypot(s_se, d_se))
+        raw.append((cid, d, vs, vd, s_se ** 2 + d_se ** 2, rng.randint(250, 5000), rng.randint(600, 20000)))
+    diffs = [r[2] - r[3] for r in raw]
+    mean = sum(diffs) / len(diffs)
+    var = sum((x - mean) ** 2 for x in diffs) / (len(diffs) - 1)
+    tau2 = max(0.0, var - sum(r[4] for r in raw) / len(raw)) if real else 0.0
+    rows = []
+    for (cid, d, vs, vd, v, ns, nd), diff in zip(raw, diffs):
+        ds = diff * tau2 / (tau2 + v) if tau2 > 0 else 0.0
+        sd = math.sqrt(tau2 * v / (tau2 + v)) if tau2 > 0 else 0.0
+        cert = FC.phi(abs(ds) / sd) if tau2 > 0 else 0.5
+        rows.append(dict(card_id=cid, name=d["name"], rarity="common", colors=d["colors"], sealed=round(vs, 2), draft=round(vd, 2),
+                         wr_sealed=round(55 + vs, 2), wr_draft=round(55 + vd, 2), n_sealed=ns, n_draft=nd, diff=round(diff, 2),
+                         likely=round(ds, 2), certainty=cert, clear=bool(tau2 > 0 and cert >= FC.CLEAR_AT)))
+    rows.sort(key=lambda r: (-abs(r["likely"]), -abs(r["diff"]), r["name"]))
+    n_clear = sum(r["clear"] for r in rows)
+    n = len(rows)
+    raw95 = sum(FC.phi(abs(x) / math.sqrt(r[4])) >= 0.95 for x, r in zip(diffs, raw))
+    head = (f"Small real differences exist: a typical card plays about ±{math.sqrt(tau2):.1f} points differently in Sealed than in Draft. With this much data, {n_clear} cards clearly differ; for the others the data cannot say which format is better." if tau2 > 0 else
+            FC.HEAD_NONE + f" {raw95} cards look 95% different on their own, about the {round(0.1 * n)} that luck alone gives when {n} cards are compared.")
+    time.sleep(_delay())
+    return dict(base, available=True, reason="", headline=head, n_cards=n, n_clear=n_clear, tau=round(math.sqrt(tau2), 3), n_raw95=raw95,
+                expected_raw95=round(0.1 * n), rows=rows)
 
 
 def archetype_wins(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:

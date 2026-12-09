@@ -106,7 +106,12 @@ def event_format(event: str | None) -> str | None:
 # ArenaDirect_Sealed + QualifierPlayInSealed, one row per game with its real event in `event_type`.  The app files them under the
 # event they extend (so a Combined file replaces the plain one and the games are never counted twice) and reads each row's own
 # event: the extra draft events go through the extra-draft hold-out test like PickTwo / QuickDraft, and the other Sealed events
-# are set aside (their decks and opponents differ from the Sealed queue; they have no hold-out test yet).
+# are kept out of the model (their decks and opponents differ from the Sealed queue; two hold-out tests failed).
+# Those other Sealed events are not dropped: they are stored with the format EXTRA_SEALED_FMT ("bo1x") so Deck Search and the Format
+# Explorer can show them as their own events.  "bo1x" is NOT a model format: two hold-out tests showed they make the models worse,
+# `ingest.corpus.load_corpus` hides them by default and no model, rate or report reads them (see tests/test_combined_files.py).
+EXTRA_SEALED_FMT = "bo1x"
+EXTRA_SEALED_LABEL = "Arena Direct / Qualifier Sealed"
 COMBINED_SUFFIX = "Combined"
 _KNOWN_EVENTS = frozenset().union(*FORMAT_EVENTS.values())
 

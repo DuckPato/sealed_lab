@@ -262,7 +262,8 @@ def set_status(set_code: str) -> SetStatus:
     return SetStatus(set_code=set_code, files=files, has_corpus=tables_ok, has_model=has_model, stale=stale,
                      formats=formats, n_games=n_games, built_at=built_at, warnings=warnings, pending=pending if stale else [],
                      missing=missing, folder=folders.set_folders().get(set_code, ""), note=note, provisional=prov,
-                     held_back=held_note)
+                     held_back=held_note,
+                     n_extra_games=sum((man.get("audit") or {}).get("extra_games", {}).values()) if tables_ok else 0)
 
 
 def list_sets() -> list[SetStatus]:
@@ -469,6 +470,13 @@ def _precompute_analysis(set_code: str) -> None:
             _se.splash_economics(set_code, fmt, refresh=True)
     except Exception:  # noqa: BLE001 - computed lazily on Report tab open instead
         logging.getLogger(__name__).info("could not precompute splash economics of %s", set_code, exc_info=True)
+    try:
+        from sealed_lab import format_compare as _fc
+
+        for pair in _fc.PAIRS:
+            _fc.compare(set_code, pair, refresh=True)
+    except Exception:  # noqa: BLE001 - computed on first Sealed vs Draft open instead
+        logging.getLogger(__name__).info("could not precompute the Sealed vs Draft comparison of %s", set_code, exc_info=True)
 
 
 class CalculationError(RuntimeError):
@@ -910,6 +918,18 @@ def splash_economics(set_code: str, fmt: str = "bo3", refresh: bool = False) -> 
     _guard(set_code)
     _needs_game_data(set_code)
     return SE.splash_economics(set_code.upper(), fmt, refresh=refresh)
+
+
+def format_compare(set_code: str, pair: str = "bo1", refresh: bool = False) -> dict:
+    """Each card's value in Sealed next to its value in Draft ("Sealed vs Draft" page of the Format Explorer): pair "bo1" (Sealed Bo1 vs
+    Premier Draft) or "bo3" (Sealed Bo3 vs Traditional Draft), the difference and how sure the data is about which format is better.
+    Purely descriptive: skill-adjusted in-hand effects from each format's own corpus games, with a certainty that allows for the
+    number of cards compared (see `sealed_lab.format_compare`); `available=False` with a plain `reason` when a side has no games or
+    the set has no game data.  Cached in the set's cache folder."""
+    from sealed_lab import format_compare as FC
+
+    _guard(set_code)
+    return FC.compare(set_code.upper(), pair, refresh=refresh)
 
 
 def pair_cards(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict:
@@ -1548,7 +1568,7 @@ def _date_ranges(set_code: str) -> dict:
         return hit[1]
     out: dict = {}
     try:
-        df = (pl.scan_parquet(p).select("fmt", "game_time").group_by("fmt")
+        df = (pl.scan_parquet(p).select("fmt", "game_time").filter(pl.col("fmt") != config.EXTRA_SEALED_FMT).group_by("fmt")      # (the extra Sealed events are no model format)
               .agg(pl.col("game_time").min().alias("lo"), pl.col("game_time").max().alias("hi")).collect())
         for r in df.iter_rows(named=True):
             out[str(r["fmt"])] = [str(r["lo"])[:10], str(r["hi"])[:10]]

@@ -19,7 +19,7 @@ import numpy as np
 import polars as pl
 
 from sealed_lab import CODE_VERSION
-from sealed_lab.config import BASICS
+from sealed_lab.config import BASICS, EXTRA_SEALED_FMT
 from sealed_lab.config import corpus_dir as _corpus_dir
 from sealed_lab.config import ensure_set_dirs
 from sealed_lab.ingest import cards as cards_mod
@@ -401,7 +401,15 @@ def build_corpus(
         staged[cdir / f"{name}.parquet"] = _stage(df, cdir / f"{name}.parquet")
 
     # --- audits
-    fmt_games = {r[0]: r[1] for r in games.group_by("fmt").len().iter_rows()}
+    # the extra Sealed events (Arena Direct / Qualifier Play-In, fmt "bo1x") are not a model format: every audit number below stays
+    # what it was without them, and they are counted apart (`extra_games`)
+    fmt_games = {r[0]: r[1] for r in games.group_by("fmt").len().iter_rows() if r[0] != EXTRA_SEALED_FMT}
+    extra_games = {r[0]: r[1] for r in games.filter(pl.col("fmt") == EXTRA_SEALED_FMT).group_by("event").len().sort("event").iter_rows()}
+    n_unique_decks, n_unique_builds = decks.height, builds.height
+    if extra_games:
+        mk = games.filter(pl.col("fmt") != EXTRA_SEALED_FMT).select("deck_key").unique()
+        n_unique_decks = int(decks.join(mk, on="deck_key", how="semi").height)
+        n_unique_builds = int(builds.filter(pl.col("fmt") != EXTRA_SEALED_FMT).height)
     pool_ev = {}
     draft_pool_ev: dict[str, list[int]] = {}
     hist: dict[str, int] = {}
@@ -442,7 +450,7 @@ def build_corpus(
         **({"draft_pool_events": {k: v[0] for k, v in draft_pool_ev.items()},
             "draft_pool_invariance_rate": {k: (v[1] / v[0] if v[0] else None) for k, v in draft_pool_ev.items()}} if draft_pool_ev else {}),
         hand_violation_rate=(viol / rows if rows else 0.0), rows_dropped=dropped,
-        unique_decks=int(decks.height), unique_builds=int(builds.height),
+        unique_decks=int(n_unique_decks), unique_builds=int(n_unique_builds), extra_games=extra_games,
     )
     unused = [f for f in files if f.kind in ("draft", "replay")]
     man_files = []
@@ -498,8 +506,13 @@ def build_corpus(
     return manifest
 
 
-def load_corpus(set_code: str) -> dict[str, pl.LazyFrame | pl.DataFrame]:
-    """Open the corpus tables. Big tables (games, deck_cards, hands, pools) are LazyFrames, the rest DataFrames."""
+def load_corpus(set_code: str, extra_events: bool = False) -> dict[str, pl.LazyFrame | pl.DataFrame]:
+    """Open the corpus tables. Big tables (games, deck_cards, hands, pools) are LazyFrames, the rest DataFrames.
+
+    By default this is the MODEL view: the extra Sealed events kept for Deck Search / Format Explorer (games with fmt "bo1x") are
+    left out, and builds / decks / deck_cards / hands / pools / pool_audit are cut down to what the remaining games use, so every
+    model and statistic reads exactly what it read before those events were stored.  `extra_events=True` returns everything.
+    A set without those events gets the very tables the files hold (no filtering at all)."""
     cdir = _corpus_dir(set_code.upper())
     out: dict[str, pl.LazyFrame | pl.DataFrame] = {}
     for t in TABLES:
@@ -507,4 +520,36 @@ def load_corpus(set_code: str) -> dict[str, pl.LazyFrame | pl.DataFrame]:
         if not p.exists():
             raise FileNotFoundError(f"corpus table missing: {p} (run calculate / build_corpus first)")
         out[t] = pl.scan_parquet(p) if t in LAZY_TABLES else pl.read_parquet(p)
+    if not extra_events and has_extra_events(set_code, out["games"]):
+        out = model_view(out)
+    return out
+
+
+def has_extra_events(set_code: str, games: pl.LazyFrame | None = None) -> bool:
+    """Whether the corpus holds games of the extra Sealed events: the manifest says so (no scan); without a manifest, a scan."""
+    man = read_manifest(set_code.upper())
+    if man and "extra_games" in (man.get("audit") or {}):
+        return bool(man["audit"]["extra_games"])
+    if games is None:
+        games = pl.scan_parquet(_corpus_dir(set_code.upper()) / "games.parquet")
+    return bool(games.filter(pl.col("fmt") == EXTRA_SEALED_FMT).select(pl.len()).collect().item())
+
+
+def model_view(tabs: dict) -> dict:
+    """The corpus tables without the extra Sealed events (fmt "bo1x") and without anything only they use.  Every table keeps its row
+    order (a plain filter, not a join: a join may reorder rows, and the models must see exactly what they saw before)."""
+    games_all = tabs["games"]
+    games = games_all.filter(pl.col("fmt") != EXTRA_SEALED_FMT)
+    used = games.select(pl.col("deck_key").unique().implode().alias("dk"), pl.col("draft_id").unique().implode().alias("ids")).collect()
+    dks, ids = used["dk"][0], used["ids"][0]
+    gone = games_all.filter(pl.col("fmt") == EXTRA_SEALED_FMT).select(pl.col("game_key").implode()).collect()["game_key"][0]
+    lazy = lambda df: df.lazy() if isinstance(df, pl.DataFrame) else df      # noqa: E731
+    out = dict(tabs)
+    out["games"] = games
+    out["builds"] = tabs["builds"].filter(pl.col("fmt") != EXTRA_SEALED_FMT)
+    out["decks"] = tabs["decks"].filter(pl.col("deck_key").is_in(dks))
+    out["deck_cards"] = lazy(tabs["deck_cards"]).filter(pl.col("deck_key").is_in(dks))
+    out["hands"] = lazy(tabs["hands"]).filter(~pl.col("game_key").is_in(gone))        # (every stored hand belongs to a kept game)
+    out["pools"] = lazy(tabs["pools"]).filter(pl.col("draft_id").is_in(ids))
+    out["pool_audit"] = tabs["pool_audit"].filter(pl.col("draft_id").is_in(ids))
     return out

@@ -3,6 +3,19 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.9 (2026-12-09)
+
+- **New Format Explorer page, Sealed vs Draft:** for each card, how its games went in Sealed next to how they went in Draft
+  (Best of 1: Sealed vs Premier Draft; Best of 3: Sealed vs Traditional Draft), from separate games and adjusted for player skill,
+  play/draw and mulligans. A "Likely difference" and a "Certainty" take into account that hundreds of cards are compared at once,
+  so luck alone cannot make a card look different; 95% or more is marked "clear". The headline says in plain words what the set's
+  data shows. On TRK, a card's value mostly carries over from Draft to Sealed: in Best of 1 a typical card differs by about half
+  a point and one card clearly differs (Fugitive Listener, better in Sealed); in Best of 3 nothing differs beyond luck.
+- **Arena Direct and Qualifier Play-In Sealed games are now shown:** Deck Search and Format Explorer offer them as their own
+  events ("Arena Direct / Qualifier Sealed", 73,206 TRK games), so you can look at what stronger players build and how their decks
+  do. They stay out of the model: added to the Bo1 model, or used as a separate one, they did not improve held-out games.
+- **TRK written report:** the Report tab now has a written report for TRK, from the full game data (Bo1 and Bo3).
+
 ## 0.2.8 (2026-12-08)
 
 - **TRK fully calculated:** the ready-made TRK now uses 17Lands' game data instead of pick files only: Sealed Bo1 (48,499
