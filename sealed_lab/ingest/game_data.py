@@ -22,6 +22,7 @@ from typing import Callable
 import numpy as np
 import polars as pl
 
+from sealed_lab import config
 from sealed_lab.config import BASICS, EXTRA_SEALED_FMT, combined_keeps, event_format, is_combined_file
 from sealed_lab.ingest.detect import csv_stream, normalize_header, open_binary, read_csv_block
 from sealed_lab.types import Cancelled
@@ -74,6 +75,16 @@ def shard_valid(corpus_dir: Path, fingerprint: str) -> dict | None:
     if is_combined_file(meta.get("path") or "") and not meta.get("combined_v"):
         # a Combined shard written before the other Sealed events were kept (as their own events): re-ingest it while its source
         # file is still there (a shard whose source is gone stays valid, without those events)
+        try:
+            if Path(meta.get("path") or "").exists():
+                return None
+        except OSError:
+            pass
+    want_v = config.themed_version(meta.get("set_code"), meta.get("event"))
+    if want_v != meta.get("themed_v"):
+        # a themed Sealed event (config.THEMED_SEALED) of this set and file was added or changed since the shard was written (or the
+        # shard was written before the table existed): re-ingest it while its source file is still there (a shard whose source is
+        # gone stays valid, as it is)
         try:
             if Path(meta.get("path") or "").exists():
                 return None
@@ -159,6 +170,10 @@ def process_game_file(
         # aside (config.combined_keeps)
         combined = bool(ev) and is_combined_file(path) and "event_type" in hset
         aside: dict[str, int] = {}
+        themed = config.themed_sealed(set_code, ev) if ev else None       # themed Sealed event whose games are left out (config.THEMED_SEALED)
+        themed_games = 0
+        themed_ids: set = set()
+        schema_frame: pl.DataFrame | None = None
 
         games_parts: list[pl.DataFrame] = []
         deck_h_parts: list[np.ndarray] = []
@@ -269,9 +284,26 @@ def process_game_file(
                 valid_expr.alias("_valid"),
             )
             valid = g["_valid"].to_numpy()
+            if schema_frame is None:
+                schema_frame = g.drop("_valid").head(0)
+            n_left = 0                               # rows of this block left out as themed (not "dropped rows": they are counted apart)
+            if themed is not None:
+                # the themed event's games (by the game's draft_time day, window inclusive; a row without a date stays) are left out
+                # of everything
+                day = g["draft_time"].dt.date()
+                gone = ((day >= themed.first) & (day <= themed.last)).fill_null(False).to_numpy()
+                if combined:                         # (the other events of a Combined file are not this themed event)
+                    gone &= (g["event"].to_numpy() == ev)
+                if gone.any():
+                    gv = gone & valid
+                    themed_games += int(gv.sum())
+                    if gv.any():
+                        themed_ids.update(g["draft_id"].filter(pl.Series(gv)).drop_nulls().unique().to_list())
+                    n_left = int(gone.sum())
+                    valid = valid & ~gone
             rows_total += n0
             row_base += n0
-            rows_dropped += int((~valid).sum())
+            rows_dropped += int((~valid).sum()) - n_left
             g = g.drop("_valid")
             passes = [(valid, False)]
             if combined:
@@ -351,7 +383,7 @@ def process_game_file(
     if games_parts:
         games = pl.concat(games_parts)
     else:
-        games = pl.DataFrame()
+        games = schema_frame if schema_frame is not None else pl.DataFrame()      # (every row left out: an empty table with the columns, so it merges)
     games.write_parquet(tmp / "games.parquet", **zs)
 
     # decks: dedupe by 63-bit deck_key over the whole file
@@ -436,6 +468,10 @@ def process_game_file(
         hand_violations=int(hand_viol), missing_columns=missing_meta, set_aside_events=aside,
         draft_pools_v=1 if fmt == "draft" else None,
         combined_v=1 if is_combined_file(path) else None,
+        themed_v=config.themed_version(set_code, ev),
+        themed_left_out=(dict(name=themed.name, first=themed.first.isoformat(), last=themed.last.isoformat(), dates=themed.dates_text(),
+                              event=themed.event, fmt=fmt, games=int(themed_games), pools=len(themed_ids), source=themed.source)
+                         if themed is not None else None),
         pool_games=int(audit_m["n_games"].sum()) if audit_m.height else 0,
         pool_events=int(audit_m.height), pool_invariant=int(audit_m["invariant"].sum()) if audit_m.height else 0,
         pool_events_extra=int(audit.height - audit_m.height),

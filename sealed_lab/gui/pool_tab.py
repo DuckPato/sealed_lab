@@ -985,9 +985,16 @@ class PoolTab(QWidget):
             self.fmt_radios[want].setChecked(True)
         shown = H.DRAFT_FORMATS if show_draft else FORMATS
         n = {f: st.n_games.get(f, 0) for f in shown if f in st.formats}
-        if n and not show_draft:
-            self.fmt_note.setText("Games in the data: " + " · ".join(f"{f.upper()} {v:,}" for f, v in n.items())
-                                  + ("" if self._fmt_user and self._fmt_user[0] == self.set_code else " — preselected: more data"))
+        gone = dict(getattr(st, "no_sealed", None) or {})            # a Sealed format whose games were all themed events left out: say why
+        for f in ("bo1", "bo3"):
+            self.fmt_radios[f].setToolTip(gone.get(f) or H.FORMAT_HELP)
+        if (n or gone) and not show_draft:
+            lines = []
+            if n:
+                lines.append("Games in the data: " + " · ".join(f"{f.upper()} {v:,}" for f, v in n.items())
+                             + ("" if self._fmt_user and self._fmt_user[0] == self.set_code else " — preselected: more data"))
+            lines += list(gone.values())
+            self.fmt_note.setText("\n".join(lines))
             self.fmt_note.setVisible(True)
         else:
             self.fmt_note.setVisible(False)

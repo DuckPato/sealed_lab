@@ -533,8 +533,10 @@ class ReportTab(QWidget):
     def _update_controls(self) -> None:
         st = self.statuses.get(self.set_code())
         have = set(getattr(st, "formats", []) or []) if st is not None else set()
+        gone = dict(getattr(st, "no_sealed", None) or {}) if st is not None else {}
         for f, r in (("bo1", self.fmt_bo1), ("bo3", self.fmt_bo3)):
             r.setEnabled(f in have)                              # (for "All sets" both stay disabled: the tables show both formats)
+            r.setToolTip(gone[f] if f in gone else (H.FORMAT_BO1_LABEL if f == "bo1" else H.FORMAT_BO3_LABEL))   # (a themed Sealed event left out: say why)
         every = self.set_code() == ALL
         self.refresh_btn.setEnabled(bool(self.set_code()) and not every and not self.task.running and self.set_code() not in self.calculating
                                     and not self._is_provisional(self.set_code()))

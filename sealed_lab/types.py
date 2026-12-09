@@ -41,6 +41,8 @@ class SetStatus:
     note: str = ""                                      # "ready-made model from sealed_lab X (built D)" for a set that came in the release zip
     provisional: bool = False                           # the model is a provisional one, built from 17Lands pick files (no game data yet)
     held_back: str = ""                                 # plain-language note on new files set aside (ingest/held.py); "" = none
+    left_out: list[str] = field(default_factory=list)  # plain lines on games of themed Sealed events the ingest left out (config.THEMED_SEALED); [] = none
+    no_sealed: dict[str, str] = field(default_factory=dict)   # {"bo1": plain reason} for a Sealed format whose games were all themed events left out; {} = none
     n_extra_games: int = 0                              # games of the Arena Direct / Qualifier Play-In Sealed events (not in n_games: no model uses them)
 
 

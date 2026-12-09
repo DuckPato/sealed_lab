@@ -440,8 +440,10 @@ class DraftAssistantTab(QWidget):
         have = set(getattr(st, "formats", []) or []) if st is not None else set()
         if not have and self.pick_list_panel.current is not None and self.pick_list_panel.current.get("set_code") == sc:
             have = set(self.pick_list_panel.current.get("available_formats") or [])
+        gone = dict(getattr(st, "no_sealed", None) or {}) if st is not None else {}
         for f, rb in (("bo1", self.fmt_bo1), ("bo3", self.fmt_bo3)):
             rb.setEnabled(bool(sc) and (not have or f in have))
+            rb.setToolTip(gone.get(f) or (_FMT_BO1_TIP if f == "bo1" else _FMT_BO3_TIP))                       # (a themed Sealed event left out: say why the format is off)
         self.refresh_btn.setEnabled(bool(sc) and not self.pick_list_panel.task.running and sc not in self.calculating)
 
     # ------------------------------------------------------------------ sets & lifecycle

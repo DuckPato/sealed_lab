@@ -288,10 +288,10 @@ def load_builder_composition(set_code: str, path: str | Path | None = None) -> d
 MIN_PLAUSIBLE_CREATURES = 5   # players' average below this means missing card types, not a real count
 
 
-def _builder_facts(builder: dict, facts: list[dict], noclear: list[dict]) -> None:
+def _builder_facts(builder: dict, facts: list[dict], noclear: list[dict], only: set[str] | None = None) -> None:
     for fmt in FORMATS:
         res = (builder.get("formats") or {}).get(fmt)
-        if not res:
+        if not res or (only is not None and fmt not in only):     # (a builder comparison left from a format the model no longer has)
             continue
         for k, label in BUILDER_METRICS.items():
             m = res.get(k)
@@ -345,7 +345,7 @@ def facts_from_reports(set_code: str, reports: dict[str, dict], builder: dict | 
         if fmt in reports:
             _facts_of_format(fmt, reports[fmt], facts, noclear)
     if builder:
-        _builder_facts(builder, facts, noclear)
+        _builder_facts(builder, facts, noclear, only=set(reports))
     ids = [f["id"] for f in facts]
     assert len(ids) == len(set(ids)), "duplicate fact ids"
     return dict(version=FACTS_VERSION, report_version=R.REPORT_VERSION, set=set_code.upper(), formats=[f for f in FORMATS if f in reports],

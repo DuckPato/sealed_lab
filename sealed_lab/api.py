@@ -174,6 +174,7 @@ def set_status(set_code: str) -> SetStatus:
     """State of a set: registered files, corpus / model presence, `stale` (a recalculation is pending) and WHY (`pending`: plain-language
     reasons, e.g. "2 new files: game_data_public.HOB.TradSealed.csv.gz …"), files that vanished from disk (`missing`)."""
     from sealed_lab import bundled
+    from sealed_lab.ingest import corpus as corpus_mod
     from sealed_lab.ingest import folders
 
     set_code = set_code.upper()
@@ -238,6 +239,9 @@ def set_status(set_code: str) -> SetStatus:
             and get_option(set_code, "draft_calc_built_at", "") != meta.get("built_at")):
         stale = True                                       # "Also build draft models" was switched on after the last calculation
         pending.append("the draft models are requested for this set (\"Also build draft models\") but not built yet: calculate again")
+    if has_model and tables_ok and not stale and not ready_made and corpus_mod.themed_pending(set_code, files, man):
+        stale = True                                       # a themed Sealed event is now left out (config.THEMED_SEALED): the tables still hold its games
+        pending.append("games of a themed Sealed event are now left out of the data: calculate again")
     if stale and not pending:
         pending.append("the data changed since the model was built")
     missing = folders.missing_files(set_code)
@@ -263,6 +267,8 @@ def set_status(set_code: str) -> SetStatus:
                      formats=formats, n_games=n_games, built_at=built_at, warnings=warnings, pending=pending if stale else [],
                      missing=missing, folder=folders.set_folders().get(set_code, ""), note=note, provisional=prov,
                      held_back=held_note,
+                     no_sealed={f: r for f in ("bo1", "bo3") if tables_ok and (r := corpus_mod.no_sealed_reason(set_code, f, man))},
+                     left_out=config.themed_notes((man.get("audit") or {}).get("left_out", [])) if tables_ok else [],
                      n_extra_games=sum((man.get("audit") or {}).get("extra_games", {}).values()) if tables_ok else 0)
 
 
@@ -442,7 +448,10 @@ def _precompute_analysis(set_code: str) -> None:
     A failure here never fails the calculation: the tab then computes them on first open, as before."""
     from sealed_lab import report
 
+    have = (_read_json(config.model_dir(set_code.upper()) / "meta.json") or {}).get("formats")
     for fmt in ("bo1", "bo3"):
+        if have is not None and fmt not in have:           # (a set with no Bo1 model, e.g. its Sealed Bo1 was a themed event left out: no Bo1 analysis)
+            continue
         try:
             rep = report.get_report(set_code, fmt, refresh=True)
         except Exception:  # noqa: BLE001 - logged; the model itself is fine
@@ -1633,6 +1642,11 @@ def set_overview(set_code: str) -> dict:
                                  size=f.size, note=f.note, date=_file_date(f.path), missing=f.path in gone) for f in
                             sorted(files, key=lambda f: (_KIND_ORDER.get(f.kind, 9), f.event or "", f.path))],
                      model=None)
+    from sealed_lab.ingest import corpus as corpus_mod
+
+    for f in ("bo1", "bo3"):                         # a Sealed format whose games were all themed events left out has no row (Sets tab: "Left out")
+        if not out["games"].get(f) and corpus_mod.no_sealed_reason(set_code, f, man):
+            out["games"].pop(f, None)
     rs = _cached_json(config.cache_dir(set_code) / "replay" / "summary.json")
     if rs and rs.get("events"):
         out["replay_games"] = sum(int(e.get("n_games") or 0) for e in rs["events"])

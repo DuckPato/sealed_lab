@@ -56,6 +56,11 @@ from .widgets import (
 from .workers import TaskController
 
 WATCH_POLL_MS = 5000
+MISSING_COLUMNS = ["Card", "Color", "Rarity", "Value (pp)"]
+MISSING_TOOLTIP = (
+    "Cards the other drafters took from this pack since you last saw it (an 8-player pod: the pack you see at "
+    "pick N came back from pick N\u22128). A hint of which colors the others are taking; not a pick recommendation."
+)
 TABLE_COLUMNS = ["#", "Card", "Color", "MV", "Rarity", "Value (pp)", "95% CI", "Color fit", "Data"]
 
 
@@ -279,6 +284,34 @@ class LivePickPanel(QWidget):
         self.color_bar = PickedColorBar()
         root.addWidget(self.color_bar)
 
+        # Missing cards (wheel picks): what the other drafters took from this pack since you last saw it
+        self.missing_box = QFrame()
+        self.missing_box.setFrameShape(QFrame.Shape.StyledPanel)
+        self.missing_box.setProperty("card", True)
+        mbl = QVBoxLayout(self.missing_box)
+        mbl.setContentsMargins(10, 6, 10, 6)
+        mbl.setSpacing(4)
+        self.missing_header = QLabel("")
+        self.missing_header.setFont(sized_font(self.font(), 0, bold=True))
+        self.missing_header.setWordWrap(True)
+        self.missing_header.setToolTip(MISSING_TOOLTIP)
+        mbl.addWidget(self.missing_header)
+        self.missing_colors_label = muted(QLabel(""))
+        mbl.addWidget(self.missing_colors_label)
+        self.missing_table = make_table(MISSING_COLUMNS)
+        self.missing_table.setMouseTracking(True)
+        self.missing_table.viewport().setMouseTracking(True)
+        mhdr = self.missing_table.horizontalHeader()
+        mhdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in range(1, len(MISSING_COLUMNS)):
+            mhdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        self.missing_table.setMaximumHeight(210)
+        self.missing_table.cellEntered.connect(self._on_missing_hovered)
+        self.missing_table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._on_missing_hovered(r, 0))
+        mbl.addWidget(self.missing_table)
+        self.missing_box.setVisible(False)
+        root.addWidget(self.missing_box)
+
         # Main splitter: ranked pack table + card preview
         split = QSplitter(Qt.Orientation.Horizontal)
         self.split = split
@@ -381,9 +414,11 @@ class LivePickPanel(QWidget):
             elif sc_norm and sc_norm not in self.statuses and not detected:
                 self._clear_rank_state()
                 self.table.setRowCount(0)
+                self._hide_missing()
                 self.pack_header.setText(f"No model is calculated for {sc_norm} yet.")
         elif sc_norm and sc_norm not in self.statuses and not self._active_source:
             self._clear_rank_state()
+            self._hide_missing()
             self.pack_header.setText(
                 f"No model is calculated for {sc_norm} yet. Read the Arena log or select a calculated set to rank packs."
             )
@@ -423,6 +458,9 @@ class LivePickPanel(QWidget):
         fmts = set(getattr(st, "formats", []) or ["bo1", "bo3"])
         self.fmt_bo1.setEnabled("bo1" in fmts)
         self.fmt_bo3.setEnabled("bo3" in fmts)
+        gone = dict(getattr(st, "no_sealed", None) or {})        # (a themed Sealed event left out: say why the format is off)
+        self.fmt_bo1.setToolTip(gone.get("bo1", ""))
+        self.fmt_bo3.setToolTip(gone.get("bo3", ""))
         if self.fmt() not in fmts:
             if "bo1" in fmts:
                 self.fmt_bo1.setChecked(True)
@@ -509,6 +547,7 @@ class LivePickPanel(QWidget):
             self.pack_header.setText(reason)
             self.color_bar.set_summary(None)
             self.table.setRowCount(0)
+            self._hide_missing()
             self.warn_box.set_lines([])
             if not getattr(self, "_quiet_read", False):
                 self.statusMessage.emit(reason)
@@ -544,6 +583,7 @@ class LivePickPanel(QWidget):
             )
             self.warn_box.set_lines(list(self.draft_state.get("warnings") or []) + [msg])
             self.table.setRowCount(0)
+            self._hide_missing()
             return
 
         self._active_pack = pack
@@ -558,6 +598,7 @@ class LivePickPanel(QWidget):
                 list(self.draft_state.get("warnings") or []) + ["The latest draft entry has no remaining cards in the pack."]
             )
             self.table.setRowCount(0)
+            self._hide_missing()
             return
 
         # Even when the pack is empty (e.g. completed draft), still compute the picks summary if picks exist.
@@ -580,6 +621,7 @@ class LivePickPanel(QWidget):
         self._active_pack = pack
         self._active_picked = picked
         self._active_source = "manual"
+        self._hide_missing()
         self.pack_header.setText(f"Manual pack ({len(pack)} cards, {len(picked)} picked) · {sc}")
         self._run_ranking(sc, pack, picked)
 
@@ -598,7 +640,13 @@ class LivePickPanel(QWidget):
         sort_mode = self.sort_mode()
         pack_copy = list(pack)
         picked_copy = list(picked)
-        req_key = (set_code, fmt, sort_mode, tuple(pack_copy), tuple(picked_copy))
+        missing_copy: list[str | int] = []
+        seen_pick = 0
+        if self._active_source == "arena" and self.draft_state:
+            missing_copy = list(self.draft_state.get("missing_cards") or [])
+            seen_pick = int(self.draft_state.get("missing_seen_pick") or 0)
+        own_known = bool((self.draft_state or {}).get("missing_own_pick_known", True))
+        req_key = (set_code, fmt, sort_mode, tuple(pack_copy), tuple(picked_copy), tuple(missing_copy), seen_pick, own_known)
         self._rank_key = req_key
         if self.rank_task.running:
             self._pending_rank = (set_code, pack_copy, picked_copy)
@@ -609,16 +657,25 @@ class LivePickPanel(QWidget):
 
         def job(progress=None, cancel=None):
             res = self.api.rank_draft_pack(set_code, pack_copy, picked_copy, fmt=fmt, sort=sort_mode)
-            return dict(_rank_key=req_key, payload=res)
+            res_missing = None
+            if missing_copy:
+                res_missing = self.api.rank_draft_pack(set_code, missing_copy, picked_copy, fmt=fmt, sort="value")
+            return dict(_rank_key=req_key, payload=res, missing=res_missing)
 
         self.rank_task.run(job, label=f"rank pack {set_code} {fmt}")
         self._update_controls()
 
     def _on_rank_result(self, res: dict) -> None:
+        missing_res = None
         if isinstance(res, dict) and "_rank_key" in res and "payload" in res:
             if res["_rank_key"] != self._rank_key:
                 return  # stale result from an earlier option/pack
+            missing_res = res.get("missing")
+            key = res["_rank_key"]
+            missing_info = (int(key[6]), bool(key[7])) if isinstance(key, tuple) and len(key) >= 8 else (0, True)
             res = res["payload"]
+        else:
+            missing_info = (0, True)
         self.last_result = dict(res or {})
         self.prov_banner.setVisible(bool(self.last_result.get("provisional")))
         self.color_bar.set_summary(self.last_result.get("pool_summary"))
@@ -645,6 +702,10 @@ class LivePickPanel(QWidget):
         self.warn_box.set_lines(warns)
 
         self._populate_table(cards)
+        if missing_res and self._active_source == "arena":
+            self._populate_missing(missing_res, missing_info[0], missing_info[1])
+        else:
+            self._hide_missing()
         if cards:
             self._on_row_hovered(0, 0)
         self.packUpdated.emit(self.last_result)
@@ -719,6 +780,71 @@ class LivePickPanel(QWidget):
             for col_idx, it in enumerate((rank_it, name_it, col_it, mv_it, rar_it, val_it, ci_it, fit_it, data_it)):
                 self.table.setItem(r, col_idx, it)
 
+    def _hide_missing(self) -> None:
+        self.missing_table.setRowCount(0)
+        self.missing_header.setText("")
+        self.missing_colors_label.setText("")
+        self.missing_box.setVisible(False)
+
+    def _populate_missing(self, res: dict[str, Any], seen_pick: int, own_known: bool) -> None:
+        """Show the cards the other drafters took from this pack (wheel pick), best value first."""
+        sem = semantic()
+        cards = [
+            c for c in (res.get("cards") or [])
+            if not live_pick.is_basic_land(c, str(c.get("name") or ""))
+        ]
+        cards.sort(key=lambda c: (c.get("value_pp") is None, -(c.get("value_pp") or 0.0)))
+        if not cards:
+            self._hide_missing()
+            return
+        n = len(cards)
+        head = f"Missing from this pack: {n} card{'' if n == 1 else 's'} taken since you saw it at pick {seen_pick}"
+        if not own_known:
+            head += " (your own pick from then could not be read, so it is in the list)"
+        self.missing_header.setText(head)
+        counts = {c: 0 for c in live_pick.COLORS}
+        colorless = 0
+        for c in cards:
+            cols = [ch for ch in str(c.get("colors") or "") if ch in counts]
+            for ch in cols:
+                counts[ch] += 1
+            if not cols and c.get("card_id") is not None and not c.get("is_land"):
+                colorless += 1
+        self.missing_colors_label.setText(
+            "Taken: " + " \u00b7 ".join(f"{ch} {counts[ch]}" for ch in live_pick.COLORS) + f" \u00b7 colorless {colorless}"
+        )
+        self.missing_table.setRowCount(n)
+        for r, c in enumerate(cards):
+            name_it = QTableWidgetItem(str(c.get("name") or ""))
+            name_it.setData(Qt.ItemDataRole.UserRole, c)
+            cols_txt = str(c.get("colors") or "") or ("Land" if c.get("is_land") else ("C" if c.get("card_id") is not None else "—"))
+            col_it = QTableWidgetItem(cols_txt)
+            col_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            rar_raw = str(c.get("rarity") or "")
+            rar_it = QTableWidgetItem(rar_raw[:1].upper() + rar_raw[1:] if rar_raw else "\u2014")
+            vpp = c.get("value_pp")
+            val_it = QTableWidgetItem("\u2014" if vpp is None else f"{vpp:+.2f}")
+            val_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            if vpp is not None:
+                val_it.setForeground(QBrush(sem["good"] if vpp > 0 else sem["bad"] if vpp < 0 else self.palette().text().color()))
+            for col_idx, it in enumerate((name_it, col_it, rar_it, val_it)):
+                self.missing_table.setItem(r, col_idx, it)
+        self.missing_box.setVisible(True)
+
+    def _on_missing_hovered(self, row: int, _col: int) -> None:
+        if row < 0 or row >= self.missing_table.rowCount():
+            return
+        it = self.missing_table.item(row, 0)
+        card = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
+        if not isinstance(card, dict):
+            return
+        sc = (self.last_result or {}).get("set_code") or self.selected_set() or ""
+        name = str(card.get("name") or "")
+        vpp = card.get("value_pp")
+        ci = card.get("ci_text") or "\u2014"
+        vtxt = "\u2014" if vpp is None else f"{vpp:+.2f} pp (95% CI: {ci})"
+        self.preview.show_card(sc, name, f"<b>{escape(name)}</b><br>{escape(vtxt)}<br>Taken by another drafter")
+
     def _on_row_hovered(self, row: int, _col: int) -> None:
         if row < 0 or row >= self.table.rowCount():
             return
@@ -731,7 +857,8 @@ class LivePickPanel(QWidget):
         sc = (self.last_result or {}).get("set_code") or self.selected_set() or ""
         name = str(card.get("name") or "")
         vpp = card.get("value_pp")
-        vtxt = "—" if vpp is None else f"{vpp:+.2f} pp (95% CI: {card.get('ci_text', '—')})"
+        ci = card.get("ci_text") or "—"
+        vtxt = "—" if vpp is None else f"{vpp:+.2f} pp (95% CI: {ci})"
         parts = [f"<b>{escape(name)}</b>", escape(vtxt), f"Color fit: {escape(str(card.get('color_fit') or ''))}"]
         if card.get("color_fit_detail"):
             parts.append(escape(str(card["color_fit_detail"])))

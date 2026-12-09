@@ -214,7 +214,12 @@ def compute(games: pl.DataFrame, hands: pl.LazyFrame | pl.DataFrame, cards: pl.D
     g = games.filter(pl.col("fmt") == fmt).with_columns(pair=pl.col("main_colors").fill_null("").map_elements(_pair_key, return_dtype=pl.String))
     g = g.filter(pl.col("pair").is_in(PAIRS))
     if g.height == 0:
-        return _unavailable(set_code, fmt, "No games of two-color decks in this format.")
+        why = ""
+        if set_code and fmt in ("bo1", "bo3") and not (games["fmt"] == fmt).any():
+            from sealed_lab.ingest.corpus import no_sealed_reason
+
+            why = no_sealed_reason(set_code, fmt)                       # (a themed Sealed event left out: say which)
+        return _unavailable(set_code, fmt, why or "No games of two-color decks in this format.")
     p = _expected(g)
     y = g["won"].cast(pl.Float64).to_numpy()
     g = g.select("game_key", "draft_id", "pair", "won").with_columns(r=pl.Series(y - p))

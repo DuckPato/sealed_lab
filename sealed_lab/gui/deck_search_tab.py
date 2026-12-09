@@ -2615,6 +2615,9 @@ class DeckSearchTab(QWidget):
             return
         sc = self.set_code()
         fmt = "bo1" if r.get("drafted_pool") or r.get("fmt") == EXTRA_SEALED_FMT else str(r.get("fmt") or "bo3")
+        have = list(getattr(self.statuses.get(sc), "formats", None) or [])
+        if fmt == "bo1" and have and "bo1" not in have:        # a set with no Bo1 model (its Sealed Bo1 was a themed event left out): the Bo3 model
+            fmt = "bo3" if "bo3" in have else fmt
         text = self.api.deck_search_text(sc, r)
         self.openInBuilderRequested.emit(sc, fmt, text)
         self.statusMessage.emit(f"Opened {sc} deck in Deck Builder")

@@ -19,6 +19,7 @@ import numpy as np
 import polars as pl
 
 from sealed_lab import CODE_VERSION
+from sealed_lab import config
 from sealed_lab.config import BASICS, EXTRA_SEALED_FMT
 from sealed_lab.config import corpus_dir as _corpus_dir
 from sealed_lab.config import ensure_set_dirs
@@ -431,6 +432,9 @@ def build_corpus(
         dropped += m["rows_dropped"]
         if m["missing_columns"]:
             warnings.append(f"{Path(m['path']).name}: missing columns {m['missing_columns']}")
+    # the games of themed Sealed events (config.THEMED_SEALED) the ingest left out: nothing in the app uses them, they are only reported
+    left_out = [{k: v for k, v in dict(m["themed_left_out"], themed_v=m.get("themed_v")).items() if k != "source"} for m in (metas[f.fingerprint] for f in used)
+                if m.get("themed_left_out") and m["themed_left_out"].get("games")]
     pool_rate = {k: (v[1] / v[0] if v[0] else None) for k, v in pool_ev.items()}
     for k, r in pool_rate.items():
         if r is not None and r < 0.98:
@@ -451,13 +455,15 @@ def build_corpus(
             "draft_pool_invariance_rate": {k: (v[1] / v[0] if v[0] else None) for k, v in draft_pool_ev.items()}} if draft_pool_ev else {}),
         hand_violation_rate=(viol / rows if rows else 0.0), rows_dropped=dropped,
         unique_decks=int(n_unique_decks), unique_builds=int(n_unique_builds), extra_games=extra_games,
+        left_out=left_out,
     )
     unused = [f for f in files if f.kind in ("draft", "replay")]
     man_files = []
     for f in games_files:
         m = metas.get(f.fingerprint)
         man_files.append(dict(path=f.path, fingerprint=f.fingerprint, kind=f.kind, event=f.event, fmt=f.fmt,
-                              rows=(m["rows"] if m else None), status=statuses.get(f.fingerprint, "missing")))
+                              rows=(m["rows"] if m else None), status=statuses.get(f.fingerprint, "missing"),
+                              themed_v=(m or {}).get("themed_v")))
     for f in unused:
         man_files.append(dict(path=f.path, fingerprint=f.fingerprint, kind=f.kind, event=f.event, fmt=f.fmt,
                               rows=None, status="registered (not used in v1)"))
@@ -504,6 +510,36 @@ def build_corpus(
                 shutil.rmtree(d, ignore_errors=True)
     prog(1.0, "Corpus ready")
     return manifest
+
+
+def no_sealed_reason(set_code: str, fmt: str, man: dict | None = None) -> str:
+    """Plain reason a set has no regular Sealed games of `fmt` ("bo1" | "bo3") because a themed Sealed event was left out (config.THEMED_SEALED),
+    naming the event; "" when that is not why (no such games, or some regular ones are there)."""
+    man = man if man is not None else read_manifest(set_code.upper())
+    audit = (man or {}).get("audit") or {}
+    if (audit.get("n_games_by_fmt") or {}).get(fmt):
+        return ""
+    for d in audit.get("left_out", []):
+        if d.get("fmt") == fmt and d.get("games"):
+            word = "Best of 3" if fmt == "bo3" else "Best of 1"
+            return (f"{set_code.upper()} has no regular Sealed {word} games: the ones in the data were {d['name']} ({d['dates']}), "
+                    "a themed event whose pools are built differently from normal packs, so they are left out.")
+    return ""
+
+
+def themed_pending(set_code: str, files: list, man: dict | None) -> bool:
+    """True when a registered game file of a themed Sealed event (config.THEMED_SEALED) is on disk and the corpus tables were built before
+    its games were left out (or with another version of the table): the next calculation ingests it again."""
+    if not man:
+        return False
+    built = {d.get("fingerprint"): d for d in man.get("files", [])}
+    for f in files:
+        if f.kind != "game" or f.fingerprint not in built:
+            continue
+        want = config.themed_version(set_code, f.event)
+        if want is not None and built[f.fingerprint].get("themed_v") != want and Path(f.path).exists():
+            return True
+    return False
 
 
 def load_corpus(set_code: str, extra_events: bool = False) -> dict[str, pl.LazyFrame | pl.DataFrame]:

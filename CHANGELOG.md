@@ -3,6 +3,20 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.10 (2026-12-09)
+
+- **Themed Sealed events left out of the data:** some Best of 1 Sealed events on Arena did not use normal packs: Secrets of
+  Strixhaven's Factionalized Sealed (college-themed pools), Tarkir: Dragonstorm's Clan Sealed (clan-themed packs) and a pair-themed
+  Sealed for ECL. How a pool is built changes what the cards do, so these games are now left out of every model, report and page.
+  The Sets tab says what was left out. These sets now have a Sealed Best of 3 model only (plus Draft); pages that offer Best of 1
+  say why it is not available. The ready-made SOS is recalculated without them, with a new written report; its Best of 3 card
+  values barely change. If you calculated SOS, TDM or ECL yourself, the Sets tab asks you to calculate them again.
+
+- **Draft Assistant, cards missing from a wheeling pack:** from pick 9 of each pack round, when the pack you saw 8 picks earlier
+  comes back, Live pick lists the cards the other drafters took from it (name, color, rarity, value, best first) and counts them by
+  color ("Taken: W 2 · U 1 · ..."), a hint of which colors are being drafted around you. It is read from the Arena log and shown
+  only when the pack matches what was left of it.
+
 ## 0.2.9 (2026-12-09)
 
 - **New Format Explorer page, Sealed vs Draft:** for each card, how its games went in Sealed next to how they went in Draft

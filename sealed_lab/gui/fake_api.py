@@ -492,6 +492,8 @@ def pair_cards(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict
         if fmt != "draft":
             return dict(available=False, set_code=sc, fmt=fmt, source="picks", reason=f"{sc} has only 17Lands pick files so far "
                         "(Premier Draft): Sealed numbers come with its game files.  Choose Draft.", note=PC.NOTE_PICKS, pairs=[], cards=[])
+    if fmt in _no_sealed(sc):
+        return dict(available=False, set_code=sc, fmt=fmt, source="games", reason=_no_sealed(sc)[fmt], note=PC.NOTE, pairs=[], cards=[])
     rng = random.Random(f"pair_cards_{sc}_{fmt}")
     thin = fmt == "bo3"
     scale = 0.12 if thin else 1.0
@@ -550,6 +552,8 @@ def format_compare(set_code: str, pair: str = "bo1", refresh: bool = False) -> d
         return dict(base, available=False, reason=f"{sc} needs game data: this comparison is made from games, and the set has only pick files so far.")
     if pair == "bo3" and sc == "NEO":
         return dict(base, available=False, reason=f"{sc} has no Draft games for this comparison.")
+    if pair in _no_sealed(sc):
+        return dict(base, available=False, reason=_no_sealed(sc)[pair])
     rng = random.Random(f"format_compare_{sc}_{pair}")
     real = pair == "bo1"
     raw = []
@@ -1251,6 +1255,7 @@ def set_report(set_code: str, fmt: str = "bo3", refresh: bool = False, progress=
     from sealed_lab import report as R
 
     _guard(set_code)
+    _need_format(set_code, fmt)
     time.sleep(_delay())
     if progress:
         progress(0.5, "Color pairs (adjusted for pilot skill)")
@@ -1533,6 +1538,7 @@ def cheat_sheet(set_code: str, fmt: str = "bo3") -> str:
     from sealed_lab import cheatsheet
 
     _guard(set_code)
+    _need_format(set_code, fmt)
     return cheatsheet.cheat_sheet_html(set_code.upper(), fmt, set_report(set_code, fmt), card_info(set_code), card_values(set_code, fmt))
 
 
@@ -1542,7 +1548,7 @@ def export_set_html(set_code: str) -> str:
 
     _guard(set_code)
     written = written_report(set_code)
-    reports = {f: set_report(set_code, f) for f in ("bo1", "bo3")}
+    reports = {f: set_report(set_code, f) for f in ("bo1", "bo3") if f not in _no_sealed(set_code)}
     return export_html.export_set_html(set_code.upper(), written, reports, (written.get("meta") or {}).get("facts"))
 
 
@@ -1551,6 +1557,7 @@ def export_archetype_dossier(set_code: str, fmt: str = "bo3") -> str:
     from sealed_lab import dossier
 
     _guard(set_code)
+    _need_format(set_code, fmt)
     rep = set_report(set_code, fmt)
     data = dossier.synthetic_dossier_data(set_code.upper(), fmt, rep, card_info(set_code))
     return dossier.render_dossier_html(data)
@@ -1778,10 +1785,13 @@ scan_calls: list[dict] = []                # arguments of every scan_data_folder
 calc_fail: dict[str, str] = {}             # tests: set -> error message raised by calculate_set
 _options: dict[str, dict] = {}             # per-set options (set_option / get_option), as the real api's sets/<SET>/settings.json
 calc_options: list[dict] = []              # tests: the keyword arguments of every calculate_set call (draft_formats, ...)
+_live_wheel = False                        # tests: True -> the synthetic live read is a wheel pick (Pack 1 Pick 9) with missing cards
 
 
 def reset() -> None:
     """Restore the initial fake state (tests)."""
+    global _live_wheel
+    _live_wheel = False
     with _lock:
         _anchors.clear()
         _files.clear()
@@ -1833,7 +1843,38 @@ def _status(code: str) -> SetStatus:
         stale=stale, formats=list(m["formats"]) if m else [],
         n_games=dict(m["n_games"]) if m else {}, built_at=m["built_at"] if m else None,
         warnings=list(m["warnings"]) if m else [], pending=pending if stale else [], missing=list(_missing.get(code, [])),
-        folder=_folders.get(code, ""))
+        folder=_folders.get(code, ""), left_out=list((m or {}).get("left_out") or []), no_sealed=dict((m or {}).get("no_sealed") or {}))
+
+
+NO_BO1_REASON = ("{c} has no regular Sealed Best of 1 games: the ones in the data were Factionalized Sealed (college-themed pools) "
+                 "(Apr 21 - May 15, 2026), a themed event whose pools are built differently from normal packs, so they are left out.")
+
+
+def add_no_bo1_set(code: str = "SOS") -> str:
+    """Tests: a calculated set whose Sealed Bo1 games were all a themed event left out (config.THEMED_SEALED): Premier Draft + Bo3 games
+    and a Bo3 model only, the "Left out" line, no Bo1 anywhere."""
+    with _lock:
+        _files[code] = [
+            _fi(f"/data/game_data_public.{code}.PremierDraft.csv.gz", "game", code, "PremierDraft", "draft", 300.0),
+            _fi(f"/data/game_data_public.{code}.TradSealed.csv.gz", "game", code, "TradSealed", "bo3", 14.2),
+            _fi(f"/data/game_data_public.{code}.Sealed.csv.gz", "game", code, "Sealed", "bo1", 40.1),
+        ]
+        _models[code] = {"formats": ["bo3"], "n_games": {"draft": 412_000, "bo3": 15_480}, "built_at": "2026-12-01 10:00", "stale": False,
+                         "pending": [], "warnings": [],
+                         "left_out": ["Left out: 42,403 Sealed Best of 1 games of Factionalized Sealed (Apr 21 - May 15, 2026): themed pools, not regular Sealed."],
+                         "no_sealed": {"bo1": NO_BO1_REASON.format(c=code)}}
+    return code
+
+
+def _no_sealed(set_code: str) -> dict:
+    """{"bo1": reason} for a fake set whose Sealed Bo1 is left out (`add_no_bo1_set`), else {}."""
+    return dict((_models.get(set_code.upper()) or {}).get("no_sealed") or {})
+
+
+def _need_format(set_code: str, fmt: str) -> None:
+    """The real api raises for a Sealed format the set has no model of."""
+    if fmt in _no_sealed(set_code):
+        raise ValueError(f"{set_code.upper()} has no {fmt} model")
 
 
 def get_option(set_code: str, key: str, default=None):
@@ -3002,6 +3043,9 @@ def set_overview(set_code: str) -> dict:
                if m else {}, date_range={"draft": ["2026-09-01", "2026-10-18"], "bo1": ["2026-09-01", "2026-10-18"],
                                          "bo3": ["2026-09-03", "2026-10-17"]} if m else {}, replay_games=57_000 if m else None,
                files=files, model=None)
+    for f in _no_sealed(sc):                                   # (a Sealed format whose games were all left out has no row)
+        out["events"].pop(f, None)
+        out["date_range"].pop(f, None)
     if not m:
         return out
     if m.get("provisional"):
@@ -3071,7 +3115,7 @@ def deck_search_events(set_code: str) -> list[dict]:
     _guard(set_code)
     time.sleep(_delay())
     return [dict(event=e, label=lab, fmt=f, bo3=b, max_wins=mw, n_runs=n, n_games=n * (5 if b else 9))
-            for e, lab, f, b, mw, n in _DS_EVENTS if not _is_pick_set(set_code) or e == "PremierDraft"]
+            for e, lab, f, b, mw, n in _DS_EVENTS if (not _is_pick_set(set_code) or e == "PremierDraft") and f not in _no_sealed(set_code)]
 
 
 def _is_pick_set(set_code: str) -> bool:
@@ -3098,6 +3142,8 @@ def _ds_runs(set_code: str, cid: int | None) -> list[dict]:
     spells = [i for i, d in _CARDS.items() if not d["is_land"] and i != cid]
     out = []
     for e, lab, fmt, bo3, max_wins, n_runs in _DS_EVENTS:
+        if fmt in _no_sealed(set_code):
+            continue
         for k in range(n_runs):
             rng = random.Random(f"{set_code}/{cid}/{e}/{k}")
             wins = rng.randint(0, max_wins)
@@ -3659,6 +3705,12 @@ def live_draft_state(log_path: str | None = None) -> dict:
         return live_pick.live_draft_state(log_path=log_path, offline=True)
     picked_ids = [0, 1, 10]                                    # 2 White + 1 Blue -> top colors WU
     pack_ids = [2, 3, 7, 11, 12, 20, 21, 30, 40, 50, 56, 58]   # on-color, low-data, off-color, colorless, splash (RU), land
+    missing_ids: list[int] = []
+    pick_no = 4
+    if _live_wheel:
+        pick_no = 9
+        pack_ids = [2, 3, 11, 20, 50]
+        missing_ids = [4, 5, 14, 31, 32, 33, 43]               # W W U R R R G
     return {
         "available": True,
         "reason": "",
@@ -3668,9 +3720,13 @@ def live_draft_state(log_path: str | None = None) -> dict:
         "set_code": "TST",
         "draft_id": "fake-draft-001",
         "pack_number": 1,
-        "pick_number": 4,
+        "pick_number": pick_no,
         "pack_grp_ids": [90000 + i for i in pack_ids],
         "pack_cards": [_CARDS[i]["name"] for i in pack_ids],
+        "missing_seen_pick": 1 if missing_ids else 0,
+        "missing_grp_ids": [90000 + i for i in missing_ids],
+        "missing_cards": [_CARDS[i]["name"] for i in missing_ids],
+        "missing_own_pick_known": True,
         "picked_grp_ids": [90000 + i for i in picked_ids],
         "picked_cards": [_CARDS[i]["name"] for i in picked_ids],
         "unknown_ids": [],

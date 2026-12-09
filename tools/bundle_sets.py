@@ -134,6 +134,13 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
     model = config.model_dir(code)
     cd = config.corpus_dir(code)
     shutil.copytree(model, dest / "model")
+    have_fmts = set((json.loads((model / "meta.json").read_text(encoding="utf-8")).get("formats")) or [])
+    # a set with no Bo1 model (its Sealed Bo1 games were all a themed event, config.THEMED_SEALED): no Bo1 analysis files, no Bo1 passes below
+    no_fmt = {f for f in ("bo1", "bo3") if f not in have_fmts} if have_fmts else set()
+
+    def _stale_fmt(name: str) -> bool:
+        return any(name.startswith(pre) and name.endswith(f"_{f}.json") for f in no_fmt
+                   for pre in ("report_", "mulligan_summary_", "splash_economics_", "archetype_wins_", "archetype_proj_"))
     # Remove any legacy derived caches from dest/model (they live under dest/cache now)
     for legacy_name in (color_commitment.CACHE_FILENAME, draft_rank_picks.CACHE_FILENAME):
         (dest / "model" / legacy_name).unlink(missing_ok=True)
@@ -194,7 +201,7 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
     (dest / "cache").mkdir()
     for pat in bundled.CACHE_PATTERNS:
         for p in sorted(config.cache_dir(code).glob(pat)):
-            if p.is_file() and p.name not in skip_raw_caches:
+            if p.is_file() and p.name not in skip_raw_caches and not _stale_fmt(p.name):
                 _copy_cache_file(p, dest / "cache" / p.name)
     # Recompute derived caches directly into dest/cache (never ship stale app-home copies, never write to APP_HOME).
     if has_local_picks:
@@ -207,15 +214,15 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
         dp_res = draft_provisional.draft_provisional_insights(code, refresh=True, write_dir=dest / "cache")
         if not dp_res.get("available"):
             (dest / "cache" / draft_provisional.CACHE_NAME).unlink(missing_ok=True)
-    for fmt in mulligan_summary.FORMATS:
+    for fmt in (f for f in mulligan_summary.FORMATS if f not in no_fmt):
         res = mulligan_summary.mulligan_summary(code, fmt, refresh=True, write_dir=dest / "cache")
         if not res.get("available"):
             (dest / "cache" / f"mulligan_summary_{fmt}.json").unlink(missing_ok=True)
-    for fmt in splash_economics.FORMATS:
+    for fmt in (f for f in splash_economics.FORMATS if f not in no_fmt):
         res = splash_economics.splash_economics(code, fmt, refresh=True, write_dir=dest / "cache")
         if not res.get("available"):
             (dest / "cache" / f"splash_economics_{fmt}.json").unlink(missing_ok=True)
-    for fmt in archetype_wins.FORMATS:
+    for fmt in (f for f in archetype_wins.FORMATS if f not in no_fmt):
         res = archetype_wins.archetype_wins(code, fmt, refresh=True, write_dir=dest / "cache")
         if not res.get("available"):
             (dest / "cache" / f"archetype_wins_{fmt}.json").unlink(missing_ok=True)

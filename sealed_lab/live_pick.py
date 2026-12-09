@@ -105,6 +105,9 @@ class LiveDraftState:
     source: str = ""
     detailed_logs: bool | None = None
     kind: str = ""  # "human" | "bot" | ""
+    missing_seen_pick: int = 0  # pick number at which this pack was seen before (wheel), 0 = none
+    missing_grp_ids: list[int] = field(default_factory=list)  # cards the other drafters took since then
+    missing_own_pick_known: bool = True
 
 
 # =============================================================================================
@@ -793,6 +796,57 @@ def _parse_draft_sessions(text: str, ref: datetime | None = None) -> list[_Draft
     return pstate.sessions
 
 
+POD_SIZE = 8
+
+
+def wheel_missing(
+    records: dict[tuple[int, int], dict[str, Any]],
+    pack_number: int,
+    pick_number: int,
+    current_pack: list[int],
+    pod_size: int = POD_SIZE,
+) -> dict[str, Any] | None:
+    """Cards the other drafters took from a pack that wheeled (seen at pick k - pod_size, again at pick k).
+
+    Returns None when the pick is not a wheel pick, the earlier pack was not logged, the current pack is
+    empty, or the current pack is not contained in what was left of the earlier pack (not the same
+    physical pack, or an incomplete log).
+    """
+    if pick_number <= pod_size or not current_pack:
+        return None
+    rec = records.get((int(pack_number), int(pick_number) - pod_size))
+    if not rec or not rec.get("pack_cards"):
+        return None
+    earlier_cards = [int(g) for g in rec["pack_cards"]]
+    picked_all = [int(g) for g in (rec.get("picked_all") or [])]
+    if not picked_all and rec.get("picked") is not None:
+        picked_all = [int(rec["picked"])]
+    own_known = bool(picked_all)
+    left = Counter(earlier_cards) - Counter(picked_all)
+    now = Counter(int(g) for g in current_pack)
+    if now - left:
+        return None  # current pack is not a subset of what was left
+    if not own_known and len(earlier_cards) - len(current_pack) != pod_size:
+        return None
+    remaining = Counter(left)
+    remaining.subtract(now)
+    missing: list[int] = []
+    pick_budget = Counter(picked_all)
+    for g in earlier_cards:
+        if pick_budget[g] > 0:
+            pick_budget[g] -= 1
+            continue
+        if remaining[g] > 0:
+            remaining[g] -= 1
+            missing.append(g)
+    return {
+        "seen_pick": int(pick_number) - pod_size,
+        "missing_grp_ids": missing,
+        "your_pick_grp_ids": picked_all,
+        "own_pick_known": own_known,
+    }
+
+
 def _state_from_sessions(sessions: list[_DraftSession]) -> LiveDraftState | None:
     if not sessions:
         return None
@@ -801,7 +855,11 @@ def _state_from_sessions(sessions: list[_DraftSession]) -> LiveDraftState | None
     sc = _extract_event_set(latest.event_name)
     if sc is None:
         sc = _infer_set_from_cached_ids(latest.pack_grp_ids + picked)
+    wheel = wheel_missing(latest.pick_records, latest.pack_number, latest.pick_number, latest.pack_grp_ids)
     return LiveDraftState(
+        missing_seen_pick=int(wheel["seen_pick"]) if wheel else 0,
+        missing_grp_ids=list(wheel["missing_grp_ids"]) if wheel else [],
+        missing_own_pick_known=bool(wheel["own_pick_known"]) if wheel else True,
         event_name=latest.event_name,
         set_code=sc,
         draft_id=latest.draft_id,
@@ -1076,6 +1134,10 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
             "pick_number": 0,
             "pack_grp_ids": [],
             "pack_cards": [],
+            "missing_seen_pick": 0,
+            "missing_grp_ids": [],
+            "missing_cards": [],
+            "missing_own_pick_known": True,
             "picked_grp_ids": [],
             "picked_cards": [],
             "unknown_ids": [],
@@ -1100,6 +1162,10 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
             "pick_number": 0,
             "pack_grp_ids": [],
             "pack_cards": [],
+            "missing_seen_pick": 0,
+            "missing_grp_ids": [],
+            "missing_cards": [],
+            "missing_own_pick_known": True,
             "picked_grp_ids": [],
             "picked_cards": [],
             "unknown_ids": [],
@@ -1127,6 +1193,10 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
             "pick_number": 0,
             "pack_grp_ids": [],
             "pack_cards": [],
+            "missing_seen_pick": 0,
+            "missing_grp_ids": [],
+            "missing_cards": [],
+            "missing_own_pick_known": True,
             "picked_grp_ids": [],
             "picked_cards": [],
             "unknown_ids": [],
@@ -1134,7 +1204,7 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
             "timestamp": "",
             "warnings": [],
         }
-    all_ids = state.pack_grp_ids + state.picked_grp_ids
+    all_ids = state.pack_grp_ids + state.picked_grp_ids + state.missing_grp_ids
     sc_key = (state.set_code or "").upper()
 
     # Always check local per-set cache and Arena's local card database first, even for session-cached unknown ids.
@@ -1176,6 +1246,7 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
     unknown = sorted(set(unknown_new) | set(cached_unk))
     pack_cards = [id_names.get(g, str(g)) for g in state.pack_grp_ids]
     picked_cards = [id_names.get(g, str(g)) for g in state.picked_grp_ids]
+    missing_cards = [id_names.get(g, str(g)) for g in state.missing_grp_ids]
     warnings = list(notes)
     if unknown:
         warnings.append(
@@ -1195,6 +1266,10 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
         "pick_number": state.pick_number,
         "pack_grp_ids": list(state.pack_grp_ids),
         "pack_cards": pack_cards,
+        "missing_seen_pick": state.missing_seen_pick,
+        "missing_grp_ids": list(state.missing_grp_ids),
+        "missing_cards": missing_cards,
+        "missing_own_pick_known": state.missing_own_pick_known,
         "picked_grp_ids": list(state.picked_grp_ids),
         "picked_cards": picked_cards,
         "unknown_ids": unknown,

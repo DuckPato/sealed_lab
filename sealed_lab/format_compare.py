@@ -103,7 +103,12 @@ def compute(games: pl.DataFrame, hands: pl.LazyFrame | pl.DataFrame, cards: pl.D
     gs = games.filter(pl.col("fmt") == fs)
     gd = games.filter((pl.col("fmt") == "draft") & (pl.col("event") == ev))
     if gs.height == 0 or gd.height == 0:
-        return _unavailable(set_code, pair, f"{set_code} has no {'Sealed' if gs.height == 0 else 'Draft'} games for this comparison.")
+        why = ""
+        if gs.height == 0:
+            from sealed_lab.ingest.corpus import no_sealed_reason
+
+            why = no_sealed_reason(set_code, fs) if set_code else ""
+        return _unavailable(set_code, pair, why or f"{set_code} has no {'Sealed' if gs.height == 0 else 'Draft'} games for this comparison.")
     hl = hands.lazy() if isinstance(hands, pl.DataFrame) else hands
     meta = PC._meta(cards)
     s, d = _side(gs, hl, meta), _side(gd, hl, meta)

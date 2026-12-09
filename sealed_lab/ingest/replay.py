@@ -61,7 +61,7 @@ WIDE_STEMS = ("lands", "mana", "hand", "cre", "ncre", "inst", "drawn")
 _TRUE = ["true", "1", "t", "yes"]
 _FALSE = ["false", "0", "f", "no"]
 
-META_COLS = ["event_type", "draft_id", "build_index", "match_number", "game_number", "game_time", "on_play", "won",
+META_COLS = ["event_type", "draft_id", "draft_time", "build_index", "match_number", "game_number", "game_time", "on_play", "won",
              "num_turns", "num_mulligans", "opp_num_mulligans", "main_colors", "opp_colors",
              "user_n_games_bucket", "user_game_win_rate_bucket"]
 
@@ -93,6 +93,14 @@ def shard_meta(set_code: str, fp: str) -> dict | None:
         return None
     if meta.get("version") != REPLAY_VERSION or not meta.get("ok"):
         return None
+    if config.themed_version(set_code, meta.get("event")) != meta.get("themed_v"):
+        # a themed Sealed event (config.THEMED_SEALED) was added or changed since the shard was written: ingest it again while its
+        # source file is there (a shard whose source is gone stays as it is)
+        try:
+            if Path(meta.get("path") or "").exists():
+                return None
+        except OSError:
+            pass
     return meta
 
 
@@ -158,8 +166,10 @@ def _header_fields(header: list[str]) -> tuple[list[str], set[str]]:
     return out, hset
 
 
-def _extract(df: pl.DataFrame, hset: set[str], event: str) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, int]:
-    """One parsed block (all columns String) -> (games, draws, casts, rows_read). `g` is the local row index."""
+def _extract(df: pl.DataFrame, hset: set[str], event: str, window: tuple[str, str] | None = None
+             ) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, int, int]:
+    """One parsed block (all columns String) -> (games, draws, casts, rows_read, rows left out). `g` is the local row index.
+    `window` = (first, last) ISO days of a themed Sealed event (config.THEMED_SEALED): rows whose `draft_time` day is inside are left out."""
     R = df.height
     df = df.with_columns(pl.int_range(pl.len(), dtype=pl.Int32).alias("_g"))
 
@@ -227,6 +237,14 @@ def _extract(df: pl.DataFrame, hset: set[str], event: str) -> tuple[pl.DataFrame
         ]
     games = df.select(exprs)
     keep = df["_valid"].to_numpy()
+    n_left = 0
+    if window is not None and "draft_time" in hset:
+        from datetime import date
+
+        day = S("draft_time").str.to_datetime(strict=False, time_unit="us").dt.date()
+        gone = df.select(((day >= date.fromisoformat(window[0])) & (day <= date.fromisoformat(window[1]))).fill_null(False).alias("x"))["x"].to_numpy()
+        n_left = int((gone & keep).sum())
+        keep = keep & ~gone
 
     # ---- long id tables
     base = df.select("_g", "_op", *[c for c in df.columns if c.startswith(("user_turn_", "oppo_turn_")) or c == "opening_hand" or c in CAND_COLS])
@@ -273,7 +291,7 @@ def _extract(df: pl.DataFrame, hset: set[str], event: str) -> tuple[pl.DataFrame
         games = games.filter(pl.Series(keep))
         draws = draws.filter(pl.col("g").is_in(gk))
         casts = casts.filter(pl.col("g").is_in(gk))
-    return games, draws, casts, R
+    return games, draws, casts, R, n_left
 
 
 # ---------------------------------------------------------------------------------------------
@@ -294,12 +312,12 @@ def _read_header(path: str) -> tuple[list[str], int, bool]:
         return header, raw.tell(), False
 
 
-def _write_part(outdir: Path, ri: int, si: int, games, draws, casts, rows_read: int) -> dict:
+def _write_part(outdir: Path, ri: int, si: int, games, draws, casts, rows_read: int, n_left: int = 0) -> dict:
     stem = f"{ri:05d}_{si:03d}"
     games.write_parquet(outdir / f"{stem}.games.parquet", compression="zstd")
     draws.write_parquet(outdir / f"{stem}.draws.parquet", compression="zstd")
     casts.write_parquet(outdir / f"{stem}.casts.parquet", compression="zstd")
-    return dict(ri=ri, si=si, rows_read=rows_read, rows=games.height)
+    return dict(ri=ri, si=si, rows_read=rows_read, rows=games.height, left_out=n_left)
 
 
 def parse_range_task(task: dict) -> dict:
@@ -315,7 +333,7 @@ def parse_range_task(task: dict) -> dict:
         from sealed_lab.ingest.detect import read_csv_block
 
         df = read_csv_block(header, buf, want, overrides, infer_schema_length=0)
-        return _extract(df, hset, task["event"])
+        return _extract(df, hset, task["event"], task.get("themed"))
 
     if task.get("gz"):
         from sealed_lab.ingest.detect import csv_stream
@@ -337,8 +355,8 @@ def parse_range_task(task: dict) -> dict:
                     carry, buf = buf[cut + 1:], buf[:cut + 1]
                 if not buf.strip():
                     continue
-                g, d, c, rr = parse(buf)
-                parts.append(_write_part(outdir, ri, si, g, d, c, rr))
+                g, d, c, rr, nl = parse(buf)
+                parts.append(_write_part(outdir, ri, si, g, d, c, rr, nl))
                 si += 1
         return dict(ri=ri, parts=parts, bytes=task.get("size", 0))
 
@@ -352,8 +370,8 @@ def parse_range_task(task: dict) -> dict:
         if data and not data.endswith(b"\n"):
             data += f.readline()               # finish the last line that started inside this range
     if data.strip():
-        g, d, c, rr = parse(data)
-        parts.append(_write_part(outdir, ri, 0, g, d, c, rr))
+        g, d, c, rr, nl = parse(data)
+        parts.append(_write_part(outdir, ri, 0, g, d, c, rr, nl))
     return dict(ri=ri, parts=parts, bytes=end - start)
 
 
@@ -365,6 +383,9 @@ def _plan(f: FileInfo, fp: str, parts_dir: Path, ri0: int) -> tuple[list[dict], 
     header, data_start, gz = _read_header(f.path)
     size = os.path.getsize(f.path)
     base = dict(path=f.path, header=header, parts_dir=str(parts_dir), event=f.event or "", size=size)
+    th = config.themed_sealed(f.set_code, f.event)
+    if th is not None:
+        base["themed"] = (th.first.isoformat(), th.last.isoformat())
     if gz:
         return [dict(base, ri=ri0, gz=True, start=0, end=None)], ri0 + 1
     tasks, s, ri = [], data_start, ri0
@@ -411,7 +432,8 @@ def _merge(set_code: str, f: FileInfo, fp: str, parts_dir: Path, results: list[d
         df.write_parquet(tmp / f"{name}.parquet", compression="zstd")
     meta = dict(version=REPLAY_VERSION, ok=True, fingerprint=fp, path=f.path, event=f.event, set_code=set_code.upper(),
                 rows=int(games.height), rows_read=int(rows_read), n_draw_rows=int(draws.height), n_cast_rows=int(casts.height),
-                k_wide=K_WIDE, k_list=K_LIST, seconds=round(seconds, 2))
+                k_wide=K_WIDE, k_list=K_LIST, seconds=round(seconds, 2),
+                themed_v=config.themed_version(set_code, f.event), themed_games=int(sum(p.get("left_out", 0) for p in parts)))
     (tmp / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     if final.exists():
         shutil.rmtree(final)

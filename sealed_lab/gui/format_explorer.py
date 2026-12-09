@@ -583,8 +583,7 @@ class PairCardsPage(QWidget):
         for label, key in FORMATS:
             self.fmt_combo.addItem(label, key)
         self.fmt_combo.setCurrentIndex(1)
-        self.fmt_combo.setToolTip("The games to look at: Draft (Premier and Traditional), Sealed Bo1 or Sealed Bo3 (and, for a set that has them, the "
-                                  "Arena Direct / Qualifier Play-In Sealed games: described here, in no model)")
+        self.fmt_combo.setToolTip(self._FMT_TIP)
         self.fmt_combo.activated.connect(lambda _i: self._on_format_chosen())
         flow.addWidget(self._group(muted(QLabel("Set")), self.set_combo))
         flow.addWidget(self._group(muted(QLabel("Format")), self.fmt_combo))
@@ -965,6 +964,8 @@ class PairCardsPage(QWidget):
         self._mode = mode
         want = "draft" if mode == "draft" else "bo1"
         ix = self.fmt_combo.findData(want)
+        if ix < 0 and want == "bo1":                 # (a set without Sealed Bo1: the Sealed switch shows Bo3)
+            ix = self.fmt_combo.findData("bo3")
         if ix >= 0 and self.fmt_combo.currentIndex() != ix:
             self.fmt_combo.setCurrentIndex(ix)
             self._on_format_chosen()
@@ -1053,8 +1054,42 @@ class PairCardsPage(QWidget):
         self._show_message(f"Loading {sc} ({self.fmt_combo.currentText()})…  The first time can take a few seconds.")
         self._pump()
 
+    def _sync_sealed_formats(self, sc: str) -> None:
+        """A Sealed format whose games were all themed events left out (the status says why) is not in the list for that set: the rest keeps
+        its order, and the format box explains it.  A chosen format that goes moves to the next one."""
+        st = self.statuses.get(sc)
+        gone = dict(getattr(st, "no_sealed", None) or {}) if st is not None else {}
+        want = [(label, key) for label, key in FORMATS if key not in gone]
+        have = [(self.fmt_combo.itemText(i), self.fmt_combo.itemData(i)) for i in range(self.fmt_combo.count())
+                if self.fmt_combo.itemData(i) != EXTRA_FORMAT[1]]
+        if want != have:
+            cur = self.fmt()
+            self.fmt_combo.blockSignals(True)
+            extra = self.fmt_combo.findData(EXTRA_FORMAT[1]) >= 0
+            self.fmt_combo.clear()
+            for label, key in want:
+                self.fmt_combo.addItem(label, key)
+            if extra:
+                self.fmt_combo.addItem(*EXTRA_FORMAT)
+            ix = self.fmt_combo.findData(cur)
+            if ix < 0:
+                ix = self.fmt_combo.findData("bo3" if self._mode != "draft" else "draft")
+            self.fmt_combo.setCurrentIndex(max(ix, 0))
+            self.fmt_combo.blockSignals(False)
+            self.min_games.blockSignals(True)
+            self.min_games.setValue(DEFAULT_MIN_GAMES.get(self.fmt(), 100))
+            self.min_games.blockSignals(False)
+        tip = self._FMT_TIP
+        if gone:
+            tip += "\n\n" + "\n".join(gone.values())
+        self.fmt_combo.setToolTip(tip)
+
+    _FMT_TIP = ("The games to look at: Draft (Premier and Traditional), Sealed Bo1 or Sealed Bo3 (and, for a set that has them, the "
+                "Arena Direct / Qualifier Play-In Sealed games: described here, in no model)")
+
     def _sync_extra_format(self, sc: str) -> None:
         """The Arena Direct / Qualifier Sealed format is in the list only while the chosen set has those games."""
+        self._sync_sealed_formats(sc)
         st = self.statuses.get(sc)
         has = bool(st is not None and getattr(st, "n_extra_games", 0))
         ix = self.fmt_combo.findData(EXTRA_FORMAT[1])
@@ -1062,7 +1097,7 @@ class PairCardsPage(QWidget):
             self.fmt_combo.addItem(*EXTRA_FORMAT)
         elif not has and ix >= 0:
             if self.fmt_combo.currentIndex() == ix:
-                self.fmt_combo.setCurrentIndex(self.fmt_combo.findData("bo1"))
+                self.fmt_combo.setCurrentIndex(next((i for i in (self.fmt_combo.findData("bo1"), self.fmt_combo.findData("bo3")) if i >= 0), 0))
                 self.min_games.blockSignals(True)
                 self.min_games.setValue(DEFAULT_MIN_GAMES["bo1"])
                 self.min_games.blockSignals(False)
@@ -1419,6 +1454,7 @@ class FormatComparePage(QWidget):
         self._want: tuple[str, str] | None = None
         self._loading: tuple[str, str] | None = None
         self.n_shown = 0
+        self._last_set = ""
 
         self.task = TaskController(self)
         self.task.result.connect(self._on_result)
@@ -1490,6 +1526,14 @@ class FormatComparePage(QWidget):
         """The set or the pair changed (or the page appeared): show the answer for them, asking for it when needed."""
         sc = self.set_code()
         self.set_label.setText(f"<b>{sc}</b>" if sc else "-")
+        gone = dict(getattr(self.source.statuses.get(sc), "no_sealed", None) or {}) if sc else {}
+        self.pair_combo.setToolTip("Which formats to compare" + "".join("\n\n" + r for r in gone.values()))
+        if sc and sc != self._last_set:                 # a new set: start with a pair that has Sealed games (a themed Sealed event left out says why)
+            self._last_set = sc
+            if self.pair() in gone:
+                ix = next((i for i, (k, _l) in enumerate(COMPARE_PAIRS) if k not in gone), -1)
+                if ix >= 0:
+                    self.pair_combo.setCurrentIndex(ix)
         if not sc:
             self.data = None
             self._show_message("No set has game data yet.  Calculate a set on the Sets tab first.")

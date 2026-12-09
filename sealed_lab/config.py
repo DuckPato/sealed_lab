@@ -1,8 +1,11 @@
 """App home, constants."""
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 
@@ -143,6 +146,77 @@ def combined_keeps(row_event: str | None, file_event: str) -> bool:
     if event_format(file_event) == "draft":
         return event_format(row_event) == "draft"
     return row_event == file_event
+
+
+# Themed Sealed events: Arena events played in the Sealed queue whose pools are built differently from normal boosters (college-themed
+# pools, clan-themed packs, pair-themed pools).  How a pool is built decides what the cards do, so these games are left out of EVERY
+# part of the app (models, reports, Deck Search, Format Explorer, Pool Trainer): the ingest drops the rows of the file whose
+# `draft_time` day is inside the window (inclusive); rows of the same file outside it are kept, so a later file with normal games
+# still works.  Keyed by (set code, canonical file event).  Change a window or add an event and the shards of that set and event are
+# ingested again from their source file (`themed_version`), so existing homes pick it up with their next calculation.
+@dataclass(frozen=True)
+class ThemedSealed:
+    set_code: str
+    event: str            # canonical file event ("Sealed")
+    name: str
+    first: date           # first day (inclusive), by the game's draft_time date
+    last: date            # last day (inclusive)
+    source: str
+
+    def version(self) -> str:
+        """Short stable version of this entry (name and window)."""
+        return hashlib.sha1(f"{self.set_code}|{self.event}|{self.name}|{self.first}|{self.last}".encode()).hexdigest()[:10]
+
+    def dates_text(self) -> str:
+        """"Apr 21 - May 15, 2026" (the year after each date when the window spans two years)."""
+        a, b = self.first, self.last
+        if a.year == b.year:
+            return f"{a.strftime('%b')} {a.day} - {b.strftime('%b')} {b.day}, {b.year}"
+        return f"{a.strftime('%b')} {a.day}, {a.year} - {b.strftime('%b')} {b.day}, {b.year}"
+
+
+THEMED_SEALED: dict[tuple[str, str], ThemedSealed] = {
+    (t.set_code, t.event): t for t in (
+        ThemedSealed("SOS", "Sealed", "Factionalized Sealed (college-themed pools)", date(2026, 4, 21), date(2026, 5, 15),
+                     "https://magic.wizards.com/en/news/mtg-arena/secrets-of-strixhaven-event-schedule"),
+        ThemedSealed("TDM", "Sealed", "Clan Sealed (clan-themed packs)", date(2025, 4, 8), date(2025, 5, 12),
+                     "https://magic.wizards.com/en/news/mtg-arena/tarkir-dragonstorm-clan-sealed"),
+        ThemedSealed("ECL", "Sealed", "themed Sealed (pair-themed pools)", date(2026, 1, 20), date(2026, 2, 13),
+                     "17Lands data: every pool concentrated in one of five fixed pairs"),
+    )
+}
+
+
+def themed_sealed(set_code: str | None, event: str | None) -> ThemedSealed | None:
+    """The themed Sealed event of (set, file event) whose games are left out, or None.  A Combined event name counts as the event it extends."""
+    if not set_code or not event:
+        return None
+    return THEMED_SEALED.get((set_code.upper(), canonical_event(event) or event))
+
+
+def themed_table_version() -> str:
+    """Version of the whole themed table."""
+    return hashlib.sha1("|".join(sorted(t.version() for t in THEMED_SEALED.values())).encode()).hexdigest()[:10]
+
+
+def themed_version(set_code: str | None, event: str | None) -> str | None:
+    """Version of the themed table entry of (set, event); None when there is none (or when the set or the event is unknown, as in a
+    shard meta written without them: such a shard is never re-ingested for this)."""
+    t = themed_sealed(set_code, event)
+    return t.version() if t else None
+
+
+def themed_notes(left_out: list[dict]) -> list[str]:
+    """Plain lines for the Sets tab: "Left out: 42,403 Sealed Best of 1 games of Factionalized Sealed (Apr 21 - May 15, 2026): themed
+    pools, not regular Sealed."  `left_out` = the manifest's audit entries (name, dates, fmt, games, pools)."""
+    out = []
+    for d in left_out or []:
+        if not d.get("games"):
+            continue
+        bo = "Best of 3" if d.get("fmt") == "bo3" else "Best of 1"
+        short = str(d["name"]).split(" (")[0]
+        out.append(f"Left out: {int(d['games']):,} Sealed {bo} games of {short} ({d['dates']}): themed pools, not regular Sealed.")
+    return out
 
 
 def is_extra_draft_event(event: str | None) -> bool:
