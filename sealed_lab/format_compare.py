@@ -34,7 +34,7 @@ from sealed_lab import pair_cards as PC
 
 log = logging.getLogger(__name__)
 
-VERSION = 2
+VERSION = 3
 PAIRS: dict[str, tuple[str, str]] = {"bo1": ("bo1", "PremierDraft"), "bo3": ("bo3", "TradDraft")}
 MIN_GAMES = 200
 CLEAR_AT = 0.95
@@ -125,7 +125,7 @@ def compute(games: pl.DataFrame, hands: pl.LazyFrame | pl.DataFrame, cards: pl.D
         sd = np.sqrt(tau2 * v / (tau2 + v))
         cert = np.array([phi(abs(a) / b) for a, b in zip(ds, sd)])
     else:
-        ds, cert = np.zeros(n), np.full(n, 0.5)
+        ds, sd, cert = np.zeros(n), np.zeros(n), np.full(n, 0.5)
     raw95 = int(sum(phi(abs(a) / math.sqrt(b)) >= CLEAR_AT for a, b in zip(diff, v)))
     n_clear = int((cert >= CLEAR_AT).sum()) if tau2 > 0 else 0
     exp95 = int(round(0.10 * n))
@@ -141,7 +141,8 @@ def compute(games: pl.DataFrame, hands: pl.LazyFrame | pl.DataFrame, cards: pl.D
     rows = []
     for i, r in enumerate(j.iter_rows(named=True)):
         rows.append(dict(card_id=int(r["card_id"]), name=r["name"], rarity=r["rarity"], colors=r["colors"] or "",
-                         sealed=round(r["d"] * PP, 2), draft=round(r["d_d"] * PP, 2), wr_sealed=round(r["wr"] * PP, 2),
+                         sealed=round(r["d"] * PP, 2), sealed_se=round(math.sqrt(r["se2"]) * PP, 2), draft_se=round(math.sqrt(r["se2_d"]) * PP, 2),
+                         likely_sd=round(float(sd[i]) * PP, 2) if tau2 > 0 else 0.0, draft=round(r["d_d"] * PP, 2), wr_sealed=round(r["wr"] * PP, 2),
                          wr_draft=round(r["wr_d"] * PP, 2), n_sealed=int(r["n"]), n_draft=int(r["n_d"]), diff=round(float(diff[i]) * PP, 2),
                          likely=round(float(ds[i]) * PP, 2), certainty=float(cert[i]), clear=bool(tau2 > 0 and cert[i] >= CLEAR_AT)))
     rows.sort(key=lambda x: (-abs(x["likely"]), -abs(x["diff"]), x["name"]))

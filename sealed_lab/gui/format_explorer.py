@@ -19,8 +19,9 @@ from .. import role_rules as RR
 from ..config import EXTRA_SEALED_FMT, EXTRA_SEALED_LABEL
 from . import helptext as H
 from .deckbuilder import ImageStore
-from .widgets import (COLOR_NAMES, MTG_COLORS, Collapsible, ElidedCombo, FlowLayout, empty_state, is_dark, muted, new_settings, semantic,
-                      short_error)
+from .hover_card import CompareHoverCard, RowHover, SpecialistHoverCard
+from .widgets import (COLOR_NAMES, MTG_COLORS, Collapsible, ElidedCombo, FlowLayout, bulk_fill, empty_state, is_dark, muted,
+                      new_settings, semantic, short_error)
 from .workers import TaskController
 
 log = logging.getLogger(__name__)
@@ -871,6 +872,7 @@ class PairCardsPage(QWidget):
         self._compare = []
         self._update_compare()
 
+    @bulk_fill('cmp_table')
     def _update_compare(self) -> None:
         data = self.data or {}
         if self._compare and data.get("set_code", self.set_code()) != self._compare_set:
@@ -1330,6 +1332,7 @@ class PairCardsPage(QWidget):
         self.panel_table.setVisible(False)
         self.find_btn.setEnabled(False)
 
+    @bulk_fill('panel_table')
     def _show_card(self, info: dict) -> None:
         self._shown = info
         card, row = info["card"], info["row"]
@@ -1421,6 +1424,9 @@ COMPARE_TIPS = (
     "The chance the card really is better in the format it points to; 95% or more is marked clear", "In-hand games behind each value")
 
 
+ROW_ROLE = Qt.ItemDataRole.UserRole + 1          # the data row behind a table row (for the hover card)
+
+
 class _SortItem(QTableWidgetItem):
     """A table item that sorts by a number (Qt.UserRole) instead of its text."""
 
@@ -1429,14 +1435,6 @@ class _SortItem(QTableWidgetItem):
         if a is None or b is None:
             return super().__lt__(other)
         return a < b
-
-
-def compare_tip(r: dict) -> str:
-    """The row's hover text: both values, the raw in-hand win rates and the games behind them."""
-    return (f"Sealed: {signed(r['sealed'])} points ({r['wr_sealed']:.1f}% win rate in hand, {r['n_sealed']:,} games)\n"
-            f"Draft: {signed(r['draft'])} points ({r['wr_draft']:.1f}% win rate in hand, {r['n_draft']:,} games)\n"
-            f"Seen {signed(r['diff'])}, likely real {signed(r['likely'])}; {100 * r['certainty']:.0f}% sure it is better in "
-            f"{'Sealed' if r['likely'] >= 0 else 'Draft'}" + (" (clear)" if r.get("clear") else ""))
 
 
 class FormatComparePage(QWidget):
@@ -1504,6 +1502,8 @@ class FormatComparePage(QWidget):
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.sortByColumn(4, Qt.SortOrder.DescendingOrder)           # the size of the likely difference, then of the one seen
+        self.store = ImageStore.for_api(api)
+        self.hover = RowHover(self.table, self._hover_card)
         self.message = empty_state("")
         self.stack = QStackedWidget()
         self.stack.addWidget(self.table)
@@ -1552,7 +1552,8 @@ class FormatComparePage(QWidget):
         key = (sc, self.pair())
         if key in self.cache:
             self._want = None
-            self._adopt(self.cache[key])
+            if self.data is not self.cache[key]:          # (shown again with the same answer: the table already has it)
+                self._adopt(self.cache[key])
             return
         if self.data is not None and (self.data.get("set_code"), self.data.get("pair")) == key:
             return
@@ -1629,12 +1630,14 @@ class FormatComparePage(QWidget):
         q = self.search.text().strip().casefold()
         return [r for r in self.data["rows"] if not q or q in r["name"].casefold()]
 
+    @bulk_fill("table")
     def _fill(self) -> None:
         data = self.data
         if not data or not data.get("available"):
             return
         rows = self.visible_rows()
         t = self.table
+        self.hover.hide()
         hh = t.horizontalHeader()
         order, col = hh.sortIndicatorOrder(), hh.sortIndicatorSection()
         sem = semantic()
@@ -1642,7 +1645,6 @@ class FormatComparePage(QWidget):
         t.setUpdatesEnabled(False)
         t.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            tip = compare_tip(r)
             cert = f"{100 * r['certainty']:.0f}%" + ("  clear" if r.get("clear") else "")
             cells = [
                 (r["name"], r["name"].casefold(), Qt.AlignmentFlag.AlignLeft),
@@ -1657,7 +1659,8 @@ class FormatComparePage(QWidget):
                 it = _SortItem(text)
                 it.setData(Qt.ItemDataRole.UserRole, key)
                 it.setTextAlignment(al | Qt.AlignmentFlag.AlignVCenter)
-                it.setToolTip(tip)
+                if j == 0:
+                    it.setData(ROW_ROLE, r)
                 if r.get("clear") and j in (0, 4, 5):
                     f = it.font()
                     f.setBold(True)
@@ -1671,13 +1674,299 @@ class FormatComparePage(QWidget):
         self.stack.setCurrentWidget(t)
         t.sortByColumn(col, order)
 
+    def _hover_card(self, row: int) -> CompareHoverCard | None:
+        it = self.table.item(row, 0)
+        r = it.data(ROW_ROLE) if it is not None else None
+        if not r:
+            return None
+        bo3 = self.pair() == "bo3"
+        info = dict(name=r["name"], colors=r.get("colors", ""), set_code=self.set_code(),
+                    sealed_label="Sealed Bo3" if bo3 else "Sealed Bo1", draft_label="Trad. Draft" if bo3 else "Premier Draft")
+        return CompareHoverCard(info, [r], self.store)
+
+    def row_names(self) -> list[str]:
+        """The card names in the table, top to bottom (tests)."""
+        return [self.table.item(i, 0).text() for i in range(self.table.rowCount())]
+
+
+SPECIALIST_FORMATS = (("Draft", "draft"), ("Sealed Best of 1", "bo1"), ("Sealed Best of 3", "bo3"))
+SPECIALIST_COLUMNS = ("Card", "Best pair", "In best pair", "Gap vs its other pairs (±)", "Weakest pair", "Certainty", "Pairs", "Games")
+SPECIALIST_TIPS = (
+    "", "The color pair where the card's games went best, compared with the same players' usual results in that pair",
+    "The card's effect in that pair (points of win rate, adjusted for skill, play/draw and mulligans)",
+    "The effect in the best pair minus the average of its other pairs, with its standard error (points)",
+    "The color pair where the card did worst", "One minus the chance this could be luck, allowing for many cards being tested at once; "
+    "95% or more is marked clear", "Color pairs with enough games behind this card", "In-hand games over those pairs")
+
+
+class PairSpecialistsPage(QWidget):
+    """The "Pair specialists" page: single-color and colorless cards that do clearly better in some two-color pairs than in others,
+    with a certainty that allows for many cards being tested at once.  Follows the set chosen on the "Cards by color pair" page
+    (`source`); descriptive only."""
+
+    def __init__(self, api: Any, source: PairCardsPage, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.api = api
+        self.source = source
+        self.data: dict | None = None
+        self.cache: dict[tuple[str, str], dict] = {}
+        self._built: dict[str, str] = {}
+        self._want: tuple[str, str] | None = None
+        self._loading: tuple[str, str] | None = None
+        self.n_shown = 0
+        self._last_set = ""
+
+        self.task = TaskController(self)
+        self.task.result.connect(self._on_result)
+        self.task.error.connect(self._on_error)
+        self.task.ended.connect(self._pump)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 10, 12, 12)
+        root.setSpacing(8)
+        flow = FlowLayout(spacing=14)
+        self.set_label = QLabel("")
+        self.set_label.setToolTip("The set chosen on the Cards by color pair page")
+        self.fmt_combo = QComboBox()
+        for label, k in SPECIALIST_FORMATS:
+            self.fmt_combo.addItem(label, k)
+        self.fmt_combo.setToolTip("The games to look at")
+        self.fmt_combo.activated.connect(lambda _i: self.sync())
+        self.clear_only = QCheckBox("Clear only")
+        self.clear_only.setChecked(True)
+        self.clear_only.setToolTip("Show only the cards marked clear (95% certainty or more)")
+        self.clear_only.toggled.connect(lambda _c: self._fill())
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Card name")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(lambda _t: self._fill())
+        for lab, w in (("Set", self.set_label), ("Format", self.fmt_combo), ("", self.clear_only), ("Card", self.search)):
+            flow.addWidget(PairCardsPage._group(muted(QLabel(lab)), w))
+        root.addLayout(flow)
+
+        self.headline = QLabel("")
+        self.headline.setObjectName("specialistsHeadline")
+        self.headline.setWordWrap(True)
+        f = self.headline.font()
+        f.setBold(True)
+        self.headline.setFont(f)
+        self.headline.setVisible(False)
+        root.addWidget(self.headline)
+
+        self.table = QTableWidget(0, len(SPECIALIST_COLUMNS))
+        self.table.setObjectName("specialistsTable")
+        self.table.setHorizontalHeaderLabels(list(SPECIALIST_COLUMNS))
+        for i, tip in enumerate(SPECIALIST_TIPS):
+            if tip:
+                self.table.horizontalHeaderItem(i).setToolTip(tip)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSortingEnabled(True)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.sortByColumn(5, Qt.SortOrder.DescendingOrder)           # certainty, then the gap
+        self.store = ImageStore.for_api(api)
+        self.hover = RowHover(self.table, self._hover_card)
+        self.message = empty_state("")
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.table)
+        self.stack.addWidget(self.message)
+        root.addWidget(self.stack, 1)
+        self.note = QLabel("")
+        self.note.setObjectName("specialistsNote")
+        self.note.setWordWrap(True)
+        root.addWidget(muted(self.note))
+        self._show_message("No set has game data yet.  Calculate a set on the Sets tab first.")
+
+    # ---------------------------------------------------------------- state
+    def set_code(self) -> str:
+        return self.source.set_code()
+
+    def fmt(self) -> str:
+        return str(self.fmt_combo.currentData() or "draft")
+
+    def _sync_formats(self, sc: str) -> None:
+        """Only the formats the set has: a Sealed format left out as a themed event is not offered (the box says why)."""
+        st = self.source.statuses.get(sc)
+        gone = dict(getattr(st, "no_sealed", None) or {}) if st is not None else {}
+        want = [(label, k) for label, k in SPECIALIST_FORMATS if k not in gone]
+        have = [(self.fmt_combo.itemText(i), self.fmt_combo.itemData(i)) for i in range(self.fmt_combo.count())]
+        if want != have:
+            cur = self.fmt()
+            self.fmt_combo.blockSignals(True)
+            self.fmt_combo.clear()
+            for label, k in want:
+                self.fmt_combo.addItem(label, k)
+            self.fmt_combo.setCurrentIndex(max(self.fmt_combo.findData(cur), 0))
+            self.fmt_combo.blockSignals(False)
+        self.fmt_combo.setToolTip("The games to look at" + "".join("\n\n" + r for r in gone.values()))
+
+    def sync(self) -> None:
+        """The set or the format changed (or the page appeared): show the answer for them, asking for it when needed."""
+        sc = self.set_code()
+        self.set_label.setText(f"<b>{sc}</b>" if sc else "-")
+        if sc:
+            self._sync_formats(sc)
+        if not sc:
+            self.data = None
+            self._show_message("No set has game data yet.  Calculate a set on the Sets tab first.")
+            return
+        built = str(getattr(self.source.statuses.get(sc), "built_at", "") or "")
+        if self._built.get(sc) not in (None, built):
+            self.cache = {k: v for k, v in self.cache.items() if k[0] != sc}
+            if self.data is not None and self.data.get("set_code") == sc:
+                self.data = None
+        self._built[sc] = built
+        if sc in self.source.calculating:
+            self.data = None
+            self._want = None
+            self._show_message(f"{sc} is being recalculated: its cards can be shown again when the calculation finishes.")
+            return
+        key = (sc, self.fmt())
+        if key in self.cache:
+            self._want = None
+            if self.data is not self.cache[key]:          # (shown again with the same answer: the table already has it)
+                self._adopt(self.cache[key])
+            return
+        if self.data is not None and (self.data.get("set_code"), self.data.get("fmt")) == key:
+            return
+        if not self.isVisible():
+            return                                    # (loaded when the page is shown)
+        self._want = key
+        self.data = None
+        self._show_message(f"Loading {sc} ({self.fmt_combo.currentText()})…  The first time can take a while.")
+        self._pump()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.sync()
+
+    def _pump(self) -> None:
+        if self.task.running or self._want is None:
+            return
+        key = self._want
+        if key in self.cache or key[0] in self.source.calculating:
+            return
+        api = self.api
+        self._loading = key
+        self.task.run(lambda progress, cancel: (key, api.pair_specialists(key[0], key[1])), label=f"pair specialists {key[0]} {key[1]}")
+
+    def _on_result(self, res: object) -> None:
+        key, data = res                                # type: ignore[misc]
+        self._loading = None
+        self.cache[key] = data
+        if key == (self.set_code(), self.fmt()):
+            self._want = None
+            self._adopt(data)
+        elif self._want == key:
+            self._want = None
+
+    def _on_error(self, tb: str) -> None:
+        failed, self._loading = self._loading, None
+        if self._want is not None and self._want != failed:
+            return
+        want, self._want = self._want, None
+        if "Cancelled" in tb:
+            return
+        self.data = None
+        if "SetBusy" in tb:
+            self._show_message(f"{want[0] if want else self.set_code()} is being recalculated: its cards can be shown again when the "
+                               "calculation finishes.")
+        else:
+            self._show_message(short_error(tb))
+
+    def wait(self, ms: int = 8000) -> None:
+        self.task.wait(ms)
+
+    # ---------------------------------------------------------------- showing an answer
+    def _show_message(self, text: str) -> None:
+        self.message.setText(text)
+        self.stack.setCurrentWidget(self.message)
+        self.headline.setVisible(False)
+        self.note.setText("")
+        self.n_shown = 0
+
+    def _adopt(self, data: dict) -> None:
+        self.data = data
+        if not data.get("available"):
+            self._show_message(str(data.get("reason") or "No pair specialists for this set."))
+            return
+        self.headline.setText(str(data.get("headline") or ""))
+        self.headline.setVisible(True)
+        self.note.setText(str(data.get("note") or ""))
+        self._fill()
+
+    def visible_rows(self) -> list[dict]:
+        """The rows that pass "Clear only" and the name search, in the order of the data (clear first, by certainty)."""
+        if not self.data or not self.data.get("available"):
+            return []
+        q = self.search.text().strip().casefold()
+        only = self.clear_only.isChecked()
+        return [r for r in self.data["rows"] if (not only or r.get("clear")) and (not q or q in r["name"].casefold())]
+
+    @bulk_fill("table")
+    def _fill(self) -> None:
+        data = self.data
+        if not data or not data.get("available"):
+            return
+        rows = self.visible_rows()
+        t = self.table
+        self.hover.hide()
+        hh = t.horizontalHeader()
+        order, col = hh.sortIndicatorOrder(), hh.sortIndicatorSection()
+        sem = semantic()
+        t.setSortingEnabled(False)
+        t.setUpdatesEnabled(False)
+        t.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            cert = f"{100 * r['certainty']:.0f}%" + ("  clear" if r.get("clear") else "")
+            cells = [
+                (r["name"], r["name"].casefold(), Qt.AlignmentFlag.AlignLeft),
+                (pair_names(r["best_pair"]), pair_names(r["best_pair"]), Qt.AlignmentFlag.AlignLeft),
+                (signed(r["best_eff"]), r["best_eff"], Qt.AlignmentFlag.AlignRight),
+                (f"{signed(r['gap'])} ± {r['se_gap']:.1f}", r["gap"], Qt.AlignmentFlag.AlignRight),
+                (f"{pair_names(r['worst_pair'])} ({signed(r['worst_eff'])})", r["worst_eff"], Qt.AlignmentFlag.AlignLeft),
+                (cert, (r["certainty"], r["gap"]), Qt.AlignmentFlag.AlignRight),
+                (str(r["k"]), r["k"], Qt.AlignmentFlag.AlignRight),
+                (f"{r['n_all']:,}", r["n_all"], Qt.AlignmentFlag.AlignRight),
+            ]
+            for j, (text, key, al) in enumerate(cells):
+                it = _SortItem(text)
+                it.setData(Qt.ItemDataRole.UserRole, key)
+                it.setTextAlignment(al | Qt.AlignmentFlag.AlignVCenter)
+                if j == 0:
+                    it.setData(ROW_ROLE, r)
+                if r.get("clear") and j in (0, 3, 5):
+                    f = it.font()
+                    f.setBold(True)
+                    it.setFont(f)
+                    if j == 5:
+                        it.setForeground(sem["good"])
+                t.setItem(i, j, it)
+        t.setUpdatesEnabled(True)
+        t.setSortingEnabled(True)
+        self.n_shown = len(rows)
+        self.stack.setCurrentWidget(t)
+        t.sortByColumn(col, order)
+
+    def _hover_card(self, row: int) -> SpecialistHoverCard | None:
+        it = self.table.item(row, 0)
+        r = it.data(ROW_ROLE) if it is not None else None
+        if not r or not r.get("lines"):
+            return None
+        return SpecialistHoverCard(dict(r, set_code=self.set_code()), r["lines"], self.store)
+
     def row_names(self) -> list[str]:
         """The card names in the table, top to bottom (tests)."""
         return [self.table.item(i, 0).text() for i in range(self.table.rowCount())]
 
 
 class FormatExplorerTab(QWidget):
-    """The Format Explorer tab: a small switch on top picks the page: "Cards by color pair", "Deck Search" or "Sealed vs Draft"."""
+    """The Format Explorer tab: a small switch on top picks the page: "Cards by color pair", "Deck Search", "Sealed vs Draft" or
+    "Pair specialists"."""
 
     def __init__(self, api: Any, deck_search: QWidget, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1685,6 +1974,7 @@ class FormatExplorerTab(QWidget):
         self.deck_search = deck_search
         self.pair_page = PairCardsPage(api)
         self.compare_page = FormatComparePage(api, self.pair_page)
+        self.specialists_page = PairSpecialistsPage(api, self.pair_page)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 8, 0, 0)
         root.setSpacing(0)
@@ -1699,7 +1989,9 @@ class FormatExplorerTab(QWidget):
         for key, label, tip in (("pairs", "Cards by color pair", H.PAIR_CARDS_TIP),
                                 ("decks", "Deck Search", "Search real 17Lands decks by card"),
                                 ("compare", "Sealed vs Draft", "Each card's value in Sealed next to its value in Draft, and how sure the "
-                                                               "data is about the better format")):
+                                                               "data is about the better format"),
+                                ("specialists", "Pair specialists", "Single-color and colorless cards that do clearly better in some "
+                                                                    "color pairs than in others, and how sure the data is")):
             b = QPushButton(label)
             b.setCheckable(True)
             b.setToolTip(tip)
@@ -1718,16 +2010,22 @@ class FormatExplorerTab(QWidget):
         self.stack.addWidget(self.pair_page)
         self.stack.addWidget(self.deck_search)
         self.stack.addWidget(self.compare_page)
+        self.stack.addWidget(self.specialists_page)
         root.addWidget(self.stack, 1)
         self.pair_page.findDecksRequested.connect(self._find_decks)
         self.pair_page.choiceChanged.connect(self.compare_page.sync)
+        self.pair_page.choiceChanged.connect(self.specialists_page.sync)
 
     def _pick(self, key: str) -> None:
-        self.stack.setCurrentWidget({"pairs": self.pair_page, "compare": self.compare_page}.get(key, self.deck_search))
+        self.stack.setCurrentWidget({"pairs": self.pair_page, "compare": self.compare_page,
+                                     "specialists": self.specialists_page}.get(key, self.deck_search))
         self.page_buttons[key].setChecked(True)
 
     def show_compare(self) -> None:
         self._pick("compare")
+
+    def show_specialists(self) -> None:
+        self._pick("specialists")
 
     def show_pair_cards(self) -> None:
         self._pick("pairs")
@@ -1737,7 +2035,8 @@ class FormatExplorerTab(QWidget):
 
     def current_page(self) -> str:
         cur = self.stack.currentWidget()
-        return "pairs" if cur is self.pair_page else "compare" if cur is self.compare_page else "decks"
+        return ("pairs" if cur is self.pair_page else "compare" if cur is self.compare_page
+                else "specialists" if cur is self.specialists_page else "decks")
 
     def _find_decks(self, set_code: str, name: str, pair: str, fmt: str) -> None:
         self.show_deck_search()
@@ -1746,4 +2045,5 @@ class FormatExplorerTab(QWidget):
     def wait(self, ms: int = 8000) -> None:
         self.pair_page.wait(ms)
         self.compare_page.wait(ms)
-        self.deck_search.wait(ms)                                     # type: ignore[attr-defined]
+        self.specialists_page.wait(ms)
+        self.deck_search.wait(ms)                                    # type: ignore[attr-defined]

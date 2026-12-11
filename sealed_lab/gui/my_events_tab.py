@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .widgets import TabHeader, empty_state, muted, primary_button, short_error
+from .widgets import bulk_fill, TabHeader, empty_state, muted, primary_button, short_error
 from .workers import TaskController
 
 log = logging.getLogger(__name__)
@@ -130,7 +130,7 @@ class MyEventsTab(QWidget):
         self.filter_combo = QComboBox()
         for label, kind in FILTERS:
             self.filter_combo.addItem(label, kind)
-        self.filter_combo.currentIndexChanged.connect(self._fill_table)
+        self.filter_combo.currentIndexChanged.connect(lambda _i: self._fill_table())
         self.header.add(self.filter_combo)
         self.info_label = self.header.status                  # the header's muted status line
 
@@ -287,6 +287,7 @@ class MyEventsTab(QWidget):
             self.refresh()
 
     # ------------------------------------------------------------------ table
+    @bulk_fill('table')
     def _fill_table(self) -> None:
         kind = self.filter_combo.currentData()
         keep = self.selected_key()
@@ -442,6 +443,7 @@ class MyEventsTab(QWidget):
         self.picks_label.setText(reason)
         self.picks_label.show()
 
+    @bulk_fill('picks_table')
     def _fill_picks(self, rev: dict) -> None:
         rows = list(rev.get("rows") or [])
         if not rev.get("available") or not rows:

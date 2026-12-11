@@ -38,6 +38,7 @@ from sealed_lab.deck import arenalog
 
 from .deckbuilder import ImageStore
 from .widgets import (
+    bulk_fill,
     MTG_COLORS,
     CardPreview,
     Collapsible,
@@ -722,6 +723,7 @@ class LivePickPanel(QWidget):
             return  # ignore errors from superseded or cancelled rank jobs
         self.errorOccurred.emit(short_error(tb), tb)
 
+    @bulk_fill('table')
     def _populate_table(self, cards: list[dict[str, Any]]) -> None:
         sem = semantic()
         cards = [c for c in cards if not live_pick.is_basic_land(c, str(c.get("name") or ""))]
@@ -786,6 +788,7 @@ class LivePickPanel(QWidget):
         self.missing_colors_label.setText("")
         self.missing_box.setVisible(False)
 
+    @bulk_fill('missing_table')
     def _populate_missing(self, res: dict[str, Any], seen_pick: int, own_known: bool) -> None:
         """Show the cards the other drafters took from this pack (wheel pick), best value first."""
         sem = semantic()

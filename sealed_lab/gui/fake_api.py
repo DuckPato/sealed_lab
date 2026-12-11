@@ -557,6 +557,7 @@ def format_compare(set_code: str, pair: str = "bo1", refresh: bool = False) -> d
     rng = random.Random(f"format_compare_{sc}_{pair}")
     real = pair == "bo1"
     raw = []
+    rng_se: dict[int, tuple[float, float]] = {}
     for cid, d in sorted(_CARDS.items()):
         if d["is_land"] or cid % 7 == 3:
             continue
@@ -564,6 +565,7 @@ def format_compare(set_code: str, pair: str = "bo1", refresh: bool = False) -> d
         true = (4.0 if cid % 13 == 0 else rng.gauss(0, 0.6)) if real else 0.0
         vd = rng.gauss(0, 3.0)
         vs = vd + true + rng.gauss(0, math.hypot(s_se, d_se))
+        rng_se[cid] = (s_se, d_se)
         raw.append((cid, d, vs, vd, s_se ** 2 + d_se ** 2, rng.randint(250, 5000), rng.randint(600, 20000)))
     diffs = [r[2] - r[3] for r in raw]
     mean = sum(diffs) / len(diffs)
@@ -572,9 +574,11 @@ def format_compare(set_code: str, pair: str = "bo1", refresh: bool = False) -> d
     rows = []
     for (cid, d, vs, vd, v, ns, nd), diff in zip(raw, diffs):
         ds = diff * tau2 / (tau2 + v) if tau2 > 0 else 0.0
+        s_se, d_se = rng_se[cid]
         sd = math.sqrt(tau2 * v / (tau2 + v)) if tau2 > 0 else 0.0
         cert = FC.phi(abs(ds) / sd) if tau2 > 0 else 0.5
         rows.append(dict(card_id=cid, name=d["name"], rarity="common", colors=d["colors"], sealed=round(vs, 2), draft=round(vd, 2),
+                         sealed_se=round(s_se, 2), draft_se=round(d_se, 2), likely_sd=round(sd, 2),
                          wr_sealed=round(55 + vs, 2), wr_draft=round(55 + vd, 2), n_sealed=ns, n_draft=nd, diff=round(diff, 2),
                          likely=round(ds, 2), certainty=cert, clear=bool(tau2 > 0 and cert >= FC.CLEAR_AT)))
     rows.sort(key=lambda r: (-abs(r["likely"]), -abs(r["diff"]), r["name"]))
@@ -586,6 +590,23 @@ def format_compare(set_code: str, pair: str = "bo1", refresh: bool = False) -> d
     time.sleep(_delay())
     return dict(base, available=True, reason="", headline=head, n_cards=n, n_clear=n_clear, tau=round(math.sqrt(tau2), 3), n_raw95=raw95,
                 expected_raw95=round(0.1 * n), rows=rows)
+
+
+def pair_specialists(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict:
+    """Synthetic 'Pair specialists' table for fake_api: post-processes the synthetic pair_cards data (Draft has a few planted
+    specialists, Bo3 is thin, a set without Sealed Bo1 says why)."""
+    from sealed_lab import pair_specialists as PS
+
+    sc = set_code.upper()
+    pc = pair_cards(sc, fmt)
+    if pc.get("available"):
+        rng = random.Random(f"pair_specialists_{sc}_{fmt}")
+        if fmt == "draft":                                    # plant a few real specialists: one pair far better than the rest
+            for c in pc["cards"][::9]:
+                rows = [r for r in c["rows"] if not r["splash"]]
+                if rows:
+                    rng.choice(rows)["eff_raw"] += 7.0
+    return PS.compute(pc, sc, fmt)
 
 
 def archetype_wins(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:

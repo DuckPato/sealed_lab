@@ -29,6 +29,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from sealed_lab.gui import fake_api  # noqa: E402
 from sealed_lab.gui.app import MainWindow  # noqa: E402
+from sealed_lab.gui.format_explorer import ROW_ROLE  # noqa: E402
 from sealed_lab.gui.widgets import apply_theme, new_settings  # noqa: E402
 
 
@@ -468,7 +469,7 @@ def _num(text: str) -> float:
 
 def test_sealed_vs_draft_page_has_the_headline_columns_and_note(win):
     tab, c = _open_compare(win, "bo1")
-    assert list(tab.page_buttons) == ["pairs", "decks", "compare"] and tab.page_buttons["compare"].text() == "Sealed vs Draft"
+    assert list(tab.page_buttons) == ["pairs", "decks", "compare", "specialists"] and tab.page_buttons["compare"].text() == "Sealed vs Draft"
     assert c.set_code() == tab.pair_page.set_code()
     assert [c.table.horizontalHeaderItem(i).text() for i in range(7)] == [
         "Card", "Sealed", "Draft", "Difference seen", "Likely difference", "Certainty", "Games (Sealed / Draft)"]
@@ -496,3 +497,216 @@ def test_sealed_vs_draft_bo3_is_only_luck_and_says_so(win):
     assert c.headline.text().startswith("With this much data, the differences between Sealed and Draft are no bigger than luck")
     assert all(c.table.item(i, 5).text() == "50%" for i in range(c.table.rowCount()))
 
+
+
+# ------------------------------------------------------------------------------------------------------ Pair specialists page
+
+def _open_specialists(win, fmt="draft"):
+    tab = win.format_explorer_tab
+    s = tab.specialists_page
+    s.cache.clear()
+    s.data = None
+    s.fmt_combo.setCurrentIndex(s.fmt_combo.findData(fmt))
+    tab.page_buttons["specialists"].click()
+    s.sync()
+    wait_until(lambda: tab.current_page() == "specialists" and s.data is not None and not s.task.running, what="specialists loaded")
+    return tab, s
+
+
+def test_pair_specialists_page_has_the_headline_columns_clear_marker_and_note(win):
+    tab, s = _open_specialists(win)
+    assert list(tab.page_buttons) == ["pairs", "decks", "compare", "specialists"]
+    assert tab.page_buttons["specialists"].text() == "Pair specialists"
+    assert s.set_code() == tab.pair_page.set_code()
+    assert [s.table.horizontalHeaderItem(i).text() for i in range(8)] == [
+        "Card", "Best pair", "In best pair", "Gap vs its other pairs (±)", "Weakest pair", "Certainty", "Pairs", "Games"]
+    assert s.headline.isVisibleTo(s) and "single-color and colorless cards" in s.headline.text()
+    assert s.clear_only.isChecked() and s.table.rowCount() == s.n_shown == s.data["n_clear"] > 0
+    assert s.table.item(0, 5).text().endswith("clear") and s.table.item(0, 5).font().bold()
+    assert "-" in s.table.item(0, 1).text() and s.table.item(0, 1).text().split("-")[0] in ("White", "Blue", "Black", "Red", "Green")
+    assert s.table.item(0, 0).data(ROW_ROLE)["lines"]
+    assert "Certainty takes into account that many cards are tested at once" in s.note.text()
+    assert s.fmt_combo.count() == 3 and s.fmt_combo.itemText(0) == "Draft"
+    s.table.sortByColumn(2, Qt.SortOrder.AscendingOrder)                          # every column sorts
+    effs = [_num(s.table.item(i, 2).text()) for i in range(s.table.rowCount())]
+    assert effs == sorted(effs)
+
+
+def test_pair_specialists_clear_only_and_search_filter(win):
+    tab, s = _open_specialists(win)
+    n_clear = s.table.rowCount()
+    s.clear_only.setChecked(False)
+    assert s.table.rowCount() == len(s.data["rows"]) > n_clear
+    s.search.setText("zzzz-no-card")
+    assert s.table.rowCount() == 0
+    s.search.setText("")
+    s.clear_only.setChecked(True)
+    assert s.table.rowCount() == n_clear
+
+
+def test_pair_specialists_format_list_hides_a_missing_bo1(win):
+    fake_api.add_no_bo1_set("SOS")
+    p = win.format_explorer_tab.pair_page
+    p.set_combo.setCurrentIndex(p.set_combo.findData("SOS"))
+    p._on_choice()
+    tab, s = _open_specialists(win, "draft")
+    assert s.set_code() == "SOS"
+    assert [s.fmt_combo.itemData(i) for i in range(s.fmt_combo.count())] == ["draft", "bo3"]
+    assert "Factionalized Sealed" in s.fmt_combo.toolTip()
+    p.set_combo.setCurrentIndex(p.set_combo.findData("TST"))
+    p._on_choice()
+    assert [s.fmt_combo.itemData(i) for i in range(s.fmt_combo.count())] == ["draft", "bo1", "bo3"]
+
+
+# ------------------------------------------------------------------------------------------------------------------ hover cards
+
+def _hover_over_row(table, row):
+    vp = table.viewport()
+    y = table.rowViewportPosition(row) + table.rowHeight(row) // 2
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+    pos = QPointF(20, y)
+    QApplication.sendEvent(vp, QMouseEvent(QEvent.Type.MouseMove, pos, vp.mapToGlobal(pos), Qt.MouseButton.NoButton,
+                                           Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+
+
+def _leave(table):
+    from PySide6.QtCore import QEvent
+    QApplication.sendEvent(table.viewport(), QEvent(QEvent.Type.Leave))
+
+
+def test_specialist_hover_card_lists_every_pair_and_marks_best_and_worst(win):
+    tab, s = _open_specialists(win)
+    r = s.table.item(0, 0).data(ROW_ROLE)
+    card = s._hover_card(0)
+    assert card.title.text() == s.table.item(0, 0).text()
+    labels = card.chart.line_labels()
+    assert labels[0] == "All" and len(labels) == 1 + len(r["lines"])
+    for ln in r["lines"]:
+        assert ln["pair"] + ("+" if ln["splash"] else "") in labels
+    tones = {ln["label"]: ln["tone"] for ln in card.chart.lines}
+    assert list(tones.values()).count("best") == 1 and list(tones.values()).count("worst") == 1
+    best = next(ln["pair"] for ln in r["lines"] if ln["best"])
+    assert tones[best] == "best"
+    assert card.summary.text().startswith("Best in ") and "certain)" in card.summary.text()
+    assert "Splash (+) and pairs under 300 games are shown but not tested." in card.foot.text()
+    assert card.image.height() >= 245
+    card.deleteLater()
+
+
+def test_specialist_hover_card_shows_on_hover_and_hides_on_leave(win):
+    tab, s = _open_specialists(win)
+    s.hover.timer.setInterval(0)
+    s.window().show()
+    _hover_over_row(s.table, 0)
+    wait_until(lambda: s.hover.popup is not None and s.hover.popup.isVisible(), what="hover card shown")
+    assert s.hover.popup.title.text() == s.table.item(0, 0).text()
+    _leave(s.table)
+    assert s.hover.popup is None
+
+
+def test_hover_cards_render_offscreen_in_both_themes(win, qapp):
+    tab, s = _open_specialists(win)
+    tab2, c = _open_compare(win, "bo1")
+    for theme in ("light", "dark"):
+        apply_theme(qapp, theme)
+        for card in (s._hover_card(0), c._hover_card(0)):
+            pm = card.grab_image()
+            assert not pm.isNull() and pm.width() > 400 and pm.height() >= 245
+            card.deleteLater()
+    apply_theme(qapp, "light")
+
+
+def test_hover_card_stays_on_screen(win):
+    tab, s = _open_specialists(win)
+    card = s._hover_card(0)
+    from PySide6.QtGui import QGuiApplication
+    geo = QGuiApplication.primaryScreen().availableGeometry()
+    card.popup_at(QPoint(geo.right() - 2, geo.bottom() - 2))
+    assert geo.contains(card.geometry())
+    card.hide()
+    card.deleteLater()
+
+
+def test_compare_hover_card_lines_summary_and_hover(win):
+    tab, c = _open_compare(win, "bo1")
+    r = c.table.item(0, 0).data(ROW_ROLE)
+    card = c._hover_card(0)
+    assert card.chart.line_labels() == ["Sealed Bo1", "Premier Draft", "Likely difference"]
+    assert card.title.text() == r["name"]
+    assert card.summary.text().startswith("Likely better in " if r["clear"] else "No clear difference")
+    assert f"{r['wr_sealed']:.1f}%" in card.chart.lines[0]["text"]
+    lo, hi = card.chart.lines[0]["whisker"]
+    assert hi - lo == pytest.approx(2 * 1.96 * r["sealed_se"], abs=1e-6)
+    lo, hi = card.chart.lines[2]["whisker"]
+    assert hi - lo == pytest.approx(2 * 1.96 * r["likely_sd"], abs=1e-6)
+    card.deleteLater()
+    c.hover.timer.setInterval(0)
+    c.window().show()
+    _hover_over_row(c.table, 0)
+    wait_until(lambda: c.hover.popup is not None and c.hover.popup.isVisible(), what="compare hover card shown")
+    _leave(c.table)
+    assert c.hover.popup is None
+
+
+def test_compare_hover_card_bo3_labels(win):
+    tab, c = _open_compare(win, "bo3")
+    card = c._hover_card(0)
+    assert card.chart.line_labels() == ["Sealed Bo3", "Trad. Draft", "Likely difference"]
+    assert card.summary.text().startswith("No clear difference between Sealed Bo3 and Trad. Draft")
+    card.deleteLater()
+
+
+def test_bulk_fill_restores_fitted_columns_and_stays_fast():
+    """A column that fits its contents re-measured every row per cell set (n squared): a 270-row Sealed vs Draft table froze the
+    window for about 9 s on each page switch.  bulk_fill pauses that while filling and fits the columns once afterwards."""
+    from PySide6.QtWidgets import QHeaderView, QTableWidget, QTableWidgetItem, QWidget
+
+    from sealed_lab.gui.widgets import bulk_fill
+
+    class Holder(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.table = QTableWidget(0, 6, self)
+            hh = self.table.horizontalHeader()
+            hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+            hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            self.modes_inside: list = []
+
+        @bulk_fill("table")
+        def fill(self, n: int) -> None:
+            hh = self.table.horizontalHeader()
+            self.modes_inside = [hh.sectionResizeMode(i) for i in range(hh.count())]
+            self.table.setRowCount(n)
+            for i in range(n):
+                for j in range(6):
+                    self.table.setItem(i, j, QTableWidgetItem(f"cell {i} {j} " + "x" * (j * 3)))
+
+    h = Holder()
+    h.resize(900, 500)
+    h.show()
+    t0 = time.perf_counter()
+    h.fill(300)
+    took = time.perf_counter() - t0
+    hh = h.table.horizontalHeader()
+    assert QHeaderView.ResizeMode.ResizeToContents not in h.modes_inside            # paused while filling
+    assert hh.sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch
+    assert all(hh.sectionResizeMode(i) == QHeaderView.ResizeMode.ResizeToContents for i in range(1, 6))   # and back afterwards
+    assert hh.sectionSize(5) > hh.sectionSize(1)                                         # fitted to the longer text once
+    assert took < 2.0
+    h.deleteLater()
+
+
+def test_pages_do_not_refill_the_same_answer_when_shown_again(win):
+    tab, c = _open_compare(win)
+    filled = []
+    orig = c._fill
+    c._fill = lambda: (filled.append(1), orig())                     # type: ignore[method-assign]
+    try:
+        tab.page_buttons["pairs"].click()
+        tab.page_buttons["compare"].click()
+        QApplication.processEvents()
+        assert filled == []                                           # same data: the table already has it
+        assert c.table.rowCount() > 0
+    finally:
+        del c._fill

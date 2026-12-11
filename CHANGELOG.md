@@ -3,6 +3,22 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.11 (2026-12-11)
+
+- **New Format Explorer page, Pair specialists:** single-color and colorless cards that do clearly better in some color pairs
+  than in others. For each card: its best pair, how it did there, the gap over its other pairs (with its error), its weakest pair,
+  and a certainty that takes into account that hundreds of cards are tested at once; 95% or more is marked "clear". Draft games
+  come first, since pair results need many games; Sealed Best of 1 and Best of 3 are offered when the set has them. On TRK, 9 of
+  229 cards are clear in Draft (Storied Veteran in Black-Red: +5.9 points over its other pairs); in Sealed none is yet.
+- **Hover cards on Pair specialists and Sealed vs Draft:** rest the mouse on a row to see the card next to a small chart. On Pair
+  specialists, one line per color pair with its games and a dot for the card's win rate beside the pair's usual one; the best and
+  weakest pairs are colored when the card is a clear specialist. On Sealed vs Draft, the card's Sealed and Draft values with their
+  error bars and the likely difference.
+- **Fixed: the app froze when switching pages and tabs:** showing Sealed vs Draft could freeze the window for several seconds
+  each time (long enough for Windows to call it "Not responding"), because its table re-measured every row for each cell it
+  filled. Tables now fill in a fraction of a second, also on My Events and in the Draft Assistant (Live pick redraws faster on
+  every pick).
+
 ## 0.2.10 (2026-12-09)
 
 - **Themed Sealed events left out of the data:** some Best of 1 Sealed events on Arena did not use normal packs: Secrets of

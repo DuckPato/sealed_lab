@@ -951,6 +951,16 @@ def pair_cards(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict
     return PC.pair_cards(set_code.upper(), fmt, refresh=refresh)
 
 
+def pair_specialists(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict:
+    """Single-color and colorless cards that do clearly better in some two-color pairs than in others ("Pair specialists" page of the
+    Format Explorer), with a certainty that allows for many cards being tested at once (see `sealed_lab.pair_specialists`).  Built from
+    `pair_cards`; purely descriptive.  `available=False` with a plain `reason` when that data is missing for the format."""
+    from sealed_lab import pair_specialists as PS
+
+    _guard(set_code)
+    return PS.pair_specialists(set_code.upper(), fmt, refresh=refresh)
+
+
 def archetype_wins(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:
     """Purely descriptive 'How each archetype wins' profile from replay data (short <= 7 vs long >= 11 skill-adjusted
     win rates with 95% CI, mean winning turn, mana spent T1-4 vs T5+, creatures cast by T4).  Observed in replay games

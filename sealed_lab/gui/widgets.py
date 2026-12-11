@@ -1,6 +1,7 @@
 """Shared widgets, theme helpers and formatting helpers for the sealed_lab GUI."""
 from __future__ import annotations
 
+import functools
 import os
 import weakref
 from pathlib import Path
@@ -19,8 +20,10 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QComboBox,
+    QHeaderView,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -1668,3 +1671,36 @@ class FloatingCardPreview(QFrame):
         x = min(max(x, area.left()), max(area.right() - self.width() + 1, area.left()))
         y = min(max(y, area.top()), max(area.bottom() - self.height() + 1, area.top()))
         self.move(x, y)
+
+
+def bulk_fill(*attrs: str):
+    """Decorator for a method that fills tables cell by cell (`attrs`: the attribute names of those tables on `self`).
+
+    A column set to fit its contents re-measures every row each time one cell is set: filling n rows then costs n squared, and with
+    the app's style sheet a 270-row table took about 9 seconds and froze the window each time the page was shown.  While the method
+    runs, those columns are fixed (and the table is not repainted); afterwards they fit their contents again, in one pass."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(self, *a, **kw):
+            paused = []
+            for name in attrs:
+                tbl = getattr(self, name, None)
+                if not isinstance(tbl, QAbstractItemView):
+                    continue
+                hh = tbl.horizontalHeader()
+                fit = [i for i in range(hh.count()) if hh.sectionResizeMode(i) == QHeaderView.ResizeMode.ResizeToContents]
+                for i in fit:
+                    hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Fixed)
+                upd = tbl.updatesEnabled()
+                tbl.setUpdatesEnabled(False)
+                paused.append((tbl, hh, fit, upd))
+            try:
+                return fn(self, *a, **kw)
+            finally:
+                for tbl, hh, fit, upd in paused:
+                    for i in fit:
+                        if i < hh.count() and hh.sectionResizeMode(i) == QHeaderView.ResizeMode.Fixed:
+                            hh.setSectionResizeMode(i, QHeaderView.ResizeMode.ResizeToContents)
+                    tbl.setUpdatesEnabled(upd)
+        return wrapper
+    return deco

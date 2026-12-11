@@ -102,6 +102,17 @@ def test_raw_win_rate_and_value_are_reported():
     assert r["wr_sealed"] > r["wr_draft"] + 5 and r["n_sealed"] > 2000
 
 
+def test_version_3_rows_carry_per_side_standard_errors_and_the_likely_sd():
+    games, hands = _corpus(4, {1: 0.15})
+    d = FC.compute(games, hands, _cards(), "bo1", "TST")
+    assert FC.VERSION == 3 and d["version"] == 3
+    for r in d["rows"]:
+        assert r["sealed_se"] > 0 and r["draft_se"] > 0 and r["likely_sd"] > 0
+        assert r["likely_sd"] <= math.hypot(r["sealed_se"], r["draft_se"]) + 0.01          # shrinking never widens
+    top = d["rows"][0]
+    assert top["certainty"] == pytest.approx(FC.phi(abs(top["likely"]) / top["likely_sd"]), abs=0.01)
+
+
 def test_unavailable_when_a_side_has_no_games():
     for kw in (dict(sealed=False), dict(draft=False)):
         games, hands = _corpus(5, **kw)

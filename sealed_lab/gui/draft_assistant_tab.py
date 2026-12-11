@@ -34,6 +34,7 @@ from sealed_lab import live_pick
 from .draft_tab import PickListPanel
 from .live_pick_panel import LivePickPanel, PickedColorBar
 from .widgets import (
+    bulk_fill,
     ElidedCombo,
     make_table,
     muted,
@@ -209,6 +210,7 @@ class ColorsSoFarPanel(QWidget):
             "_unmodelled": True,
         }
 
+    @bulk_fill('color_table', 'picks_table')
     def _render(self) -> None:
         res = self._rank_result
         pool = (res or {}).get("pool_summary") if isinstance(res, dict) else None
