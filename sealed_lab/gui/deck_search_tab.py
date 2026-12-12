@@ -28,7 +28,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QSpinBox,
-    QSplitter,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -41,6 +40,8 @@ from ..config import EXTRA_SEALED_FMT
 from .deckbuilder import ImageStore, PileView
 from .widgets import (
     BusyStrip,
+    Splitter,
+    remember_splitter,
     ElidedCombo,
     ElidedLabel,
     FlowLayout,
@@ -661,7 +662,7 @@ class DeckSearchTab(QWidget):
         root.addWidget(self.message, 1)
 
         # ---- Main body splitter
-        self.body = QSplitter(Qt.Orientation.Horizontal)
+        self.body = Splitter(Qt.Orientation.Horizontal)
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
@@ -759,6 +760,7 @@ class DeckSearchTab(QWidget):
         self.body.setStretchFactor(1, 2)
         self.body.setSizes([640, 440])
         self.body.setChildrenCollapsible(False)
+        remember_splitter(self.body, "decksearch/h")
         root.addWidget(self.body, 1)
         self.store = ImageStore.for_api(api)
         self.hover_popup = FloatingCardPreview(self.store, self)

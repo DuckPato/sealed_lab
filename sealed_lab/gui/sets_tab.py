@@ -32,7 +32,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpinBox,
-    QSplitter,
     QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
@@ -57,6 +56,7 @@ from .widgets import (
     new_settings,
     primary_button,
     remember_splitter,
+    Splitter,
     semantic,
     short_error,
     sized_font,
@@ -212,6 +212,8 @@ class SetsTab(QWidget):
         self.rescan_timer.setInterval(RESCAN_DEBOUNCE_MS)
         self.rescan_timer.timeout.connect(self._rescan_now)
 
+        self.calc_box: QWidget | None = None             # (the event filter runs while the page is being built)
+        self._fit_queued = False
         self._build_ui()
         self._load_settings()
         self._update_folder_label()
@@ -245,7 +247,7 @@ class SetsTab(QWidget):
         self.rescan_btn.clicked.connect(lambda: self.rescan(manual=True))
 
         # sets | statistics ------------------------------------------------------
-        hsplit = QSplitter(Qt.Orientation.Horizontal)
+        hsplit = Splitter(Qt.Orientation.Horizontal)
         hsplit.setChildrenCollapsible(False)
         left = QWidget()
         ll = QVBoxLayout(left)
@@ -280,10 +282,14 @@ class SetsTab(QWidget):
         hsplit.setStretchFactor(1, 5)
         hsplit.setSizes([700, 700])
         remember_splitter(hsplit, "sets/top_h3")
-        root.addWidget(hsplit, 1)
+        self.vsplit = Splitter(Qt.Orientation.Vertical)             # sets | statistics above, the calculation box below
+        self.vsplit.setChildrenCollapsible(False)
+        self.vsplit.addWidget(hsplit)
+        root.addWidget(self.vsplit, 1)
 
         # calculation: compact ------------------------------------------------------
         calc = QFrame()
+        self.calc_box = calc
         calc.setFrameShape(QFrame.Shape.StyledPanel)
         calc.setProperty("card", True)
         cl = QVBoxLayout(calc)
@@ -341,15 +347,23 @@ class SetsTab(QWidget):
         self.log = LogPane()
         ls = self.log.fontMetrics().lineSpacing()
         self.log.setMinimumHeight(6 * ls + 10)
-        self.log.setMaximumHeight(14 * ls + 10)
         self.log.setVisible(False)
         cl.addWidget(self.log)
-        root.addWidget(calc)
+        self.vsplit.addWidget(calc)
+        self.vsplit.setStretchFactor(0, 1)                                          # spare height goes to the sets, never to the box
+        self.vsplit.setStretchFactor(1, 0)
+        self._calc_h: int | None = None                                             # the height the user gave the box while the log is open
+        try:
+            self._calc_h = int(new_settings().value("sets/calc_h", 0)) or None
+        except (TypeError, ValueError):
+            pass
+        remember_splitter(self.vsplit, "sets/v", on_reset=self._reset_calc_h)
+        self.vsplit.splitterMoved.connect(self._on_vsplit_moved)
         self.logMessage.connect(self.log.append_line)
         self.advanced_btn.toggled.connect(lambda on: (self.advanced.setVisible(on), self.advanced_btn.setArrowType(
-            Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow), self._save("sets/advanced_open", on)))
+            Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow), self._save("sets/advanced_open", on), self._fit_calc()))
         self.log_btn.toggled.connect(lambda on: (self.log.setVisible(on), self.log_btn.setArrowType(
-            Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow), self._save("sets/log_open", on)))
+            Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow), self._save("sets/log_open", on), self._fit_calc(opened=on)))
         self.calc_btn.clicked.connect(self.calculate)
         self.cancel_btn.clicked.connect(self.cancel_running)
         self.cancel_all_btn.clicked.connect(self.cancel_all)
@@ -357,6 +371,58 @@ class SetsTab(QWidget):
         self.untrack_btn.clicked.connect(self.stop_tracking)
         self.queue_strip.set_items(None, [])
         self._update_buttons()
+        self._fit_calc()
+        calc.installEventFilter(self)
+
+    def _calc_natural_h(self) -> int:
+        """The height the calculation box needs at its present width (a long queue wraps onto more lines)."""
+        box = self.calc_box
+        box.layout().activate()
+        return box.heightForWidth(box.width()) if box.hasHeightForWidth() else box.sizeHint().height()
+
+    def _fit_calc(self, opened: bool = False) -> None:
+        """The calculation box under the sets: while the log is closed it has exactly its natural height (no spare space, nothing to
+        drag); while the log is open the handle above it works and the log takes whatever height the box is given."""
+        box = self.calc_box
+        handle = self.vsplit.handle(1)
+        h = self._calc_natural_h()
+        if self.log_btn.isChecked():
+            spare = max(self.log.sizeHint().height() - self.log.minimumHeight(), 0)          # what the log can give up
+            lo = max(h - spare, box.minimumSizeHint().height() if not box.hasHeightForWidth() else 0)
+            if box.minimumHeight() != lo or box.maximumHeight() != 16777215:
+                box.setMaximumHeight(16777215)
+                box.setMinimumHeight(lo)
+            handle.setEnabled(True)
+            if opened:
+                self._apply_calc_h(self._calc_h)
+                QTimer.singleShot(0, lambda: self._apply_calc_h(self._calc_h))     # again once the splitter has laid out the new height
+        else:
+            if box.minimumHeight() != h or box.maximumHeight() != h:
+                box.setFixedHeight(h)
+            handle.setEnabled(False)
+
+    def _refit(self) -> None:
+        self._fit_queued = False
+        self._fit_calc()
+
+    def _apply_calc_h(self, h: int | None) -> None:
+        box = self.calc_box
+        if not self.log_btn.isChecked() or not self.vsplit.isVisible():
+            return
+        total = self.vsplit.height() - self.vsplit.handleWidth()
+        h = self._calc_natural_h() if h is None else h
+        h = min(max(h, box.minimumHeight()), max(box.minimumHeight(), total - 80))
+        self.vsplit.setSizes([max(total - h, 1), h])
+
+    def _reset_calc_h(self) -> None:
+        self._calc_h = None
+        new_settings().remove("sets/calc_h")
+        self._apply_calc_h(None)
+
+    def _on_vsplit_moved(self, *_a) -> None:
+        if self.log_btn.isChecked():
+            self._calc_h = self.vsplit.sizes()[1]
+            new_settings().setValue("sets/calc_h", self._calc_h)
 
     def _build_advanced(self, host: QWidget) -> None:
         """Settings of a calculation, kept out of the way (they apply to sets added to the queue from now on)."""
@@ -503,6 +569,11 @@ class SetsTab(QWidget):
             self._fitting = False
 
     def eventFilter(self, obj, event) -> bool:
+        # the calculation box's content changed (sets queued, Advanced opened) or it got another width: fit its height again
+        if obj is self.calc_box and event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize) and not self._fit_queued:
+            if event.type() == QEvent.Type.LayoutRequest or event.size().width() != event.oldSize().width():
+                self._fit_queued = True
+                QTimer.singleShot(0, self._refit)
         if obj is self.set_table.viewport() and event.type() == QEvent.Type.Resize:
             self._stretch_last()
         return super().eventFilter(obj, event)

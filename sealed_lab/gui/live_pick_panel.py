@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
-    QSplitter,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -50,7 +49,9 @@ from .widgets import (
     muted,
     new_settings,
     primary_button,
+    remember_splitter,
     semantic,
+    Splitter,
     short_error,
     sized_font,
 )
@@ -306,15 +307,20 @@ class LivePickPanel(QWidget):
         mhdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for col in range(1, len(MISSING_COLUMNS)):
             mhdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        self.missing_table.setMaximumHeight(210)
         self.missing_table.cellEntered.connect(self._on_missing_hovered)
         self.missing_table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._on_missing_hovered(r, 0))
         mbl.addWidget(self.missing_table)
         self.missing_box.setVisible(False)
-        root.addWidget(self.missing_box)
+        self.missing_box.setMinimumHeight(self.missing_box.minimumSizeHint().height())
+        # the missing-cards box above, the pack area (table | card) below: a handle between them while the box is shown
+        self.vsplit = Splitter(Qt.Orientation.Vertical)
+        self.vsplit.setChildrenCollapsible(False)
+        self.vsplit.addWidget(self.missing_box)
+        root.addWidget(self.vsplit, 1)
 
         # Main splitter: ranked pack table + card preview
-        split = QSplitter(Qt.Orientation.Horizontal)
+        split = Splitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
         self.split = split
 
         self.table = make_table(TABLE_COLUMNS)
@@ -335,7 +341,17 @@ class LivePickPanel(QWidget):
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 1)
         split.setSizes([720, 260])
-        root.addWidget(split, 1)
+        remember_splitter(split, "livepick/h")
+        self.vsplit.addWidget(split)
+        self.vsplit.setStretchFactor(0, 0)
+        self.vsplit.setStretchFactor(1, 1)
+        self._missing_h: int | None = None                       # the height the user gave the missing-cards box
+        try:
+            self._missing_h = int(new_settings().value("livepick/missing_h", 0)) or None
+        except (TypeError, ValueError):
+            pass
+        remember_splitter(self.vsplit, "livepick/v", on_reset=self._reset_missing_h)
+        self.vsplit.splitterMoved.connect(self._on_vsplit_moved)
 
         # Collapsible manual pack input
         manual_host = QWidget()
@@ -782,6 +798,34 @@ class LivePickPanel(QWidget):
             for col_idx, it in enumerate((rank_it, name_it, col_it, mv_it, rar_it, val_it, ci_it, fit_it, data_it)):
                 self.table.setItem(r, col_idx, it)
 
+    def _natural_missing_h(self) -> int:
+        """The missing box at its natural height: its table shows its rows, up to about 210 px."""
+        t = self.missing_table
+        want = t.horizontalHeader().height() + sum(t.rowHeight(i) for i in range(t.rowCount())) + 4
+        want = min(max(want, 60), 210)
+        return max(self.missing_box.sizeHint().height() - t.sizeHint().height() + want, self.missing_box.minimumHeight())
+
+    def _apply_missing_h(self, h: int | None) -> None:
+        """Give the shown missing box `h` px (None: its natural height) and the pack area the rest."""
+        if self.missing_box.isHidden():
+            return
+        total = self.vsplit.height() - self.vsplit.handleWidth()
+        h = self._natural_missing_h() if h is None else h
+        lo = self.missing_box.minimumHeight()
+        hi = max(lo, total - self.split.minimumSizeHint().height())
+        h = min(max(h, lo), hi)
+        self.vsplit.setSizes([h, max(total - h, 1)])
+
+    def _reset_missing_h(self) -> None:
+        self._missing_h = None
+        new_settings().remove("livepick/missing_h")
+        self._apply_missing_h(None)
+
+    def _on_vsplit_moved(self, *_a) -> None:
+        if not self.missing_box.isHidden():
+            self._missing_h = self.vsplit.sizes()[0]
+            new_settings().setValue("livepick/missing_h", self._missing_h)
+
     def _hide_missing(self) -> None:
         self.missing_table.setRowCount(0)
         self.missing_header.setText("")
@@ -832,7 +876,11 @@ class LivePickPanel(QWidget):
                 val_it.setForeground(QBrush(sem["good"] if vpp > 0 else sem["bad"] if vpp < 0 else self.palette().text().color()))
             for col_idx, it in enumerate((name_it, col_it, rar_it, val_it)):
                 self.missing_table.setItem(r, col_idx, it)
+        was_hidden = self.missing_box.isHidden()
         self.missing_box.setVisible(True)
+        if was_hidden:
+            self._apply_missing_h(self._missing_h)
+            QTimer.singleShot(0, lambda: self._apply_missing_h(self._missing_h))      # again once the splitter has laid out the new pane
 
     def _on_missing_hovered(self, row: int, _col: int) -> None:
         if row < 0 or row >= self.missing_table.rowCount():

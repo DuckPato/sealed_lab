@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 
 PP_SCALE = 24.75
 LOW_DATA_EXPOSURE = 2000.0
+LAND_SHIFT_SCALE = 0.5      # share of `land_rank_shift_pp` that lands are ranked lower by; passed docs/land_rank_sim/RULE.md (arm H)
 COLORS = "WUBRG"
 COLOR_NAMES = {"W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green"}
 MIN_COLORED_PICKS = 3
@@ -1759,8 +1760,7 @@ def rank_pack_from_rows(
             c["rank_value_pp"] = round(float(c["value_pp"]) + shift, 2)
             c["rank_note"] = (f"Ranked as {c['rank_value_pp']:+.2f} pp: a land's value is measured against the basic it "
                               f"replaces, a spell's against the average played spell. A spell that makes your deck pushes "
-                              f"out your weakest one (typically {shift:+.2f} pp in this set), so lands are ranked "
-                              f"{-shift:.2f} pp lower.")
+                              f"out a weaker one, so lands are ranked {-shift:.2f} pp lower than their value.")
 
     def _sort_key(c: dict[str, Any]):
         known = 1 if (c["known"] and c["value_pp"] is not None) else 0
@@ -1796,8 +1796,9 @@ _LAND_SHIFT_CACHE: dict[tuple, float] = {}
 def land_rank_shift_pp(set_code: str, fmt: str) -> float:
     """Median value (pp, capped at 0) of the weakest nonland card in the decks the model learned from, for one format.
 
-    A drafted spell that makes the deck pushes out that weakest card; a nonbasic land replaces a basic. Adding this to a
-    land's value puts both on one scale for ranking (docs/land_rank_shift/RULE.md). 0.0 when there are no decks to read."""
+    A drafted spell that makes the deck pushes out that weakest card; a nonbasic land replaces a basic. `rank_pack` adds
+    `LAND_SHIFT_SCALE` of this to a land's value for ranking: the full amount (docs/land_rank_shift) ranked lands too low in
+    simulated drafts (docs/land_rank_sim). 0.0 when there are no decks to read."""
     import polars as pl
 
     sc = set_code.upper()
@@ -1907,7 +1908,7 @@ def rank_pack(
         sort=sort,
         provisional=is_prov,
         arena_ids=arena_ids,
-        land_shift_pp=land_rank_shift_pp(sc, fmt),     # passed its test: docs/land_rank_shift/RULE.md
+        land_shift_pp=LAND_SHIFT_SCALE * land_rank_shift_pp(sc, fmt),     # docs/land_rank_sim/RULE.md
     )
 
 

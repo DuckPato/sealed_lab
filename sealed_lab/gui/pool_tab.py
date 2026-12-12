@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
-    QSplitter,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -41,6 +40,7 @@ from .deck_view import DeckView, fetch_context
 from .deckbuilder import DeckBuilder, ImageStore
 from .set_detector import SetDetector
 from .widgets import (
+    Splitter,
     BusyStrip,
     CardPreview,
     ElidedCombo,
@@ -101,6 +101,9 @@ def default_format(status: Any) -> str | None:
     if not opts:
         return None
     return max(opts, key=lambda f: status.n_games.get(f, 0))
+
+
+PREVIEW_MIN_ART_H = 160             # px: the docked card preview can be dragged down to this (CardPreview.READABLE_H by default)
 
 
 class _ClickLabel(QLabel):
@@ -225,13 +228,13 @@ class PoolTab(QWidget):
         bl.addWidget(self.watch_dismiss_btn)
         self.watch_banner.setVisible(False)
         root.addWidget(self.watch_banner)
-        split = QSplitter(Qt.Orientation.Horizontal)
+        split = Splitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(True)
         self.split = split
         root.addWidget(split, 1)
 
         # left: inputs (top) and the docked card preview (bottom) ----------
-        left = QSplitter(Qt.Orientation.Vertical)
+        left = Splitter(Qt.Orientation.Vertical)
         left.setChildrenCollapsible(False)
         self.left = left
         top_scroll = QScrollArea()
@@ -392,6 +395,7 @@ class PoolTab(QWidget):
         self.preview = CardPreview(ImageStore.for_api(api))
         # the card under the pointer in a floating window while the input (and so the docked preview) is hidden
         self.hover_popup = FloatingCardPreview(ImageStore.for_api(api), self)
+        self.preview.set_min_art_height(PREVIEW_MIN_ART_H)       # the card may be squeezed (the image scales to fit); the default size is unchanged
         left.addWidget(self.preview)
         left.setStretchFactor(0, 3)
         left.setStretchFactor(1, 2)

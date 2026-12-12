@@ -47,3 +47,12 @@ def test_shift_is_median_weakest_spell(tmp_path, monkeypatch):
     assert abs(live_pick.land_rank_shift_pp("ZZZ", "bo1") - (-1.0)) < 1e-9
     assert abs(live_pick.land_rank_shift_pp("ZZZ", "bo3") - (-2.0)) < 1e-9
     assert live_pick.land_rank_shift_pp("ZZZ", "bo9") == 0.0        # no such format: no shift
+
+
+def test_rank_pack_applies_half_the_shift(monkeypatch):
+    """docs/land_rank_sim/RULE.md: half the weakest spell's value passed, the full amount ranked good lands too low."""
+    monkeypatch.setattr(live_pick, "_load_model_rows", lambda sc, fmt: ("XXX", ROWS, False, {}))
+    monkeypatch.setattr(live_pick, "land_rank_shift_pp", lambda sc, fmt: -0.8)
+    cards = live_pick.rank_pack("XXX", [1, 2], [], sort="color_fit")["cards"]
+    assert [c["name"] for c in cards] == ["Utility Land", "Fine Spell"]       # 0.5 - 0.4 > 0; the full shift gives -0.3
+    assert cards[0]["rank_value_pp"] == 0.1 and "0.40 pp lower" in cards[0]["rank_note"]

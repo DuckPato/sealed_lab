@@ -7,7 +7,7 @@ import math
 from html import escape
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QIcon, QLinearGradient, QPainter, QPalette, QPen, QPixmap,
                            QResizeEvent)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGraphicsItem,
@@ -20,8 +20,8 @@ from ..config import EXTRA_SEALED_FMT, EXTRA_SEALED_LABEL
 from . import helptext as H
 from .deckbuilder import ImageStore
 from .hover_card import CompareHoverCard, RowHover, SpecialistHoverCard
-from .widgets import (COLOR_NAMES, MTG_COLORS, Collapsible, ElidedCombo, FlowLayout, bulk_fill, empty_state, is_dark, muted,
-                      new_settings, semantic, short_error)
+from .widgets import (COLOR_NAMES, MTG_COLORS, Collapsible, ElidedCombo, FlowLayout, Splitter, bulk_fill, empty_state, is_dark, muted,
+                      new_settings, remember_splitter, semantic, short_error)
 from .workers import TaskController
 
 log = logging.getLogger(__name__)
@@ -34,6 +34,10 @@ DEFAULT_MIN_GAMES = {"draft": 350, "bo1": 100, "bo3": 100, EXTRA_SEALED_FMT: 100
 DEFAULT_SPLASH_MIN = 100
 MIN_GAMES_RANGE = (30, 3000)
 CARD_ASPECT = 680 / 488
+CARD_NATIVE_W = 488                 # the card image's own width: the panel's picture is never scaled up past it
+PANEL_W = 272                       # default width of the card panel of the pair page
+PANEL_MIN_W = 220
+CHART_MIN_W = 300
 W_MIN, W_MAX = 22, 48
 MINUS = "−"
 ZONES = (("specialist", "Pair specialist", "good"), ("everywhere", "Good everywhere", "accent"),
@@ -693,9 +697,13 @@ class PairCardsPage(QWidget):
         root.addWidget(self.shape_box)
 
         # ---- chart (or a message) and the side panel
-        body = QHBoxLayout()
-        body.setSpacing(10)
-        left = QVBoxLayout()
+        self.body_split = Splitter(Qt.Orientation.Horizontal)
+        self.body_split.setChildrenCollapsible(False)
+        self.body_split.setHandleWidth(10)
+        left_w = QWidget()
+        left_w.setMinimumWidth(CHART_MIN_W)
+        left = QVBoxLayout(left_w)
+        left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(4)
         self.chart = PairChart(self.store)
         self.chart.hovered.connect(self._on_hover)
@@ -710,9 +718,13 @@ class PairCardsPage(QWidget):
         self.legend.setTextFormat(Qt.TextFormat.RichText)
         self.legend.setWordWrap(True)
         left.addWidget(self.legend)
-        body.addLayout(left, 1)
-        body.addWidget(self._build_panel())
-        root.addLayout(body, 1)
+        self.body_split.addWidget(left_w)
+        self.body_split.addWidget(self._build_panel())
+        self.body_split.setStretchFactor(0, 1)                  # extra width goes to the chart
+        self.body_split.setStretchFactor(1, 0)
+        self.body_split.setSizes([1000, PANEL_W])
+        remember_splitter(self.body_split, "formatexplorer/pairs", fixed={1: PANEL_W})
+        root.addWidget(self.body_split, 1)
 
         self.store.ready.connect(self._on_image)
         self._refresh_how()
@@ -748,7 +760,10 @@ class PairCardsPage(QWidget):
         self.panel_scroll.setObjectName("pairPanel")
         self.panel_scroll.setWidgetResizable(True)
         self.panel_scroll.setFrameShape(QFrame.Shape.StyledPanel)
-        self.panel_scroll.setFixedWidth(272)
+        self.panel_scroll.setMinimumWidth(PANEL_MIN_W)
+        self.panel_scroll.setMaximumWidth(PANEL_MIN_W * 2)       # kept near half the page by resizeEvent
+        self._image_w = 0
+        self.panel_scroll.installEventFilter(self)
         self.panel_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         inner = QWidget()
         lay = QVBoxLayout(inner)
@@ -1391,13 +1406,29 @@ class PairCardsPage(QWidget):
         self.find_btn.setEnabled(True)
         self._update_image()
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.panel_scroll.setMaximumWidth(max(PANEL_MIN_W, self.width() // 2))
+
+    def eventFilter(self, obj, ev):
+        if obj is self.panel_scroll and ev.type() == QEvent.Type.Resize and self.panel_image_width() != self._image_w:
+            self._update_image()                            # the card image follows the panel's width
+        return super().eventFilter(obj, ev)
+
+    def panel_image_width(self) -> int:
+        """Width of the card image: the panel's width less its margins (220 px at the default 272), up to the card's native 488 and
+        to about 60% of the panel's height, so the card's numbers under it stay in view."""
+        fit = self.panel_scroll.width() - 52
+        by_height = max(PANEL_W - 52, int(0.6 * self.panel_scroll.height() * 488 / 680))
+        return max(60, min(CARD_NATIVE_W, fit, by_height))
+
     def _update_image(self) -> None:
         info = self._shown
         if info is None:
             return
         card = info["card"]
         dpr = self.devicePixelRatioF()
-        w = 220
+        w = self._image_w = self.panel_image_width()
         pm = self.store.pixmap(self.set_code(), card["name"], w, dpr)
         if pm is None:
             pm = placeholder_pixmap(card["name"], card.get("colors", ""), w, dpr)

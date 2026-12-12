@@ -47,6 +47,8 @@ from .provisional_draft_panel import ProvisionalDraftPanel
 from .report_explorer import CardExplorer
 from .widgets import (
     BusyStrip,
+    Splitter,
+    remember_splitter,
     ModeBadge,
     ColorPips,
     ElidedCombo,
@@ -74,7 +76,8 @@ POOL_ROW_WIDTH = 640                # px: the card rows of "For your pool" (a na
 POOL_BEST = 8                       # best cards of the pool listed
 POOL_HINT = "Load a pool for this set in the Deck Builder to see what applies to you."
 FLASH_MS = 1500                     # how long a section stays highlighted after a click on a sentence of the summary
-NAV_WIDTH = 176                     # px: the list of sections on the left
+NAV_WIDTH = 176                     # px: the list of sections on the left (default width)
+NAV_MIN_W, NAV_MAX_W = 120, 400     # the range the splitter handle allows
 NAV_LINE = 28                       # px below the top of the page: the section whose top is above this line is "in view"
 SETTLE_MS = 120                     # a jump is made once more after this long (the text above it may change its height when laid out)
 FOLD_TOP = 3                        # rows kept visible when every row of a table is Weak
@@ -465,11 +468,13 @@ class ReportTab(QWidget):
         self.strip.cancelRequested.connect(self.task.cancel)
         root.addWidget(self.strip)
 
-        main = QHBoxLayout()
-        main.setSpacing(8)
+        main = Splitter(Qt.Orientation.Horizontal)
+        main.setChildrenCollapsible(False)
+        self.main_split = main
         self.nav = QListWidget()                                  # the sections, to jump to one; follows the scrolling
         self.nav.setObjectName("reportNav")
-        self.nav.setFixedWidth(NAV_WIDTH)
+        self.nav.setMinimumWidth(NAV_MIN_W)
+        self.nav.setMaximumWidth(NAV_MAX_W)
         self.nav.setFrameShape(QFrame.Shape.NoFrame)
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.nav.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -486,8 +491,12 @@ class ReportTab(QWidget):
         self.body_lay.setContentsMargins(0, 0, 8, 0)
         self.body_lay.setSpacing(10)
         self.scroll.setWidget(self.body)
-        main.addWidget(self.scroll, 1)
-        root.addLayout(main, 1)
+        main.addWidget(self.scroll)
+        main.setStretchFactor(0, 0)                              # extra width goes to the report body
+        main.setStretchFactor(1, 1)
+        main.setSizes([NAV_WIDTH, 1000])
+        remember_splitter(main, "report/nav", fixed={0: NAV_WIDTH})
+        root.addWidget(main, 1)
         self.hover_popup = FloatingCardPreview(ImageStore.for_api(api), self)       # a card name hovered: the card beside the pointer
         self.scroll.verticalScrollBar().valueChanged.connect(self._on_scrolled)
         self.scroll.verticalScrollBar().actionTriggered.connect(lambda _a: setattr(self, "_user_scrolls", self._user_scrolls + 1))   # (wheel, drag, keys)

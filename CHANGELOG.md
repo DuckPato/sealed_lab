@@ -3,6 +3,17 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.12 (2026-12-13)
+
+- **Panels you can resize:** drag the line with three small dots between two panels. New on Format Explorer (chart and card
+  panel; the card image grows with it), Report (section list), Live pick (missing cards and pack), Colors so far, My Events
+  (deck, rest of the pool and details) and Sets (the bottom box, while the Log is open). Every divider now keeps its position
+  when you close the app; double-click one to go back to its default size. The Deck Builder's card preview can be made smaller.
+- **Live pick ranks nonbasic lands higher:** a land is still ranked lower than the value shown, because that value is measured
+  against a basic land and not against a spell, but by only half as much as before. In 750 simulated drafts on the five newest
+  sets, taking a land that this moves to first place gave a deck 0.21 points better on average (range +0.13 to +0.30). It helped
+  in four of the sets and was slightly worse in SOS. Hover a land's value to see where it is ranked.
+
 ## 0.2.11 (2026-12-11)
 
 - **New Format Explorer page, Pair specialists:** single-color and colorless cards that do clearly better in some color pairs

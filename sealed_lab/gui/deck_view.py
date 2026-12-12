@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
-    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -27,6 +26,7 @@ from sealed_lab.types import CardLine, DeckEval
 
 from . import helptext as H
 from .widgets import (
+    Splitter,
     BASIC_NAMES,
     BreakdownBars,
     ColorPips,
@@ -335,7 +335,7 @@ class DeckView(QWidget):
         self.metrics.setVisible(show_metrics)
 
         # body ----------------------------------------------------------------
-        split = QSplitter(Qt.Orientation.Horizontal)
+        split = Splitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
         self.table = CardTable()
         split.addWidget(self.table)

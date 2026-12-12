@@ -34,7 +34,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
-    QSplitter,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -45,6 +44,7 @@ from sealed_lab.types import DeckEval, SetBusy
 from . import helptext as H
 from .explain_widgets import SuggestedSwaps, WaterfallChart
 from .widgets import (
+    Splitter,
     BASIC_NAMES,
     COLOR_NAMES,
     MTG_COLORS,
@@ -1283,8 +1283,8 @@ class DeckBuilder(QWidget):
         bar.addWidget(self._tool_group(self.undo_btn, self.reset_btn, self.rebuild_btn, self.copy_btn, self.copy_msg))
         root.addLayout(bar)
 
-        self.hsplit = QSplitter(Qt.Orientation.Horizontal)
-        self.vsplit = QSplitter(Qt.Orientation.Vertical)
+        self.hsplit = Splitter(Qt.Orientation.Horizontal)
+        self.vsplit = Splitter(Qt.Orientation.Vertical)
         for sp in (self.hsplit, self.vsplit):
             sp.setChildrenCollapsible(False)                       # a pane never shrinks below what its labels and buttons need
         self.deck_title = ElidedLabel("Deck", min_chars=8)           # elided only when the column is narrower than the title alone (full text in the tooltip)

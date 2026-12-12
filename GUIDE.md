@@ -333,8 +333,9 @@ Choose the set and **Format** at the top; the three sub-tabs share that choice.
 **How lands are ranked**
 
 A nonbasic land's value is measured against the basic it replaces; a spell's against the average played spell. So for ranking,
-a land is moved down by the value of a typical deck's weakest spell in that set and format (about 1 to 2 pp). The value shown
-is unchanged, and its tooltip gives the ranked value.
+a land is moved down by half the value of a typical deck's weakest spell in that set and format (about 0.4 to 1 pp). In
+simulated drafts this gave better decks than moving lands down by the full amount. The value shown is unchanged, and its
+tooltip gives the ranked value.
 
 ### Colors so far
 

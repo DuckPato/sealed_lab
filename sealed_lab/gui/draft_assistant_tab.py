@@ -39,8 +39,10 @@ from .widgets import (
     make_table,
     muted,
     new_settings,
+    remember_splitter,
     semantic,
     sized_font,
+    Splitter,
 )
 
 _FMT_BO1_TIP = "Best-of-1 draft card values"
@@ -54,6 +56,9 @@ def _signed_pp(v: float | None) -> str:
     if v is None:
         return "—"
     return f"{v:+.2f}".replace("-", "−")
+
+
+COLORS_TABLE_H = 240                # default height of the color table (it used to be its maximum)
 
 
 class ColorsSoFarPanel(QWidget):
@@ -94,12 +99,15 @@ class ColorsSoFarPanel(QWidget):
         ch.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for col in range(1, len(_COLOR_COLS)):
             ch.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        self.color_table.setMaximumHeight(240)
-        cl.addWidget(self.color_table)
+        self.color_table.setMinimumHeight(70)
 
+        picks_part = QWidget()                                   # heading + table: one pane of the vertical splitter
+        pl = QVBoxLayout(picks_part)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(8)
         picks_head = QLabel("<b>Picks made so far</b>")
         picks_head.setTextFormat(Qt.TextFormat.RichText)
-        cl.addWidget(picks_head)
+        pl.addWidget(picks_head)
 
         self.picks_table = make_table(_PICKED_COLS)
         ph = self.picks_table.horizontalHeader()
@@ -107,7 +115,17 @@ class ColorsSoFarPanel(QWidget):
         ph.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         for col in range(2, len(_PICKED_COLS)):
             ph.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        cl.addWidget(self.picks_table, 1)
+        self.picks_table.setMinimumHeight(70)
+        pl.addWidget(self.picks_table, 1)
+        self.colors_split = Splitter(Qt.Orientation.Vertical)
+        self.colors_split.setChildrenCollapsible(False)
+        self.colors_split.addWidget(self.color_table)
+        self.colors_split.addWidget(picks_part)
+        self.colors_split.setStretchFactor(0, 0)                 # extra height goes to the picks
+        self.colors_split.setStretchFactor(1, 1)
+        self.colors_split.setSizes([COLORS_TABLE_H, 400])
+        remember_splitter(self.colors_split, "draft/colors_v", fixed={0: COLORS_TABLE_H})
+        cl.addWidget(self.colors_split, 1)
 
         self.note_label = muted(
             QLabel(

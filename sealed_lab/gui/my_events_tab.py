@@ -17,14 +17,13 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QStackedWidget,
-    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from .widgets import bulk_fill, TabHeader, empty_state, muted, primary_button, short_error
+from .widgets import Splitter, bulk_fill, TabHeader, empty_state, muted, primary_button, remember_splitter, short_error
 from .workers import TaskController
 
 log = logging.getLogger(__name__)
@@ -89,6 +88,10 @@ def when_text(iso: str) -> str:
         return datetime.fromisoformat(iso).strftime("%b %d, %Y %H:%M")
     except (TypeError, ValueError):
         return "never"
+
+
+DECK_MIN_W = 150                    # px: the narrowest Deck / Rest of the pool list
+SIDE_MIN_W = 170                    # px: the narrowest details column
 
 
 class MyEventsTab(QWidget):
@@ -184,18 +187,25 @@ class MyEventsTab(QWidget):
         self.builder_btn.clicked.connect(self.open_in_builder)
         self.builder_btn.setEnabled(False)
 
-        deck_col = QVBoxLayout()
+        deck_pane = QWidget()
+        deck_col = QVBoxLayout(deck_pane)
+        deck_col.setContentsMargins(0, 0, 0, 0)
         deck_col.addWidget(self.deck_title)
         deck_col.addWidget(self.deck_list)
-        rest_col = QVBoxLayout()
+        rest_pane = QWidget()
+        rest_col = QVBoxLayout(rest_pane)
+        rest_col.setContentsMargins(0, 0, 0, 0)
         rest_col.addWidget(self.rest_title)
         rest_col.addWidget(self.rest_list)
-        deck_row = QHBoxLayout()
-        deck_row.setContentsMargins(0, 0, 0, 0)
-        deck_row.addLayout(deck_col)
-        deck_row.addLayout(rest_col)
-        deck_page = QWidget()
-        deck_page.setLayout(deck_row)
+        deck_pane.setMinimumWidth(DECK_MIN_W)
+        rest_pane.setMinimumWidth(DECK_MIN_W)
+        self.deck_split = Splitter(Qt.Orientation.Horizontal)         # Deck | Rest of the pool
+        self.deck_split.setChildrenCollapsible(False)
+        self.deck_split.addWidget(deck_pane)
+        self.deck_split.addWidget(rest_pane)
+        self.deck_split.setSizes([1, 1])
+        remember_splitter(self.deck_split, "myevents/h")
+        deck_page = self.deck_split
         picks_col = QVBoxLayout()
         picks_col.setContentsMargins(0, 0, 0, 0)
         picks_col.addWidget(self.picks_values_label)
@@ -215,25 +225,41 @@ class MyEventsTab(QWidget):
         self.view_bar = QWidget()
         self.view_bar.setLayout(view_row)
         main_col = QVBoxLayout()
+        main_col.setContentsMargins(0, 0, 0, 0)
         main_col.addWidget(self.view_bar)
         main_col.addWidget(self.stack, 1)
+        main_w = QWidget()
+        main_w.setLayout(main_col)
+        main_w.setMinimumWidth(2 * DECK_MIN_W + 10)
         side_col = QVBoxLayout()
+        side_col.setContentsMargins(0, 0, 0, 0)
         side_col.addWidget(self.detail_head)
         side_col.addWidget(self.warn_label)
         side_col.addStretch(1)
         side_col.addWidget(self.builder_btn)
-        lists = QHBoxLayout()
-        lists.addLayout(main_col, 5)
-        lists.addLayout(side_col, 2)
-        details = QWidget()
-        details.setLayout(lists)
-        lists.setContentsMargins(0, 0, 0, 0)
+        side_w = QWidget()
+        side_w.setLayout(side_col)
+        side_w.setMinimumWidth(SIDE_MIN_W)
+        self.detail_split = Splitter(Qt.Orientation.Horizontal)       # (Deck | Rest, or the picks) | the event's details
+        self.detail_split.setChildrenCollapsible(False)
+        self.detail_split.addWidget(main_w)
+        self.detail_split.addWidget(side_w)
+        self.detail_split.setStretchFactor(0, 5)
+        self.detail_split.setStretchFactor(1, 2)
+        self.detail_split.setSizes([1000, 400])
+        remember_splitter(self.detail_split, "myevents/h2")
+        details = self.detail_split
 
-        split = QSplitter(Qt.Orientation.Vertical)
+        split = Splitter(Qt.Orientation.Vertical)
+        split.setChildrenCollapsible(False)
         split.addWidget(self.table)
         split.addWidget(details)
         split.setStretchFactor(0, 2)
         split.setStretchFactor(1, 3)
+        self.table.setMinimumHeight(80)
+        details.setMinimumHeight(120)
+        split.setSizes([2, 3])
+        remember_splitter(split, "myevents/v")
         self.split = split
 
         lay = QVBoxLayout(self)

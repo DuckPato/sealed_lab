@@ -6,7 +6,7 @@ import os
 import weakref
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -33,6 +33,8 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QSplitter,
+    QSplitterHandle,
     QStyle,
     QStyleOptionComboBox,
     QStyleOptionToolButton,
@@ -84,15 +86,155 @@ def new_settings() -> QSettings:
     return QSettings("sealed_lab", "sealed_lab")
 
 
-def remember_splitter(split, key: str) -> None:
-    """Restore a QSplitter's sizes from QSettings and save them whenever the user drags a handle."""
+class SplitHandle(QSplitterHandle):
+    """A splitter handle that is easy to find: a thin line with a short grip mark in the middle, accent colored under the pointer.
+    A double click asks its splitter to go back to its default sizes."""
+
+    GRIP_LEN = 28
+
+    def __init__(self, orientation, parent):
+        super().__init__(orientation, parent)
+        self.setToolTip("Drag to resize; double-click to reset")
+        self._hot = False
+
+    def enterEvent(self, event) -> None:
+        self._hot = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hot = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        sp = self.splitter()
+        if event.button() == Qt.MouseButton.LeftButton and isinstance(sp, Splitter):
+            sp.resetRequested.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def paintEvent(self, event) -> None:
+        pal = self.palette()
+        accent = semantic()["accent"]
+        ink = QColor(pal.color(QPalette.ColorRole.WindowText))             # dark on the light window, light on the dark one
+        line = QColor(accent) if self._hot else QColor(ink)
+        line.setAlpha(255 if self._hot else 55)
+        grip = QColor(accent) if self._hot else QColor(ink)
+        grip.setAlpha(255 if self._hot else 150)
+        p = QPainter(self)
+        horiz = self.orientation() == Qt.Orientation.Horizontal        # a horizontal splitter has vertical handles
+        w, h = self.width(), self.height()
+        p.fillRect(self.rect(), Qt.GlobalColor.transparent)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(line)
+        if horiz:
+            p.drawRect(QRectF(w / 2 - 0.5, 0, 1, h))
+        else:
+            p.drawRect(QRectF(0, h / 2 - 0.5, w, 1))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(grip)
+        n, gap, r = 3, 5.0, 1.5                                          # three dots
+        for i in range(n):
+            off = (i - (n - 1) / 2) * gap
+            if horiz:
+                c = QPointF(w / 2, h / 2 + off)
+            else:
+                c = QPointF(w / 2 + off, h / 2)
+            p.setBrush(self.palette().color(QPalette.ColorRole.Window))
+            p.drawEllipse(c, r + 1.5, r + 1.5)                          # a halo, so the line does not run through the dots
+            p.setBrush(grip)
+            p.drawEllipse(c, r, r)
+
+
+class Splitter(QSplitter):
+    """QSplitter with the app's handle (grip mark, tooltip, double click to reset); see `remember_splitter`."""
+
+    resetRequested = Signal()
+
+    def setSizes(self, sizes) -> None:
+        self._asked_sizes = [int(x) for x in sizes]             # what the code asked for: `remember_splitter` keeps these as the defaults
+        super().setSizes(sizes)
+
+    def createHandle(self) -> QSplitterHandle:
+        return SplitHandle(self.orientation(), self)
+
+
+def _split_axis(split) -> int:
+    return 0 if split.orientation() == Qt.Orientation.Horizontal else 1
+
+
+def _split_total(split) -> int:
+    return split.width() if split.orientation() == Qt.Orientation.Horizontal else split.height()
+
+
+def _split_broken(split) -> bool:
+    """True when a shown pane that cannot be collapsed has no room (a saved state from another window size or an older layout)."""
+    if _split_total(split) <= 0:
+        return False
+    sizes = split.sizes()
+    return any(sz <= 0 and not split.isCollapsible(i) and not split.widget(i).isHidden() for i, sz in enumerate(sizes))
+
+
+def reset_splitter(split) -> None:
+    """Back to the default sizes: those set before the saved state was restored, scaled to the splitter's current size.
+    Panes listed in `fixed` (index: pixels) get exactly those pixels back; the others share what is left in their default ratio."""
+    d = getattr(split, "_default_sizes", None)
+    if not d:
+        return
+    fixed = getattr(split, "_fixed_sizes", {})
+    idx = [i for i in range(split.count()) if not split.widget(i).isHidden()]
+    total = _split_total(split) - split.handleWidth() * max(len(idx) - 1, 0)
+    if total <= 0:
+        total = sum(d[i] for i in idx if i < len(d))
+    free = [i for i in idx if i not in fixed]
+    left = total - sum(fixed[i] for i in idx if i in fixed)
+    weight = sum(max(d[i], 1) if i < len(d) else 1 for i in free) or 1
+    if free and left < 40 * len(free):                              # not enough room for the fixed panes: shrink them, keep the rest usable
+        scale = max(total - 40 * len(free), 0) / max(sum(fixed[i] for i in idx if i in fixed), 1)
+        fixed = {i: int(v * scale) for i, v in fixed.items()}
+        left = total - sum(fixed[i] for i in idx if i in fixed)
+    sizes = [0] * split.count()
+    for i in idx:
+        if i in fixed:
+            sizes[i] = max(fixed[i], 1)
+        else:
+            sizes[i] = max(int(left * (max(d[i], 1) if i < len(d) else 1) / weight), 1)
+    split.setSizes(sizes)
+
+
+def remember_splitter(split, key: str, fixed: dict[int, int] | None = None, on_reset=None) -> None:
+    """Restore a QSplitter's sizes from QSettings and save them whenever the user drags a handle.
+
+    Call it after the panes are added and their default sizes set.  Double-clicking a handle returns to those defaults (and saves
+    them); `fixed` maps pane indexes to a pixel size that the reset gives them exactly; `on_reset`, if given, does the resetting itself.  A restored state that leaves a pane that cannot be collapsed at size 0 is dropped for the defaults."""
+    asked = getattr(split, "_asked_sizes", None)
+    split._default_sizes = list(asked) if asked and len(asked) == split.count() else list(split.sizes())   # (an unshown splitter's sizes() are not what was set)
+    split._fixed_sizes = dict(fixed or {})
     st = new_settings().value(f"split/{key}")
     if st is not None:
         try:
             split.restoreState(st)
         except TypeError:
             pass
-    split.splitterMoved.connect(lambda *_a: new_settings().setValue(f"split/{key}", split.saveState()))
+    save = lambda *_a: new_settings().setValue(f"split/{key}", split.saveState())  # noqa: E731
+
+    def reset() -> None:
+        (on_reset or (lambda: reset_splitter(split)))()
+        save()
+
+    class _Watch(QObject):
+        def eventFilter(self, obj, ev):
+            if ev.type() in (QEvent.Type.Show, QEvent.Type.Resize) and _split_broken(split):
+                reset_splitter(split)
+            return False
+
+    split._split_watch = _Watch(split)
+    split.installEventFilter(split._split_watch)
+    split.splitterMoved.connect(save)
+    if isinstance(split, Splitter):
+        split.resetRequested.connect(reset)
 
 
 # --------------------------------------------------------------------------- theme
@@ -178,13 +320,6 @@ def _chevron(color: str) -> str:
         return f.as_posix()
     except Exception:  # noqa: BLE001 - cosmetic
         return ""
-
-
-def _hairline(color: str, horizontal: bool) -> str:
-    """A 3 px line of `color` centred in a transparent strip (a splitter handle that is a slim divider, not a grey slab)."""
-    axis = "x1:0, y1:0, x2:0, y2:1" if horizontal else "x1:0, y1:0, x2:1, y2:0"
-    return (f"qlineargradient({axis}, stop:0 transparent, stop:0.33 transparent, stop:0.34 {color}, stop:0.66 {color}, "
-            f"stop:0.67 transparent, stop:1 transparent)")
 
 
 def _indicator_images(t: dict) -> dict[str, str]:
@@ -345,10 +480,8 @@ QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: 0; ba
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
 /* ---- splitter handles (a drag affordance) */
-QSplitter::handle:horizontal {{ width: 7px; background: {_hairline(t['border_soft'], False)}; }}
-QSplitter::handle:vertical {{ height: 7px; background: {_hairline(t['border_soft'], True)}; }}
-QSplitter::handle:horizontal:hover {{ background: {_hairline(t['accent'], False)}; }}
-QSplitter::handle:vertical:hover {{ background: {_hairline(t['accent'], True)}; }}
+QSplitter::handle:horizontal {{ width: 9px; background: transparent; }}
+QSplitter::handle:vertical {{ height: 9px; background: transparent; }}
 """
 
 
@@ -1498,6 +1631,11 @@ class CardPreview(QWidget):
         lay.addWidget(self.caption_scroll)
         self._fit_caption()
         store.ready.connect(self._on_image)
+
+    def set_min_art_height(self, h: int) -> None:
+        """Let the card shrink to `h` px high (the image then scales to fit; the default is READABLE_H, where the rules text stays legible)."""
+        self.art.setMinimumHeight(h)
+        self._fit_caption()
 
     CAPTION_LINES = 7            # the caption gets the height it needs up to this many lines, then scrolls
 
