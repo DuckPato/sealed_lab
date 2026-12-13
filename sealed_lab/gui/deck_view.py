@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from sealed_lab.types import CardLine, DeckEval
 
 from . import helptext as H
+from .widgets import resizable_columns
 from .widgets import (
     Splitter,
     BASIC_NAMES,
@@ -162,36 +163,12 @@ class CardTable(QTableWidget):
         self.setItemDelegate(FullTextTipDelegate(self))
         self.verticalHeader().setDefaultSectionSize(row_height(self.font()))
         self.horizontalHeader().setHighlightSections(False)
-        hh = self.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self._user_cols: set[int] = set()            # columns the user dragged keep their width; the others fit their content
-        self._fitting = False
-        hh.sectionResized.connect(self._on_col_resized)
-        self._fit_columns()
+        resizable_columns(self, "deck_cards", flex=1, floor=46)    # (the name column takes the rest and elides with a tooltip)
         for k, tp in enumerate(self.HEADER_TIPS):
             self.horizontalHeaderItem(k).setToolTip(H.tip(self.COLS[k], tp))
         self.setMinimumWidth(320)
         self.n_card_rows = 0
         self.group_rows: list[str] = []
-
-    def _on_col_resized(self, c: int, _old: int, _new: int) -> None:
-        if not self._fitting:
-            self._user_cols.add(c)
-
-    def _fit_columns(self) -> None:
-        """Count / value / castable / notes columns as wide as their content and their header text need (the name column takes the rest and
-        elides with a tooltip)."""
-        hfm = self.horizontalHeader().fontMetrics()
-        self._fitting = True
-        try:
-            for c in (0, 2, 3, 4):
-                if c in self._user_cols:
-                    continue
-                head = hfm.horizontalAdvance(self.COLS[c]) + 24
-                self.setColumnWidth(c, max(self.sizeHintForColumn(c) + 8, head, 46))
-        finally:
-            self._fitting = False
 
     def set_cards(self, cards: list[CardLine], info: dict[int, dict] | None) -> None:
         sem = semantic()
@@ -220,7 +197,6 @@ class CardTable(QTableWidget):
                 self.n_card_rows += 1
                 r += 1
         self.clearSelection()
-        self._fit_columns()
 
     def _fill_row(self, r: int, c: CardLine, sem, pal) -> None:
         cnt = QTableWidgetItem(f"{c.count}×")

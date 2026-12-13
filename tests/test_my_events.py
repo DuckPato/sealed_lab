@@ -284,3 +284,145 @@ def test_arenalog_survives_an_utc_year_one_last_played():
     doc = course("PremierDraft_TRK_20261110", [101], cid="d1")
     doc["CourseDeckSummary"] = {"Attributes": [{"name": "LastPlayed", "value": "0001-01-01T00:00:00Z"}]}
     assert arenalog.scan_courses(NO_TS + undated(doc))[0].last_played == ""
+
+
+# ---------------------------------------------------------------------------------------------
+# older logs: Arena's session logs and the 17Lands client's log
+# ---------------------------------------------------------------------------------------------
+
+DRAFT = "PremierDraft_TRK_20261110"
+
+
+def listing(stamp, *docs):
+    return f"[UnityCrossThreadLogger]{stamp}\n<== EventGetCoursesV2(1)\n{json.dumps({'Courses': list(docs)}, separators=(',', ':'))}\n"
+
+
+def sent(time, *docs, extra=None):
+    """One line of the 17Lands client's log."""
+    d = dict(token="SECRETTOKEN", player_id="SECRETPLAYER", time=time + ".000", courses=list(docs), **(extra or {}))
+    return f"2026-12-07 10:00:00,000 [6] INFO mtga_log_client.MainWindow - Posting /api/client/update_ongoing_events of {json.dumps(d)}\n"
+
+
+def flat(cid, wins=None, losses=None, module="CreateMatch", event=DRAFT, pool=(101, 102)):
+    """A course as today's Arena sends it: the record directly on the course, a zero left out."""
+    c = {"CourseId": cid, "InternalEventName": event, "CurrentModule": module, "CardPool": list(pool)}
+    return c | ({"CurrentWins": wins} if wins else {}) | ({"CurrentLosses": losses} if losses else {})
+
+
+@pytest.fixture()
+def older(env, tmp_path):
+    s, t = tmp_path / "sessions", tmp_path / "17Lands"
+    s.mkdir()
+    t.mkdir()
+    write(env, "Player.log", HEADER + listing("07/12/2026 9:00:00", flat("d1", 3)))
+    my_events.update_journal(env)
+    e = my_events.list_events()[0]
+    assert (e["wins"], e["losses"], e["completed"]) == (3, 0, False)
+    return env, s, t
+
+
+def one(key="d1"):
+    return next(e for e in my_events.list_events() if e["key"] == key)
+
+
+def test_final_record_comes_from_an_arena_session_log(older):
+    env, s, t = older
+    write(s, "UTC_Log - 12-08-2026 10.00.00.log", HEADER + listing("08/12/2026 10:00:00", flat("d1", 7, 2, "ClaimPrize"), flat("d0", 1, 3, "Complete")))
+    write(s, "other.log", HEADER + listing("08/12/2026 10:00:00", flat("zz", 1)))
+    r = my_events.update_journal(env, session_dir=s)
+    assert (r["added"], r["updated"], r["total"]) == (1, 1, 2)
+    assert (one()["wins"], one()["losses"], one()["completed"]) == (7, 2, True) and one("d0")["losses"] == 3
+    r = my_events.update_journal(env, session_dir=s)
+    assert (r["added"], r["updated"]) == (0, 0)
+
+
+def test_final_record_comes_from_the_17lands_client_and_nothing_private_is_kept(older, home):
+    env, s, t = older
+    write(t, "17lands_mtga_client.log.1", "noise CourseId\n" + sent("2026-12-07T10:14:31", flat("d1", 4)) + sent("2026-12-07T10:46:42", flat("d1", 7, None, "ClaimPrize")))
+    write(t, "17lands_mtga_client.log", 'x Posting /api/client/record_event_join of {"time":"2026-12-07T11:00:00","payload":'
+          + json.dumps({"Course": flat("d2", module="PlayerDraft")}) + "}\nx Posting /api/client/update_ongoing_events of {broken \"CourseId\"\n")
+    my_events.update_journal(env, tracker_dir=t)
+    assert (one()["wins"], one()["losses"], one()["completed"], one()["last_seen"]) == (7, 0, True, "2026-12-07T10:46:42")
+    assert one("d2")["completed"] is False
+    kept = "".join(p.read_text(encoding="utf-8") for p in (home / "my_events").iterdir())
+    assert "SECRET" not in kept and str(t) not in kept and t.name not in kept.replace("17lands_mtga_client", "")
+
+
+def test_an_unchanged_older_log_is_read_once(older, monkeypatch):
+    env, s, t = older
+    write(s, "UTC_Log - a.log", HEADER + listing("08/12/2026 10:00:00", flat("d1", 4)))
+    my_events.update_journal(env, session_dir=s)
+    read = []
+    real = arenalog._read_log_bounded
+    monkeypatch.setattr(arenalog, "_read_log_bounded", lambda p, *a: read.append(p.name) or real(p, *a))
+    my_events.update_journal(env, session_dir=s)
+    assert read == ["Player.log"]
+    write(s, "UTC_Log - a.log", HEADER + listing("08/12/2026 10:00:00", flat("d1", 4)) + listing("08/12/2026 11:00:00", flat("d1", 5)))
+    my_events.update_journal(env, session_dir=s)
+    assert read[1:] == ["Player.log", "UTC_Log - a.log"] and one()["wins"] == 5
+    my_events.journal_path().unlink()                                     # a lost journal: everything is read again
+    my_events.update_journal(env, session_dir=s)
+    assert one()["wins"] == 5
+
+
+def test_an_event_arena_no_longer_lists_is_over(older):
+    env, s, t = older
+    other = flat("ladder", event="Ladder", pool=())
+    write(env, "Player.log", HEADER + listing("06/12/2026 9:00:00", other))                # an earlier list says nothing
+    my_events.update_journal(env)
+    assert not one().get("closed")
+    write(env, "Player.log", HEADER + "[UnityCrossThreadLogger]08/12/2026 9:00:00\n<== EventGetCoursesV2(1)\n{\"Courses\":[]}\n")
+    my_events.update_journal(env)                                                          # an empty list neither
+    assert not one().get("closed")
+    write(env, "Player.log", HEADER + listing("08/12/2026 9:00:00", other))
+    my_events.update_journal(env)
+    assert one()["closed"] is True and one()["completed"] is False and one()["wins"] == 3
+    write(env, "Player.log", HEADER + listing("08/12/2026 9:30:00", other, flat("d1", 4)))  # (another account had been playing)
+    my_events.update_journal(env)
+    assert not one().get("closed") and one()["wins"] == 4
+    write(env, "Player.log", HEADER + listing("09/12/2026 9:00:00", other))
+    my_events.update_journal(env)
+    assert one()["closed"] is True
+    write(s, "UTC_Log - b.log", HEADER + listing("08/12/2026 12:00:00", flat("d1", 4, 3, "ClaimPrize")))      # its end turns up after all
+    my_events.update_journal(env, session_dir=s)
+    assert one()["completed"] is True and "closed" not in one() and one()["losses"] == 3
+
+
+def test_the_usual_folders_are_left_alone_with_another_log_folder(env, monkeypatch, tmp_path):
+    def never():
+        raise AssertionError("the real folders must not be read")
+    monkeypatch.setattr(arenalog, "session_log_dir", never)
+    monkeypatch.setattr(my_events, "_tracker_dir", never)
+    assert my_events._older_logs(env, None, None) == []
+    monkeypatch.setenv("SEALED_LAB_ARENA_LOG_DIR", str(env))
+    assert my_events._older_logs(None, None, None) == []
+
+
+def test_session_log_dir_is_found_from_the_install(tmp_path, monkeypatch):
+    d = tmp_path / "MTGA" / "MTGA_Data"
+    (d / "Logs" / "Logs").mkdir(parents=True)
+    monkeypatch.setattr(arenalog, "_install_raw_dirs", lambda: [tmp_path / "x" / "MTGA_Data" / "Downloads" / "Raw", d / "Downloads" / "Raw"])
+    assert arenalog.session_log_dir() == d / "Logs" / "Logs"
+
+
+def test_arena_direct_is_sealed(env):
+    ev = "ArenaDirect_TRK_Play_Sealed_20261204"
+    assert my_events.event_fmt(ev) == "bo1" and my_events.event_fmt("TradSealed_TRK_20261110") == "bo3"
+    write(env, "Player.log", HEADER + listing("05/12/2026 9:00:00", flat("a1", 2, 2, "ClaimPrize", event=ev)))
+    my_events.update_journal(env)
+    raw = json.loads(my_events.journal_path().read_text(encoding="utf-8"))
+    raw["events"]["a1"]["fmt"] = "draft"                                                   # as 0.2.12 stored it
+    my_events.journal_path().write_text(json.dumps(raw), encoding="utf-8")
+    my_events.update_journal(env)
+    assert one("a1")["fmt"] == "bo1"
+
+
+def test_record_text():
+    pytest.importorskip("PySide6")
+    from sealed_lab.gui.my_events_tab import record_text
+
+    assert record_text(dict(wins=3, losses=0, completed=False)) == "3–0 (in progress)"
+    assert record_text(dict(wins=3, losses=0, completed=False, closed=True)) == "3–0 (end unknown)"
+    assert record_text(dict(wins=None, losses=None, completed=False)) == "In progress"
+    assert record_text(dict(wins=None, losses=None, completed=False, closed=True)) == "Result unknown"
+    assert record_text(dict(wins=3, losses=3, completed=True, closed=True)) == "3–3"

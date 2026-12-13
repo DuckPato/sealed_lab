@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .widgets import resizable_columns
 from .widgets import Splitter, bulk_fill, TabHeader, empty_state, muted, primary_button, remember_splitter, short_error
 from .workers import TaskController
 
@@ -38,14 +39,17 @@ EMPTY_NO_EVENTS = "No Sealed or Draft events yet. Play or open one in Arena, the
 PICK_COLUMNS = ["Pick", "Picked", "Value (pp)", "Best in pack", "Rank in pack", "Color fit"]
 MISS_PP = 2.0                                          # a pick this far (pp) below the pack's best is marked
 PICKS_LOADING = "Loading the pick-by-pick review..."
+CLOSED_TIP = ("This event is over: Arena no longer lists it. Its last matches are in no log on this computer, so the final result is "
+              "not known.")
 MODEL_TIP = "The set model's score of this deck (0-100: 50 is an average real build, 90 the top 10%)."
 
 
 def record_text(ev: dict) -> str:
     w, l = ev.get("wins"), ev.get("losses")
+    closed = ev.get("closed") and not ev.get("completed")
     if w is None or l is None:
-        return "In progress" if not ev.get("completed") else "—"
-    return f"{w}–{l}" + ("" if ev.get("completed") else " (in progress)")
+        return "Result unknown" if closed else "In progress" if not ev.get("completed") else "—"
+    return f"{w}–{l}" + (" (end unknown)" if closed else "" if ev.get("completed") else " (in progress)")
 
 
 def date_text(iso: str) -> str:
@@ -146,9 +150,7 @@ class MyEventsTab(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        resizable_columns(self.table, "my_events_list", flex=1)
         self.table.itemSelectionChanged.connect(self._show_details)
 
         self.deck_title = QLabel("Deck")
@@ -176,11 +178,7 @@ class MyEventsTab(QWidget):
         self.picks_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.picks_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.picks_table.verticalHeader().setVisible(False)
-        ph = self.picks_table.horizontalHeader()
-        ph.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        ph.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        ph.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        ph.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        resizable_columns(self.picks_table, "my_events_picks", flex=(1, 3), pad={5: 16})     # (room beside the longest text of column 5, "Colorless / Land")
         self.warn_label = muted(QLabel(""))
         self.warn_label.setWordWrap(True)
         self.builder_btn = QPushButton("Open in Deck Builder")
@@ -328,6 +326,8 @@ class MyEventsTab(QWidget):
                 it = QTableWidgetItem(text)
                 if c >= 3:
                     it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if c == 3 and ev.get("closed") and not ev.get("completed"):
+                    it.setToolTip(CLOSED_TIP)
                 if c == 4:
                     it.setToolTip(MODEL_TIP)
                 self.table.setItem(r, c, it)
@@ -497,8 +497,6 @@ class MyEventsTab(QWidget):
                     it.setToolTip(str(row["color_fit_detail"]))
                 t.setItem(r, c, it)
         t.show()
-        t.resizeColumnToContents(5)
-        t.setColumnWidth(5, t.columnWidth(5) + 16)             # (room beside the longest text, "Colorless / Land")
 
     def open_in_builder(self) -> None:
         ev = self.selected_event()

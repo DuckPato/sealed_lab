@@ -356,7 +356,12 @@ Every card of the set with:
 
 Your own Sealed and Draft events, read from Arena's log and kept in a local journal.
 
-> Arena keeps only two sessions of logs, so open the app during or soon after playing.
+> Arena keeps only its last few sessions of logs, so open this tab at least every few days. If the 17Lands client runs on your
+> computer, the app also reads the event records in that client's log, which goes back about a week.
+
+- **Played on your phone?** The record still arrives: Arena sends it to your computer the next time you start it there. The
+  picks of a draft made on the phone do not.
+- **"End unknown" or "Result unknown"** means the event is over, but no log on this computer shows how it ended.
 
 - **Columns:** date, event, format, record, model score and cards.
 - **Deck** shows the deck and the rest of the pool.

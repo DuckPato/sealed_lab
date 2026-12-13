@@ -33,6 +33,7 @@ from sealed_lab import live_pick
 
 from .draft_tab import PickListPanel
 from .live_pick_panel import LivePickPanel, PickedColorBar
+from .widgets import resizable_columns
 from .widgets import (
     bulk_fill,
     ElidedCombo,
@@ -95,10 +96,7 @@ class ColorsSoFarPanel(QWidget):
         cl.addWidget(self.color_bar)
 
         self.color_table = make_table(_COLOR_COLS)
-        ch = self.color_table.horizontalHeader()
-        ch.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col in range(1, len(_COLOR_COLS)):
-            ch.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        resizable_columns(self.color_table, "draft_assistant_colors", flex=0)
         self.color_table.setMinimumHeight(70)
 
         picks_part = QWidget()                                   # heading + table: one pane of the vertical splitter
@@ -110,11 +108,7 @@ class ColorsSoFarPanel(QWidget):
         pl.addWidget(picks_head)
 
         self.picks_table = make_table(_PICKED_COLS)
-        ph = self.picks_table.horizontalHeader()
-        ph.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        ph.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for col in range(2, len(_PICKED_COLS)):
-            ph.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        resizable_columns(self.picks_table, "draft_assistant_picks", flex=1)
         self.picks_table.setMinimumHeight(70)
         pl.addWidget(self.picks_table, 1)
         self.colors_split = Splitter(Qt.Orientation.Vertical)

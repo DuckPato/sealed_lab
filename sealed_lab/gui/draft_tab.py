@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 
 from . import helptext as H
 from .deckbuilder import ImageStore
+from .widgets import resizable_columns
 from .widgets import (
     BusyStrip,
     ElidedCombo,
@@ -494,16 +495,11 @@ class PickListPanel(QWidget):
         self.table.setWordWrap(False)
         self.table.setItemDelegate(FullTextTipDelegate(self.table))
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        hh = self.table.horizontalHeader()
-        hh.setStretchLastSection(False)
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        hh.setSectionResizeMode(COL_CARD, QHeaderView.ResizeMode.Stretch)
-        hh.setMinimumSectionSize(44)
-        fm = hh.fontMetrics()
-        for col in range(1, len(HEADERS)):
-            self.table.setColumnWidth(col, max(64, fm.horizontalAdvance(HEADERS[col]) + 36))
-        self.table.setColumnWidth(COL_RARITY, max(64, fm.horizontalAdvance("Uncommon") + 28))      # ("Uncommon" is the longest rarity name)
-        self.table.setColumnWidth(COL_FLAG, max(116, fm.horizontalAdvance("Drafted earlier") + 28))
+        fm = self.table.horizontalHeader().fontMetrics()
+        floor = {col: 64 for col in range(1, len(HEADERS))}
+        floor[COL_RARITY] = max(64, fm.horizontalAdvance("Uncommon") + 28)      # ("Uncommon" is the longest rarity name)
+        floor[COL_FLAG] = max(116, fm.horizontalAdvance("Drafted earlier") + 28)
+        resizable_columns(self.table, "draft_pool", flex=COL_CARD, min_width=44, floor=floor)
         self.table.sortByColumn(COL_VALUE, Qt.SortOrder.DescendingOrder)
         root.addWidget(self.table, 1)
 

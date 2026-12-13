@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import json
 import os
 import weakref
 from pathlib import Path
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -1163,6 +1165,346 @@ def make_table(columns: list[str], parent: QWidget | None = None, cls=QTableWidg
     return t
 
 
+class ColumnSizer(QObject):
+    """Every column of a table or tree can be dragged wider or narrower, and the widths are remembered between runs.
+
+    All sections are Interactive.  Until the user drags a border the widths are the "defaults": columns fit their contents and header
+    text, the flex column(s) take the rest of the viewport.  The fit is redone once per fill (a 0 ms timer coalesces the model's
+    row/reset/layout/data signals; nothing is measured per cell, and sorting moves no border).  A drag on a border works like a
+    splitter between neighbours: the column on the left changes by d, the column(s) on its right give or take the same d (the next
+    one when a neighbour is at its minimum), so the total stays what it was.  The last column's right edge trades with the flex
+    column.  Once the user has dragged, their widths are kept (refills, sorting, another set do not touch them) and a change of the
+    viewport width is taken up by the flex column(s) only.  They are stored under `cols/<key>` in QSettings as column names plus
+    widths; a stored state whose column names differ from the visible ones (another view, hidden columns) or that is damaged is
+    ignored.  Double-click on a border fits the column on its left; the header's context menu has "Reset column widths"."""
+
+    SAVE_DELAY_MS = 300
+
+    def __init__(self, view, key: str, flex=0, min_width: int = 36, floor=0, flex_fit_min: bool = False, sort_room: bool = False,
+                 pad: dict[int, int] | None = None, ceil: dict[int, int] | None = None):
+        super().__init__(view)
+        self._dead = False
+        self.view = view
+        self.hdr = view.horizontalHeader() if hasattr(view, "horizontalHeader") else view.header()
+        self.key = key
+        self.min_w = int(min_width)
+        self.floor = floor
+        self.flex_fit_min = flex_fit_min
+        self.sort_room = sort_room
+        self.ceil = dict(ceil or {})                      # widest a column's default fit may be
+        self.pad = dict(pad or {})                        # room added beside the longest text of a column
+        self._flex: tuple[int, ...] = ()
+        self._flex_min: dict[int, int] = {}
+        self._busy = False
+        self._pressed = False
+        self._dragged = False
+        self._user = False
+        self._saved: list[int] | None = None
+        self._saved_applied = True
+        self._sig: list[str] | None = None
+        self._pre: dict[int, int] | None = None
+        self.refit_count = 0                              # how many times the contents were measured (tests)
+        self._set_flex(flex)
+        h = self.hdr
+        h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        h.setStretchLastSection(False)
+        h.setCascadingSectionResizes(False)
+        h.setMinimumSectionSize(self.min_w)
+        h.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        h.customContextMenuRequested.connect(self._popup_menu)
+        h.sectionResized.connect(self._on_resized)
+        h.sectionHandleDoubleClicked.connect(self._on_double_click)
+        h.sectionCountChanged.connect(self._request)
+        self._hvp, self._vvp = h.viewport(), view.viewport()
+        self._hvp.installEventFilter(self)
+        self._vvp.installEventFilter(self)
+        view.destroyed.connect(lambda *_: setattr(self, "_dead", True))
+        model = view.model()
+        if model is not None:
+            for sig in (model.rowsInserted, model.rowsRemoved, model.modelReset, model.layoutChanged, model.dataChanged,
+                        model.columnsInserted, model.columnsRemoved):
+                sig.connect(self._request)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(0)
+        self._timer.timeout.connect(self.refit_now)
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(self.SAVE_DELAY_MS)
+        self._save_timer.timeout.connect(self._save)
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.flush)
+        self.refit_now()
+
+    # ------------------------------------------------------------------ configuration
+    def _set_flex(self, flex) -> None:
+        self._flex = tuple(flex) if isinstance(flex, (tuple, list)) else (() if flex is None else (int(flex),))
+
+    def reconfigure(self, key: str | None = None, flex=None) -> None:
+        """Another column set of the same view (other key and/or flex column): the stored state of the new key is read at once."""
+        self.flush()
+        if key is not None:
+            self.key = key
+        if flex is not None:
+            self._set_flex(flex)
+        self._sig = None
+        self.refit_now()
+
+    # ------------------------------------------------------------------ helpers
+    def _visible(self) -> list[int]:
+        h = self.hdr
+        out = []
+        for v in range(h.count()):
+            c = h.logicalIndex(v)
+            if c >= 0 and not h.isSectionHidden(c):
+                out.append(c)
+        return out
+
+    def _name(self, c: int) -> str:
+        m = self.hdr.model()
+        v = m.headerData(c, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole) if m is not None else None
+        return "" if v is None else str(v)
+
+    def _names(self) -> list[str]:
+        return [self._name(c) for c in self._visible()]
+
+    def _width(self, c: int) -> int:
+        return self.hdr.sectionSize(c)
+
+    def _put(self, c: int, w: int) -> None:
+        was, self._busy = self._busy, True
+        try:
+            self.hdr.resizeSection(c, max(int(w), 1))
+        finally:
+            self._busy = was
+
+    def _min_of(self, c: int) -> int:
+        return self._flex_min.get(c, self.min_w) if c in self._flex else self.min_w
+
+    def _floor_of(self, c: int) -> int:
+        f = self.floor
+        return int(f.get(c, 0)) if isinstance(f, dict) else int(f)
+
+    def _measure(self, c: int) -> int:
+        """The width a column needs for its contents and its header text (with the room for the sort arrow)."""
+        h = self.hdr
+        head = h.sectionSizeHint(c)
+        if self.sort_room and not h.isSortIndicatorShown():
+            st = h.style()
+            head += st.pixelMetric(QStyle.PixelMetric.PM_HeaderMarkSize) + st.pixelMetric(QStyle.PixelMetric.PM_HeaderMargin)
+        w = max(self.view.sizeHintForColumn(c) + self.pad.get(c, 0), head, self._floor_of(c), self.min_w)
+        return min(w, self.ceil[c]) if c in self.ceil else w
+
+    def _viewport_width(self) -> int:
+        return self.view.viewport().width()
+
+    # ------------------------------------------------------------------ fitting
+    def _request(self, *_a) -> None:
+        if not self._dead and not self._timer.isActive():
+            self._timer.start()
+
+    request_refit = _request
+
+    def refit_now(self) -> None:
+        """Measure now (once) and lay the columns out: the defaults, or the user's widths when there are some."""
+        if self._dead:
+            return
+        self._timer.stop()
+        names = self._names()
+        if names != self._sig:
+            self._sig = names
+            self._load()
+        vis = self._visible()
+        flex = [c for c in vis if c in self._flex]
+        if self._flex_fit_needed():
+            self._flex_min = {c: self._measure(c) for c in flex}
+        else:
+            self._flex_min = {}
+        if self._user:
+            if not self._saved_applied and self._saved is not None and len(self._saved) == len(vis):
+                for c, w in zip(vis, self._saved):
+                    self._put(c, max(w, self.min_w))
+                self._saved_applied = True
+        else:
+            self.refit_count += 1
+            for c in vis:
+                self._put(c, self._flex_min.get(c, self.min_w) if c in flex else self._measure(c))
+        self._reflow()
+
+    def _flex_fit_needed(self) -> bool:
+        return self.flex_fit_min
+
+    def _reflow(self) -> None:
+        """The flex column(s) take up what the viewport has beyond the other columns (down to their minimum)."""
+        vis = self._visible()
+        flex = [c for c in vis if c in self._flex]
+        if not flex or not vis:
+            return
+        diff = self._viewport_width() - sum(self._width(c) for c in vis)
+        self._absorb(flex, diff)
+
+    def _absorb(self, cols: list[int], diff: int) -> None:
+        guard = 0
+        while diff != 0 and guard < 50:
+            guard += 1
+            if diff > 0:
+                avail = list(cols)
+            else:
+                avail = [c for c in cols if self._width(c) > self._min_of(c)]
+            if not avail:
+                return
+            share = max(abs(diff) // len(avail), 1)
+            for c in avail:
+                if diff == 0:
+                    return
+                if diff > 0:
+                    t = min(share, diff)
+                else:
+                    t = -min(share, -diff, self._width(c) - self._min_of(c))
+                if t:
+                    self._put(c, self._width(c) + t)
+                    diff -= t
+
+    # ------------------------------------------------------------------ the user's drags
+    def eventFilter(self, obj, ev) -> bool:
+        if self._dead:
+            return False
+        t = ev.type()
+        if obj is self._hvp:
+            if t == QEvent.Type.MouseButtonPress:
+                if ev.button() == Qt.MouseButton.LeftButton:
+                    self._pressed = True
+                    self._dragged = False
+            elif t == QEvent.Type.MouseButtonRelease:
+                self._pressed = False
+                if self._dragged:
+                    self._dragged = False
+                    self._save_timer.start()
+            elif t == QEvent.Type.MouseButtonDblClick:
+                self._pre = {c: self._width(c) for c in self._visible()}
+        elif obj is self._vvp and t == QEvent.Type.Resize:
+            self._reflow()
+        return False
+
+    def _on_resized(self, c: int, old: int, new: int) -> None:
+        if self._dead or self._busy or not self._pressed or c not in self._visible():
+            return
+        self._user = True
+        self._dragged = True
+        self._saved_applied = True
+        self._move_border(c, old, new)
+
+    def _move_border(self, c: int, old: int, new: int) -> None:
+        """Column c went from `old` to `new` (it is `new` now): the columns on its right give way / take the difference."""
+        vis = self._visible()
+        if c not in vis:
+            return
+        i = vis.index(c)
+        neigh = vis[i + 1:] or [f for f in reversed(vis[:i]) if f in self._flex]
+        was, self._busy = self._busy, True
+        try:
+            if new < old and new < self._min_of(c):
+                self.hdr.resizeSection(c, self._min_of(c))
+                new = self._min_of(c)
+            d = new - old
+            if d > 0:
+                rem = d
+                for n in neigh:
+                    take = min(rem, max(self._width(n) - self._min_of(n), 0))
+                    if take:
+                        self.hdr.resizeSection(n, self._width(n) - take)
+                        rem -= take
+                    if not rem:
+                        break
+                if rem:
+                    self.hdr.resizeSection(c, new - rem)
+            elif d < 0 and neigh:
+                self.hdr.resizeSection(neigh[0], self._width(neigh[0]) - d)
+        finally:
+            self._busy = was
+        if d < 0 and not neigh:
+            self._reflow()
+
+    def _on_double_click(self, c: int) -> None:
+        """The border on the right of column c was double-clicked: fit c to its contents, the columns on its right absorb it."""
+        if c not in self._visible():
+            return
+        if self._pre:                                           # (undo what the view's own "fit" slot did to c: it moved nothing else)
+            for k, w in self._pre.items():
+                if k < self.hdr.count():
+                    self._put(k, w)
+        old = self._width(c)
+        want = max(self.view.sizeHintForColumn(c), self.hdr.sectionSizeHint(c), self.min_w)
+        self._put(c, want)
+        self._user = True
+        self._saved_applied = True
+        self._move_border(c, old, self._width(c))
+        self._pre = None
+        self._save_timer.start()
+
+    # ------------------------------------------------------------------ memory
+    def _load(self) -> None:
+        self._saved = None
+        self._saved_applied = True
+        self._user = False
+        raw = new_settings().value(f"cols/{self.key}")
+        if raw is None:
+            return
+        try:
+            if isinstance(raw, (bytes, bytearray)):
+                raw = bytes(raw).decode("utf-8")
+            data = json.loads(raw)
+            names, widths = data["names"], data["widths"]
+            if (not isinstance(names, list) or not isinstance(widths, list) or len(names) != len(widths)
+                    or [str(n) for n in names] != self._sig
+                    or not all(isinstance(w, int) and not isinstance(w, bool) and 1 <= w <= 10000 for w in widths)):
+                return
+        except Exception:                                       # damaged / foreign value: the defaults
+            return
+        self._saved = widths
+        self._saved_applied = False
+        self._user = True
+
+    def _save(self) -> None:
+        if not self._user:
+            return
+        vis = self._visible()
+        data = {"v": 1, "names": [self._name(c) for c in vis], "widths": [self._width(c) for c in vis]}
+        new_settings().setValue(f"cols/{self.key}", json.dumps(data))
+
+    def flush(self) -> None:
+        if self._save_timer.isActive():
+            self._save_timer.stop()
+            self._save()
+
+    def reset(self) -> None:
+        """Forget the saved widths: the defaults again."""
+        self._save_timer.stop()
+        new_settings().remove(f"cols/{self.key}")
+        self._user = False
+        self._saved = None
+        self._saved_applied = True
+        self.refit_now()
+
+    def menu(self) -> QMenu:
+        m = QMenu(self.hdr)
+        act = m.addAction("Reset column widths")
+        act.triggered.connect(self.reset)
+        return m
+
+    def _popup_menu(self, pos) -> None:
+        self.menu().exec(self.hdr.mapToGlobal(pos))
+
+
+def resizable_columns(view, key: str, flex=0, **kw) -> ColumnSizer:
+    """Make the columns of `view` (table or tree) draggable and remembered under `cols/<key>`; `flex` is the column (or tuple of
+    columns) that takes the room that is left.  Call it once the columns and their labels exist; see ColumnSizer."""
+    sizer = ColumnSizer(view, key, flex=flex, **kw)
+    view._col_sizer = sizer
+    return sizer
+
+
 class MetricCard(QFrame):
     """Caption, big value, small sub-line."""
 
@@ -1816,7 +2158,9 @@ def bulk_fill(*attrs: str):
 
     A column set to fit its contents re-measures every row each time one cell is set: filling n rows then costs n squared, and with
     the app's style sheet a 270-row table took about 9 seconds and froze the window each time the page was shown.  While the method
-    runs, those columns are fixed (and the table is not repainted); afterwards they fit their contents again, in one pass."""
+    runs, those columns are fixed (and the table is not repainted); afterwards they fit their contents again, in one pass.
+    (Tables whose columns are managed by ColumnSizer have no ResizeToContents sections: the sizer measures once per fill, from a 0 ms
+    timer, so for them this only pauses repainting.)"""
     def deco(fn):
         @functools.wraps(fn)
         def wrapper(self, *a, **kw):

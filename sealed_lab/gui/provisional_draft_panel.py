@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .widgets import resizable_columns
 from .widgets import FullTextTipDelegate, muted, semantic, sized_font
 
 RARITY_TITLE = {"common": "Common", "uncommon": "Uncommon", "rare": "Rare", "mythic": "Mythic"}
@@ -313,11 +314,7 @@ class ProvisionalDraftPanel(QWidget):
         self.table.setWordWrap(False)
         self.table.setItemDelegate(FullTextTipDelegate(self.table))
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        hh = self.table.horizontalHeader()
-        hh.setStretchLastSection(False)
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        hh.setSectionResizeMode(COL_CARD, QHeaderView.ResizeMode.Stretch)
-        hh.setMinimumSectionSize(44)
+        resizable_columns(self.table, "provisional_draft", flex=COL_CARD, min_width=44)
         self.table.setMinimumHeight(max(300, 12 * self.fontMetrics().height() + 20))
         self.table.setMaximumHeight(max(460, 20 * self.fontMetrics().height()))
         root.addWidget(self.table)
@@ -380,11 +377,7 @@ class ProvisionalDraftPanel(QWidget):
             self.flag_filter.setEnabled(True)
             self.flag_filter.setToolTip("Filter by value-vs-pick flag")
 
-        fm = self.table.horizontalHeader().fontMetrics()
-        headers = HEADERS_PROVISIONAL if self.model.provisional else HEADERS_MODEL
-        for c in range(1, len(headers)):
-            if not self.table.isColumnHidden(c):
-                self.table.setColumnWidth(c, max(self.table.sizeHintForColumn(c), fm.horizontalAdvance(headers[c]) + 36))
+        self.table._col_sizer.reconfigure("provisional_draft_values" if values_avail else "provisional_draft", flex=COL_CARD)   # (other visible columns: own saved widths)
 
         if values_avail:
             self.table.sortByColumn(COL_GAP, Qt.SortOrder.DescendingOrder)

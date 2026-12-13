@@ -43,6 +43,7 @@ from sealed_lab.types import SetStatus
 
 from . import helptext as H
 from .set_panel import SetPanel, fmt_time
+from .widgets import resizable_columns
 from .widgets import (
     Collapsible,
     ElidedLabel,
@@ -255,13 +256,12 @@ class SetsTab(QWidget):
         ll.setSpacing(4)
         self.set_table = make_table(SET_COLS)
         self.set_table.verticalHeader().setDefaultSectionSize(row_height(self.set_table.font(), 32))      # comfortable rows in the main list
-        self._interactive_columns(self.set_table, {})
+        t0 = self.set_table
+        t0.setHorizontalScrollMode(t0.ScrollMode.ScrollPerPixel)
+        t0.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        t0.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        resizable_columns(t0, "sets_list", flex=len(SET_COLS) - 1, flex_fit_min=True, pad={c: 8 for c in range(len(SET_COLS))})      # ("Built at" fills the room, never narrower than its date)
         self.set_table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)     # over left-aligned cells
-        self._user_cols: set[int] = set()            # columns the user dragged: they keep their width
-        self._last_min = 0
-        self.set_table.viewport().installEventFilter(self)
-        self._fitting = False
-        self.set_table.horizontalHeader().sectionResized.connect(self._on_col_resized)
         self.set_table.itemSelectionChanged.connect(self._on_set_selected)
         ll.addWidget(self.set_table, 1)
         self.show_untracked_cb = QCheckBox("Show sets that are not tracked")
@@ -518,64 +518,12 @@ class SetsTab(QWidget):
 
     _QUICK_NOTE = "Set by Quick calculation (untick it to choose).\n"
 
-    @staticmethod
-    def _interactive_columns(t, widths: dict[int, int]) -> None:
-        """Every column resizable by the user (double-click a divider to fit); the last one fills the rest."""
-        hh = t.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        hh.setStretchLastSection(True)
-        hh.setMinimumSectionSize(36)
-        t.setHorizontalScrollMode(t.ScrollMode.ScrollPerPixel)
-        t.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        t.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        for c, w in widths.items():
-            t.setColumnWidth(c, w)
-
-    def _on_col_resized(self, c: int, _old: int, _new: int) -> None:
-        if not self._fitting and c < self.set_table.columnCount() - 1:       # (the last column follows the room that is left)
-            self._user_cols.add(c)
-
-    def _fit_set_columns(self) -> None:
-        """Column widths from the content (and the header text), so a status or a games count is not cut: only columns the user has
-        not dragged are fitted; the last one takes the rest."""
-        t = self.set_table
-        hfm = t.horizontalHeader().fontMetrics()
-        self._fitting = True
-        try:
-            for c in range(t.columnCount() - 1):
-                if c in self._user_cols:
-                    continue
-                head = hfm.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 24
-                t.setColumnWidth(c, max(t.sizeHintForColumn(c) + 8, head))
-            last = t.columnCount() - 1
-            self._last_min = max(t.sizeHintForColumn(last) + 8, hfm.horizontalAdvance(t.horizontalHeaderItem(last).text()) + 24)
-        finally:
-            self._fitting = False
-        self._stretch_last()
-
-    def _stretch_last(self) -> None:
-        """The last column ("Built at") fills the room that is left but never gets narrower than its content: below that the table
-        scrolls sideways (a stretched last section would squeeze it and cut the date)."""
-        t = self.set_table
-        last = t.columnCount() - 1
-        if last < 0:
-            return
-        t.horizontalHeader().setStretchLastSection(False)
-        others = sum(t.columnWidth(c) for c in range(last))
-        self._fitting = True
-        try:
-            t.setColumnWidth(last, max(self._last_min, t.viewport().width() - others))
-        finally:
-            self._fitting = False
-
     def eventFilter(self, obj, event) -> bool:
         # the calculation box's content changed (sets queued, Advanced opened) or it got another width: fit its height again
         if obj is self.calc_box and event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize) and not self._fit_queued:
             if event.type() == QEvent.Type.LayoutRequest or event.size().width() != event.oldSize().width():
                 self._fit_queued = True
                 QTimer.singleShot(0, self._refit)
-        if obj is self.set_table.viewport() and event.type() == QEvent.Type.Resize:
-            self._stretch_last()
         return super().eventFilter(obj, event)
 
     # ------------------------------------------------------------------ settings
@@ -904,7 +852,6 @@ class SetsTab(QWidget):
                     it.setForeground(QBrush(t.palette().placeholderText().color()))
                 t.setItem(r, c, it)
         t.blockSignals(False)
-        self._fit_set_columns()
         codes = [c for c, _ in rows]
         target = keep if keep in codes else (codes[0] if codes else None)
         if target:
@@ -928,7 +875,6 @@ class SetsTab(QWidget):
                 it.setToolTip(state["tip"])
                 if state["role"]:
                     it.setForeground(QBrush(semantic()[state["role"]]))
-                self._fit_set_columns()
                 return
 
     def _on_set_selected(self) -> None:

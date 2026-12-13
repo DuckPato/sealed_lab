@@ -36,6 +36,7 @@ from sealed_lab import live_pick
 from sealed_lab.deck import arenalog
 
 from .deckbuilder import ImageStore
+from .widgets import resizable_columns
 from .widgets import (
     bulk_fill,
     MTG_COLORS,
@@ -303,10 +304,7 @@ class LivePickPanel(QWidget):
         self.missing_table = make_table(MISSING_COLUMNS)
         self.missing_table.setMouseTracking(True)
         self.missing_table.viewport().setMouseTracking(True)
-        mhdr = self.missing_table.horizontalHeader()
-        mhdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col in range(1, len(MISSING_COLUMNS)):
-            mhdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        resizable_columns(self.missing_table, "live_pick_missing", flex=0)
         self.missing_table.cellEntered.connect(self._on_missing_hovered)
         self.missing_table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._on_missing_hovered(r, 0))
         mbl.addWidget(self.missing_table)
@@ -326,11 +324,7 @@ class LivePickPanel(QWidget):
         self.table = make_table(TABLE_COLUMNS)
         self.table.setMouseTracking(True)
         self.table.viewport().setMouseTracking(True)
-        hdr = self.table.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for col in range(2, len(TABLE_COLUMNS)):
-            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        resizable_columns(self.table, "live_pick_pack", flex=1)
         self.table.cellEntered.connect(self._on_row_hovered)
         self.table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._on_row_hovered(r, 0))
         split.addWidget(self.table)

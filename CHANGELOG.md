@@ -3,6 +3,17 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.13 (not released yet)
+
+- **Table columns you can resize:** drag the border between two column names on any table. The widths are remembered when you close
+  the app. Double-click a border to fit the column to its text; right-click the column names for "Reset column widths".
+- **Fixed: finished events shown as "In progress" on My Events.** The app read only Arena's last two sessions, so an event that
+  ended in a session it did not read stayed open forever. It now also reads the older sessions Arena keeps and, when the 17Lands
+  client is installed, the event records in that client's log. Events and draft picks that were missing are added too. An event
+  that Arena no longer lists, and whose end is in no log, now says "end unknown" instead of "in progress".
+- **Fixed: "Import from Arena log" in the Deck Builder** failed with an error.
+- **Arena Direct events** on My Events are now shown as Sealed and get a model score.
+
 ## 0.2.12 (2026-12-13)
 
 - **Panels you can resize:** drag the line with three small dots between two panels. New on Format Explorer (chart and card

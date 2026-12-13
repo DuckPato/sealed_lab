@@ -449,6 +449,7 @@ def test_my_events_view_switch_still_works_and_stays_in_the_split(windows):
     assert t.stack.currentIndex() == 0 and t.deck_split.isVisible()
     drag(t.detail_split, -80)
     t.view_picks_btn.click()
+    wait_until(lambda: t.picks_table.isVisibleTo(t), what="the pick review")      # (loaded off the GUI thread)
     settle()
     assert t.stack.currentIndex() == 1 and t.picks_table.isVisibleTo(t) and not t.deck_split.isVisibleTo(t)
     assert t.detail_split.sizes()[0] > 300 and t.detail_split.sizes()[1] >= 170

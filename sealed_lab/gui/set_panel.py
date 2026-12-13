@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from . import helptext as H
 from .datasets_ui import human_size
+from .widgets import resizable_columns
 from .widgets import Collapsible, FlowLayout, empty_state, make_table, muted, semantic, sized_font
 
 FORMAT_NAMES = {"draft": "Draft (Premier / Trad)", "bo1": "Bo1 Sealed", "bo3": "Bo3 Traditional Sealed",
@@ -175,8 +176,7 @@ class SetPanel(QScrollArea):
         self.lay.addWidget(self.top_box)
 
         self.files_table = make_table(FILE_COLS)
-        hh = self.files_table.horizontalHeader()
-        hh.setStretchLastSection(True)
+        resizable_columns(self.files_table, "set_panel_files", flex=len(FILE_COLS) - 1, floor={0: 200}, ceil={0: 420})
         self.files_table.setMinimumHeight(140)
         self.files = Collapsible("Files", self.files_table, expanded=False)
         self.lay.addWidget(self.files)
@@ -463,6 +463,5 @@ class SetPanel(QScrollArea):
                 if f.get("missing"):
                     it.setForeground(QBrush(sem["bad"]))
                 t.setItem(r, c, it)
-        t.resizeColumnToContents(0)
-        t.setColumnWidth(0, min(max(t.columnWidth(0), 200), 420))
+        t._col_sizer.refit_now()
         self.files.setVisible(True)

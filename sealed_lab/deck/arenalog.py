@@ -421,22 +421,40 @@ def pick_course(found: list[CourseEntry], include_draft: bool = False) -> Course
     return max(live or cands, key=lambda c: (c.last_played or c.timestamp or "", c.order))
 
 
+def course_entry(c: dict, ts: str = "", source: str = "", order: int = 0, ref: datetime | None = None) -> CourseEntry | None:
+    """One course object of Arena as a `CourseEntry`; None without a card pool."""
+    pool = _pool_ids(c)
+    if not pool:
+        return None
+    deck = c.get("CourseDeck") or {}
+    w, l, mw, ml = _record(c)
+    return CourseEntry(event=str(c.get("InternalEventName", "")), pool=pool, main=_counts(deck.get("MainDeck")),
+                       side=_counts(deck.get("Sideboard")), timestamp=_course_time(c, ts, ref), source=source,
+                       order=order, last_played=_last_played(c, ref), completed=_is_completed(c),
+                       course_id=str(c.get("CourseId") or ""), wins=w, losses=l, max_wins=mw, max_losses=ml)
+
+
+def scan_log(text: str, source: str = "", ref: datetime | None = None) -> tuple[list[CourseEntry], list[tuple[str, frozenset[str]]]]:
+    """(`scan_courses`, the course lists): Arena regularly sends the list of ALL the player's current events, so each one is kept as
+    (time, the course ids in it).  An event missing from a later list is over."""
+    out: list[CourseEntry] = []
+    lists: list[tuple[str, frozenset[str]]] = []
+    for idx, doc, ts in iter_json_docs(text.splitlines()):
+        for c in _courses_in(doc):
+            e = course_entry(c, ts, source, idx, ref)
+            if e is not None:
+                out.append(e)
+        if isinstance(doc.get("Courses"), list):
+            ids = frozenset(str(c["CourseId"]) for c in doc["Courses"] if isinstance(c, dict) and c.get("CourseId"))
+            when = _parse_ts(ts, ref) if ts else ""
+            if ids and when:
+                lists.append((when, ids))
+    return out, lists
+
+
 def scan_courses(text: str, source: str = "", ref: datetime | None = None) -> list[CourseEntry]:
     """Every course with a non-empty card pool in the log text, in log order (`ref`: file mtime, for date parsing)."""
-    lines = text.splitlines()
-    out: list[CourseEntry] = []
-    for idx, doc, ts in iter_json_docs(lines):
-        for c in _courses_in(doc):
-            pool = _pool_ids(c)
-            if not pool:
-                continue
-            deck = c.get("CourseDeck") or {}
-            w, l, mw, ml = _record(c)
-            out.append(CourseEntry(event=str(c.get("InternalEventName", "")), pool=pool, main=_counts(deck.get("MainDeck")),
-                                   side=_counts(deck.get("Sideboard")), timestamp=_course_time(c, ts, ref), source=source,
-                                   order=idx, last_played=_last_played(c, ref), completed=_is_completed(c),
-                                   course_id=str(c.get("CourseId") or ""), wins=w, losses=l, max_wins=mw, max_losses=ml))
-    return out
+    return scan_log(text, source, ref)[0]
 
 
 def latest_sealed_pool(texts: list[tuple[str, str]], mtimes: list[datetime | None] | None = None, include_draft: bool = False,
@@ -608,6 +626,15 @@ def fetch_arena_card(aid: int, http=None) -> tuple[str | None, bool]:
         close = getattr(r, "close", None)
         if close:
             close()
+
+
+def session_log_dir() -> Path | None:
+    """The folder where Arena itself keeps one log per session (`UTC_Log - <date>.log`, about the last week), or None."""
+    for d in _install_raw_dirs():                           # <install>/MTGA_Data/Downloads/Raw -> <install>/MTGA_Data/Logs/Logs
+        p = d.parents[1] / "Logs" / "Logs"
+        if p.is_dir():
+            return p
+    return None
 
 
 CARD_DB_ENV = "SEALED_LAB_ARENA_CARD_DB"          # override: the path of the card database file

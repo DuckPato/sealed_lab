@@ -1271,8 +1271,8 @@ def my_events() -> list[dict]:
     return events
 
 
-NO_PICKS_REASON = ("The picks of this draft are no longer in Arena's log: Arena keeps only the last two sessions. "
-                   "Open My Events while or right after drafting to keep them.")
+NO_PICKS_REASON = ("The picks of this draft are no longer in Arena's logs: Arena keeps only its last few sessions. "
+                   "Open My Events within a few days of drafting to keep them.")
 
 
 def my_event_review(key: str) -> dict:

@@ -442,7 +442,7 @@ class PoolTab(QWidget):
         self.edit_pool_btn.clicked.connect(self.show_input)
         self.strip_import_btn = QPushButton("Import from Arena")
         self.strip_import_btn.setToolTip(self.import_btn.toolTip())
-        self.strip_import_btn.clicked.connect(self.import_from_log)
+        self.strip_import_btn.clicked.connect(lambda: self.import_from_log())        # (clicked's bool is not a course)
         self.strip_trainer_btn = QPushButton("Pool trainer")
         self.strip_trainer_btn.setToolTip(self.trainer_btn.toolTip())
         self.strip_trainer_btn.clicked.connect(lambda: self.start_trainer())
@@ -556,7 +556,7 @@ class PoolTab(QWidget):
 
         self.build_btn.clicked.connect(self.build)
         self.score_btn.clicked.connect(self.score_only)
-        self.import_btn.clicked.connect(self.import_from_log)
+        self.import_btn.clicked.connect(lambda: self.import_from_log())        # (clicked's bool is not a course)
         self.trainer_btn.clicked.connect(lambda: self.start_trainer())
         self.watch_import_btn.clicked.connect(self._watch_import)
         self.watch_dismiss_btn.clicked.connect(self._watch_dismiss)

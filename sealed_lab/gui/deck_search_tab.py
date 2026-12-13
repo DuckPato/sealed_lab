@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from ..config import EXTRA_SEALED_FMT
 from .deckbuilder import ImageStore, PileView
+from .widgets import resizable_columns
 from .widgets import (
     BusyStrip,
     Splitter,
@@ -877,13 +878,22 @@ class DeckSearchTab(QWidget):
         for c, title in enumerate(cols):
             hi.setToolTip(c, _HEADER_TIPS.get(title, f"Click to sort by {title}"))
         hdr = self.tree.header()
-        hdr.setStretchLastSection(False)
         hdr.setSortIndicatorShown(False)
-        for c in range(len(cols)):
-            hdr.setSectionResizeMode(c, hdr.ResizeMode.ResizeToContents)
-        if len(cols) > 1:
-            stretch = 3 if cols[:len(COLUMNS_DECKS)] == COLUMNS_DECKS else (3 if cols is COLUMNS_REBUILDS else 2)   # (Decks: the Colors column takes the slack, so the Format text stays whole)
-            hdr.setSectionResizeMode(stretch, hdr.ResizeMode.Stretch)
+        # one remembered set of widths per column set; the flex column takes the slack (Decks: Colors, so the Format text stays whole)
+        if cols[:len(COLUMNS_DECKS)] == COLUMNS_DECKS:
+            key, stretch = ("deck_search_decks_cast" if len(cols) > len(COLUMNS_DECKS) else "deck_search_decks"), 3
+        elif cols is COLUMNS_REBUILDS:
+            key, stretch = "deck_search_rebuilds", 3
+        elif cols is COLUMNS_SIMILAR:
+            key, stretch = "deck_search_similar", 2
+        else:
+            key, stretch = "deck_search_sideboard", 2
+        stretch = min(stretch, len(cols) - 1)
+        sizer = getattr(self.tree, "_col_sizer", None)
+        if sizer is None:
+            resizable_columns(self.tree, key, flex=stretch, sort_room=True)
+        else:
+            sizer.reconfigure(key, flex=stretch)
 
     def _set_cast_columns(self, on: bool) -> None:
         """Show the replay cast columns (card searches with replay data) or the plain Decks columns."""

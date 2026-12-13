@@ -1,14 +1,16 @@
 """My events: the player's own Sealed and Draft events, kept in a journal.
 
-Arena keeps only `Player.log` (this session) and `Player-prev.log` (the previous one), so an event is gone from the logs after two
-restarts.  Every time the logs are read, what they hold about Sealed and Draft events is merged into
-`APP_HOME/my_events/journal.json`; an entry is never dropped.  The journal holds no file system paths (the log is called "Arena
+`Player.log` (this session) and `Player-prev.log` (the previous one) lose an event after two restarts of Arena.  So two more sources are
+read when they are there: Arena's own session logs in its install folder (`UTC_Log - *.log`, a few days) and the log of the 17Lands
+client, which holds every event list it sent to 17Lands (about a week; only the events are taken from it, nothing else in it is
+kept).  Matches played on a phone count too: Arena sends the event's record to this computer the next time it starts.  Every time the
+logs are read, what they hold about Sealed and Draft events is merged into `APP_HOME/my_events/journal.json`; an entry is never dropped.  The journal holds no file system paths (the log is called "Arena
 log" everywhere), and card names come from the offline id cache only: updating the journal never uses the network.
 
 Entry (one per event run, key = Arena's CourseId, else event name + a hash of the sorted pool):
     key, event, set, kind ("sealed" | "draft"), fmt ("bo1" | "bo3" | "dbo1" | "dbo3"), first_seen, last_seen (ISO local time),
-    pool [grpId], main {grpId: n}, side {grpId: n}, wins, losses (None = the log gave no record), completed, picks (a draft's
-    pick-by-pick history [{pack, pick, pack_cards, picked, picked_all?, time}]; None when the log never showed it), draft_id (Arena's
+    pool [grpId], main {grpId: n}, side {grpId: n}, wins, losses (None = the log gave no record), completed, closed (True = Arena's
+    list of current events no longer has it, but no log showed its final record), picks (a draft's pick-by-pick history [{pack, pick, pack_cards, picked, picked_all?, time}]; None when the log never showed it), draft_id (Arena's
     id of the draft, when known), names {grpId: name}.
 """
 from __future__ import annotations
@@ -17,6 +19,8 @@ import hashlib
 import json
 import logging
 import os
+import re
+import sys
 import threading
 from collections import Counter
 from dataclasses import replace
@@ -53,7 +57,10 @@ def event_fmt(event: str) -> str:
     """Model format of the event: Sealed "bo1" / "bo3" (config.event_format on the queue token), draft "dbo1" / "dbo3"."""
     if event_kind(event) == "draft":
         return arenalog.draft_format_of(event)
-    return config.event_format((event or "").split("_")[0]) or "bo1"
+    fmt = config.event_format((event or "").split("_")[0])
+    if fmt not in ("bo1", "bo3"):                         # "ArenaDirect_TRK_Play_Sealed_...": the first word does not say Sealed
+        fmt = config.event_format(event)
+    return fmt if fmt in ("bo1", "bo3") else "bo1"
 
 
 def event_label(event: str, set_code: str | None = None) -> str:
@@ -196,6 +203,8 @@ def _merge(old: dict, c: arenalog.CourseEntry, now: str) -> bool:
     old["wins"] = _max_or_none(old.get("wins"), c.wins)
     old["losses"] = _max_or_none(old.get("losses"), c.losses)
     old["completed"] = bool(old.get("completed")) or _ended(c, c.completed)
+    if old["completed"] or (old.get("closed") and stamp and stamp > old["last_seen"]):      # its end was found, or it is still running
+        old.pop("closed", None)
     changed = json.dumps(_to_json(old), sort_keys=True) != before
     old["first_seen"] = min(x for x in (old["first_seen"], c.timestamp, c.last_played) if x)     # never later
     if stamp:
@@ -231,17 +240,123 @@ def _resolve(entry: dict, online: bool = False, http=None, sleep=None, notes: li
 # reading the logs
 # ---------------------------------------------------------------------------------------------
 
-def _read_courses(log_dir) -> tuple[list[arenalog.CourseEntry], list[str], bool, bool | None, list[dict]]:
+_READ_VERSION = 1                                         # raise it when old logs must be read again (the parser learned something)
+_TRACKER_RE = re.compile(r"Posting /api/client/\w+ of (\{.*)")
+
+
+def _tracker_dir() -> Path | None:
+    """The folder of the 17Lands client's log (Windows), or None."""
+    base = os.environ.get("APPDATA") if sys.platform == "win32" else None
+    d = Path(base) / "17Lands" if base else None
+    return d if d is not None and d.is_dir() else None
+
+
+def _older_logs(log_dir, session_dir, tracker_dir) -> list[tuple[str, Path]]:
+    """[("arena" | "17lands", file)], oldest first: the logs beyond Player.log and Player-prev.log.  The usual folders are used only with
+    the usual Arena log folder: a caller (or SEALED_LAB_ARENA_LOG_DIR) that names another one gets just what it names."""
+    if log_dir is None and not os.environ.get("SEALED_LAB_ARENA_LOG_DIR"):
+        session_dir = session_dir or arenalog.session_log_dir()
+        tracker_dir = tracker_dir or _tracker_dir()
+    found: list[tuple[float, str, Path]] = []
+    for kind, d, pat in (("arena", session_dir, "UTC_Log*.log"), ("17lands", tracker_dir, "17lands_mtga_client.log*")):
+        try:
+            found += [(f.stat().st_mtime, kind, f) for f in Path(d).glob(pat) if f.is_file()] if d else []
+        except OSError:
+            continue
+    return [(k, f) for _t, k, f in sorted(found, key=lambda x: (x[0], x[2].name))]
+
+
+def _scan_tracker(text: str) -> tuple[list[arenalog.CourseEntry], list[tuple[str, frozenset[str]]]]:
+    """`arenalog.scan_log` for the 17Lands client's log: the same course objects of Arena, inside the messages it sent."""
+    out: list[arenalog.CourseEntry] = []
+    lists: list[tuple[str, frozenset[str]]] = []
+    for n, line in enumerate(text.splitlines()):
+        m = _TRACKER_RE.search(line) if '"CourseId"' in line else None
+        if m is None:
+            continue
+        try:
+            d = json.loads(m.group(1))
+        except ValueError:
+            continue
+        when = clean_time(str(d.get("time") or "")[:19])
+        every = d.get("courses")
+        load = d.get("payload")
+        one = load.get("Course") if isinstance(load, dict) else None
+        for c in [x for x in (every if isinstance(every, list) else [one]) if isinstance(x, dict)]:
+            e = arenalog.course_entry(c, when, "17Lands client log", n)
+            if e is not None:
+                out.append(e)
+        if isinstance(every, list) and when:
+            ids = frozenset(str(c["CourseId"]) for c in every if isinstance(c, dict) and c.get("CourseId"))
+            if ids:
+                lists.append((when, ids))
+    return out, lists
+
+
+def _read_older(files: list[tuple[str, Path]], done: dict) -> tuple[list, list, list[dict], dict]:
+    """(courses, event lists, drafts, {file name: [size, mtime]}) of the older logs; a file read before (`done`) and unchanged since is
+    skipped.  A file that cannot be read is left for the next time."""
+    courses: list = []
+    lists: list = []
+    drafts: list[dict] = []
+    now_done: dict = {}
+    for kind, f in files:
+        try:
+            st = f.stat()
+            mark = [st.st_size, st.st_mtime_ns]
+            if done.get(f.name) != mark:
+                text = arenalog._read_log_bounded(f)
+                ref = datetime.fromtimestamp(st.st_mtime)
+                cs, ls = _scan_tracker(text) if kind == "17lands" else arenalog.scan_log(text, "Arena log", ref)
+                courses += cs
+                lists += ls
+                if kind == "arena":
+                    drafts += _read_drafts(text, ref)
+            now_done[f.name] = mark
+        except OSError:
+            log.info("an older Arena log could not be read", exc_info=True)
+    return courses, lists, drafts, now_done
+
+
+def _done_path() -> Path:
+    return journal_path().with_name("read_logs.json")
+
+
+def _load_done() -> dict:
+    try:
+        raw = json.loads(_done_path().read_text(encoding="utf-8"))
+        return dict(raw["files"]) if raw.get("version") == _READ_VERSION else {}
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return {}
+
+
+def _save_done(files: dict) -> None:
+    p = _done_path()
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(dict(version=_READ_VERSION, files=files), indent=1), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _close_missing(entries: dict[str, dict], lists: list[tuple[str, frozenset[str]]]) -> None:
+    """Mark the unfinished events that a later list of the player's current events no longer has: they are over, though no log showed
+    how they ended."""
+    for k, e in entries.items():
+        if not e.get("completed") and not e.get("closed") and any(k not in ids and when > e["last_seen"] for when, ids in lists):
+            e["closed"] = True
+
+
+def _read_courses(log_dir) -> tuple[list[arenalog.CourseEntry], list[str], bool, bool | None, list[dict], list]:
     """(courses of both logs oldest first = previous session, then the current one, each in log order; warnings; a log was read;
-    the detailed-logs flag of the newest log; the drafts of both logs, oldest log first)."""
+    the detailed-logs flag of the newest log; the drafts of both logs, oldest log first; their event lists)."""
     paths = arenalog.find_logs(log_dir)                    # newest file first
     if not paths:
-        return [], ["Arena log not found. Start Arena once with Detailed Logs (Plugin Support) enabled (Options > Account)."], False, None, []
+        return [], ["Arena log not found. Start Arena once with Detailed Logs (Plugin Support) enabled (Options > Account)."], False, None, [], []
     warnings: list[str] = []
     per_file: list[list[arenalog.CourseEntry]] = []
     drafts_per_file: list[list[dict]] = []
+    lists: list = []
     detailed: bool | None = None
-    for k, p in enumerate(paths):
+    for p in paths:
         try:
             text = arenalog._read_log_bounded(p)
             ref = datetime.fromtimestamp(p.stat().st_mtime)
@@ -250,11 +365,13 @@ def _read_courses(log_dir) -> tuple[list[arenalog.CourseEntry], list[str], bool,
             continue
         if not per_file:
             detailed = arenalog.detailed_logs_state(text[:arenalog.LOG_HEAD_BYTES])
-        per_file.append(arenalog.scan_courses(text, p.name, ref))
+        cs, ls = arenalog.scan_log(text, p.name, ref)
+        per_file.append(cs)
+        lists += ls
         drafts_per_file.append(_read_drafts(text, ref))
     out = [c for found in reversed(per_file) for c in found]
     drafts = [d for found in reversed(drafts_per_file) for d in found]
-    return out, warnings, bool(per_file), detailed, drafts
+    return out, warnings, bool(per_file), detailed, drafts, lists
 
 
 # ---------------------------------------------------------------------------------------------
@@ -359,14 +476,17 @@ def _attach_picks(entries: dict[str, dict], drafts: list[dict]) -> bool:
     return changed
 
 
-def update_journal(log_dir=None, online: bool = False, http=None, sleep=None) -> dict:
-    """Read Player.log and Player-prev.log and merge their Sealed and Draft courses into the journal.  Returns
+def update_journal(log_dir=None, online: bool = False, http=None, sleep=None, session_dir=None, tracker_dir=None) -> dict:
+    """Read Player.log and Player-prev.log, plus the older logs (`_older_logs`: Arena's session logs in `session_dir` and the 17Lands
+    client's log in `tracker_dir`; by default their usual folders), and merge their Sealed and Draft courses into the journal.  Returns
     {added, updated, total, warnings, log_found, detailed_logs, last_refresh}; a missing log or detailed logs being off is a
     warning, never an exception.  Entries are never removed.  Card names come from the offline id cache; with `online` ids still
     unknown are looked up on Scryfall (rate limited, cached), a failure only adds a warning."""
     with _LOCK:
-        courses, warnings, log_found, detailed, drafts = _read_courses(log_dir)
+        courses, warnings, log_found, detailed, drafts, lists = _read_courses(log_dir)
         entries, last_refresh, jw = _load()
+        older, older_lists, older_drafts, done = _read_older(_older_logs(log_dir, session_dir, tracker_dir), _load_done() if entries else {})
+        courses, lists, drafts = older + courses, older_lists + lists, older_drafts + drafts
         warnings = jw + warnings
         if log_found and detailed is False:
             warnings.append("Arena is not writing detailed logs: enable Options > Account > Detailed Logs (Plugin Support), "
@@ -375,7 +495,9 @@ def update_journal(log_dir=None, online: bool = False, http=None, sleep=None) ->
         for e in entries.values():                        # a placeholder date stored by an earlier version counts as missing
             e["first_seen"] = clean_time(e.get("first_seen", "")) or clean_time(e.get("last_seen", "")) or now
             e["last_seen"] = clean_time(e.get("last_seen", "")) or e["first_seen"]
-        added = updated = 0
+            if e.get("kind") == "sealed" and e.get("fmt") not in ("bo1", "bo3"):      # Arena Direct was stored as "draft" up to 0.2.12
+                e["fmt"] = event_fmt(e["event"])
+        added, updated = 0, set()
         for c in courses:
             if event_kind(c.event) is None or not c.pool:
                 continue
@@ -386,7 +508,8 @@ def update_journal(log_dir=None, online: bool = False, http=None, sleep=None) ->
                 entries[key] = _new_entry(c, key, now)
                 added += 1
             elif _merge(old, c, now):
-                updated += 1
+                updated.add(key)
+        _close_missing(entries, lists)
         _attach_picks(entries, drafts)
         notes: list[str] = []
         for e in entries.values():
@@ -400,9 +523,11 @@ def update_journal(log_dir=None, online: bool = False, http=None, sleep=None) ->
             last_refresh = now
         try:
             _save(entries, last_refresh)
+            if done:
+                _save_done(done)
         except OSError:
             warnings.append("The my-events journal could not be saved.")
-        return dict(added=added, updated=updated, total=len(entries), warnings=warnings, log_found=log_found,
+        return dict(added=added, updated=len(updated), total=len(entries), warnings=warnings, log_found=log_found,
                     detailed_logs=detailed, last_refresh=last_refresh)
 
 

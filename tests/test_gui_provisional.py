@@ -198,9 +198,11 @@ def test_deck_builder_banner_for_a_provisional_set_only(make_win):
 def test_deck_builder_builds_for_a_provisional_set(make_win):
     win = make_win(calculated=True)
     pt = win.pool_tab
-    pt._set_current("PRV", "chosen")
     pt.text.setPlainText(fake_api.sample_pool_text())
     pt.show_input()
+    wait_until(lambda: pt.detector.idle() and pt.set_combo.isVisibleTo(pt), what="the set chooser")      # the cards fit both sets
+    pt.set_combo.setCurrentIndex(pt.set_combo.findData("PRV"))
+    pt._on_set_chosen()
     wait_until(lambda: pt.build_btn.isEnabled(), what="build button")
     pt.build_btn.click()
     wait_until(lambda: idle(win) and pt.result is not None, what="the build")

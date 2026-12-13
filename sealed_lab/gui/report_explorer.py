@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import helptext as H
+from .widgets import resizable_columns
 from .widgets import FullTextTipDelegate, muted, semantic, sized_font
 
 BADGE_TEXT = {"strong": "Strong", "likely": "Likely", "weak": "Weak"}
@@ -230,14 +231,7 @@ class CardExplorer(QWidget):
         self.table.setWordWrap(False)
         self.table.setItemDelegate(FullTextTipDelegate(self.table))
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        hh = self.table.horizontalHeader()
-        hh.setStretchLastSection(False)
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        hh.setMinimumSectionSize(40)
-        fm = hh.fontMetrics()
-        for c in range(1, len(HEADERS)):                       # (room for the sort arrow next to the title)
-            self.table.setColumnWidth(c, max(self.table.sizeHintForColumn(c), fm.horizontalAdvance(HEADERS[c]) + 44))
+        resizable_columns(self.table, "report_cards", flex=0, min_width=40)
         self.table.setMinimumHeight(max(300, 12 * self.fontMetrics().height() + 20))
         self.table.setMaximumHeight(max(420, 18 * self.fontMetrics().height()))
         self.table.sortByColumn(4, Qt.SortOrder.DescendingOrder)

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from sealed_lab.ingest.setinfo import order_sets, release_dates
 
+from .widgets import resizable_columns
 from .widgets import BusyStrip, ElidedLabel, FullTextTipDelegate, muted, new_settings, primary_button, row_height, sized_font
 from .workers import TaskController
 
@@ -139,7 +140,7 @@ class DatasetPanel(QFrame):
         self.tree.setMinimumHeight(max(90, 4 * rh))
         self.tree.setMinimumWidth(300)
         self.tree.setItemDelegate(FullTextTipDelegate(self.tree))
-        self.tree.header().setStretchLastSection(True)
+        resizable_columns(self.tree, "datasets_files", flex=4)
         self.tree.itemChanged.connect(lambda *_: self._update_buttons())
         lay.addWidget(self.tree)
         row = QHBoxLayout()
@@ -309,8 +310,7 @@ class DatasetPanel(QFrame):
                 child.setToolTip(4, it.reason)
                 top.addChild(child)
             top.setExpanded(True)
-        for c in range(4):
-            self.tree.resizeColumnToContents(c)
+        self.tree._col_sizer.refit_now()
         self.tree.blockSignals(False)
         self._fit_tree()
         n_new = sum(1 for i in items if i.status == "new")

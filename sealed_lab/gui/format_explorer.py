@@ -20,6 +20,7 @@ from ..config import EXTRA_SEALED_FMT, EXTRA_SEALED_LABEL
 from . import helptext as H
 from .deckbuilder import ImageStore
 from .hover_card import CompareHoverCard, RowHover, SpecialistHoverCard
+from .widgets import resizable_columns
 from .widgets import (COLOR_NAMES, MTG_COLORS, Collapsible, ElidedCombo, FlowLayout, Splitter, bulk_fill, empty_state, is_dark, muted,
                       new_settings, remember_splitter, semantic, short_error)
 from .workers import TaskController
@@ -796,11 +797,7 @@ class PairCardsPage(QWidget):
         self.panel_table.setShowGrid(False)
         self.panel_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.panel_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        hh = self.panel_table.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setStretchLastSection(False)
-        hh.setMinimumSectionSize(30)
+        resizable_columns(self.panel_table, "format_panel", flex=(1, 2, 3), min_width=30)      # (the three number columns share what the pair column leaves)
         self.panel_table.horizontalHeaderItem(2).setToolTip(
             "The card's win rate in the pair minus the win rate of all the pair's decks (as on 17Lands).\n"
             "Hover a number for the skill-adjusted effect, which is the chart's height.")
@@ -844,9 +841,7 @@ class PairCardsPage(QWidget):
         self.cmp_table.setShowGrid(False)
         self.cmp_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.cmp_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        hh = self.cmp_table.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        hh.setMinimumSectionSize(30)
+        resizable_columns(self.cmp_table, "format_compare_0", flex=(), min_width=30)           # (its columns change with the cards compared: see _update_compare)
         lay.addWidget(self.cmp_table)
         self.cmp_note = muted(QLabel("Win rate vs the pair's decks (pts); hover a number for the chart's x and y."))
         self.cmp_note.setWordWrap(True)
@@ -918,7 +913,7 @@ class PairCardsPage(QWidget):
         for i, c in enumerate(cards):
             t.horizontalHeaderItem(i + 1).setToolTip(c["name"])
             t.horizontalHeaderItem(i + 1).setForeground(QColor(COMPARE_COLORS[i % len(COMPARE_COLORS)]))
-        t.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        t._col_sizer.reconfigure(f"format_compare_{len(cards)}", flex=tuple(range(1, 1 + len(cards))))   # (the pair column fits, the card columns share the rest)
         sem = semantic()
         t.setRowCount(len(pairs) + 1)
         for ri, p in enumerate(pairs):
@@ -1529,9 +1524,7 @@ class FormatComparePage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.setSortingEnabled(True)
-        hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        resizable_columns(self.table, "format_sealed_vs_draft", flex=0)
         self.table.sortByColumn(4, Qt.SortOrder.DescendingOrder)           # the size of the likely difference, then of the one seen
         self.store = ImageStore.for_api(api)
         self.hover = RowHover(self.table, self._hover_card)
@@ -1795,9 +1788,7 @@ class PairSpecialistsPage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.setSortingEnabled(True)
-        hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        resizable_columns(self.table, "format_pair_specialists", flex=0)
         self.table.sortByColumn(5, Qt.SortOrder.DescendingOrder)           # certainty, then the gap
         self.store = ImageStore.for_api(api)
         self.hover = RowHover(self.table, self._hover_card)
