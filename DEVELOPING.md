@@ -75,7 +75,8 @@ Bring it here instead (friends' instructions are in `CONTRIBUTING.md`):
 
 ## Screenshots of GETTING_STARTED.md
 `uv run python scripts/guide_screenshots.py` retakes them into `guide_images/` from the built-in example backend (made-up set
-TST), so they never show real data or folders. Rerun it when a tab changes and check the pictures before committing.
+TST), so they never show real data or folders. Rerun it when a tab changes and look at every picture before committing. Each file in
+`guide_images/` must be used in GETTING_STARTED.md (`tests/test_export_public.py` checks it).
 
 ## Command line
 `run_windows_cli.bat status`, `run_windows_cli.bat calc SOS --jobs 16 --boot 16`,

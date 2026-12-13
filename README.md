@@ -12,8 +12,11 @@ New here? Read **[GETTING_STARTED.md](GETTING_STARTED.md)** for a step-by-step w
 - **Report:** plain-language guide to what wins in a set, switching between Sealed and Draft modes.
 - **Deck Builder:** build and edit the best 40-card decks from a Sealed or Draft pool, deal sample opening hands, or practice in Pool trainer.
 - **Draft Assistant:** live pack ranking (**Live pick**), full set **Pick list**, and **Colors so far** while you draft.
-- **Format Explorer:** how each card does in each color pair (a chart), and **Deck Search**: search real 17Lands decks by card, filter by All / Sealed / Draft, find similar pools, and inspect rebuilds.
-- **My Events:** keep a local journal of your own Sealed and Draft events from Arena's log, with a pick-by-pick draft review.
+- **Format Explorer:** how each card does in each color pair (**Cards by color pair**, **Pair specialists**) and in Sealed against
+  Draft (**Sealed vs Draft**), plus **Deck Search** over real 17Lands decks.
+- **My Events:** keep a local journal of your own Sealed and Draft events from Arena's log, with their results and a pick-by-pick draft review.
+
+![Cards by color pair in Format Explorer, with invented example cards](guide_images/19_explorer_pairs.png)
 
 ## Install
 

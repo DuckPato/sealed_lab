@@ -135,14 +135,22 @@ def main() -> None:
     st = win.sets_tab
     until(app, lambda: st.set_table.rowCount() >= 2 and not st.busy, what="sets listed")
 
-    def shot(name: str) -> None:
+    def shot(name: str, card=None, at=(0, 0)) -> None:
+        """Save the window; `card` is a hover card to show at `at` (it is its own window, so the grab of the main one misses it)."""
         win.resize(*SIZE)
         win.statusBar().clearMessage()
         pump(app, 0.4)
         scrub(win, data)
         pump(app, 0.1)
         p = out / f"{name}.png"
-        win.grab().save(str(p))
+        pm = win.grab()
+        if card is not None:
+            from PySide6.QtGui import QPainter
+
+            q = QPainter(pm)
+            q.drawPixmap(*at, card.grab_image())
+            q.end()
+        pm.save(str(p))
         print(p)
 
     def pick(code: str) -> None:
@@ -221,7 +229,8 @@ def main() -> None:
     shot("10_report_card")
 
     # 7. Deck search: real decks (here: invented ones) that played the card, with All / Sealed / Draft buttons visible
-    win.tabs.setCurrentWidget(win.deck_search_tab)
+    win.tabs.setCurrentWidget(win.format_explorer_tab)
+    win.show_deck_search_tab()
     ds = win.deck_search_tab
     until(app, lambda: ds.set_combo.count() >= 1 and ds._meta_ok() and not ds.task.running, 30, "deck search ready")
     ds.card_edit.setText(card)
@@ -288,6 +297,16 @@ def main() -> None:
     pump(app, 0.6)
     shot("15_draft_live_pick")
 
+    # ... and a pack that came back: the cards the other drafters took from it (the example's live draft)
+    fake_api._live_wheel = True
+    lp.manual_section.set_expanded(False)
+    lp.last_result = None
+    lp.read_log_btn.click()
+    until(app, lambda: lp.last_result is not None and not lp.rank_task.running, 30, "live pick of a wheeling pack")
+    pump(app, 0.6)
+    shot("22_draft_wheel")
+    fake_api._live_wheel = False
+
     # Colors so far (populated from the picks ranked in Live pick)
     da.tabs.setCurrentWidget(da.colors_panel)
     pump(app, 0.6)
@@ -309,6 +328,25 @@ def main() -> None:
     until(app, lambda: me.picks_table.rowCount() > 0 and not me.review_task.running, 30, "pick review")
     pump(app, 0.6)
     shot("18_my_events")
+
+    # 13. Format Explorer: cards by color pair (two cards compared), Sealed vs Draft and Pair specialists
+    fe = win.format_explorer_tab
+    win.tabs.setCurrentWidget(fe)
+    for name, page, show in (("19_explorer_pairs", fe.pair_page, fe.show_pair_cards), ("20_explorer_sealed_vs_draft", fe.compare_page, fe.show_compare),
+                             ("21_explorer_pair_specialists", fe.specialists_page, fe.show_specialists)):
+        show()
+        pump(app, 0.5)
+        until(app, lambda: not page.task.running, 30, name)
+        pump(app, 1.0)
+        if page is fe.pair_page:                            # a pinned card, and two cards compared
+            cards = sorted(page.shown, key=lambda r: -r["row"]["eff"])
+            page._on_click(cards[0])
+            page.toggle_compare(cards[0])
+            page.toggle_compare(cards[1])
+            pump(app, 0.6)
+            shot(name)
+        else:
+            shot(name, page._hover_card(1), (190, 265))
 
     win.set_mode("sealed")
     win.close()

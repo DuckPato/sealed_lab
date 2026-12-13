@@ -13,6 +13,7 @@ What each release changed, newest first. The app offers a new release at start a
   that Arena no longer lists, and whose end is in no log, now says "end unknown" instead of "in progress".
 - **Fixed: "Import from Arena log" in the Deck Builder** failed with an error.
 - **Arena Direct events** on My Events are now shown as Sealed and get a model score.
+- **Help pages:** new pictures, and Getting started and the guide now cover all four Format Explorer pages.
 
 ## 0.2.12 (2026-12-13)
 

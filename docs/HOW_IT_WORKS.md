@@ -16,6 +16,11 @@ Everything `sealed_lab` learns about a set starts from the public datasets publi
 - **Pick files** record draft picks from Premier and Traditional Draft: each pack, the card taken, whether it made the main deck, and the run's record.
 - **Replay files** record turn-by-turn detail for a subset of games, including the first seven-card opening hand shown before any mulligan decision and what lands and spells were played each turn. Not every set has replay files on 17Lands (ECL and FRA do not).
 
+Two kinds of Sealed games are kept out of every model:
+
+- **Themed Sealed events.** Some Best-of-1 Sealed events used themed packs or pools (SOS, TDM and ECL had one). How a pool is built changes what a card does, so these games are used nowhere, and those sets have no Best-of-1 Sealed model.
+- **Arena Direct and Qualifier Play-In Sealed.** Stronger players enter these events. Adding their games to the Best-of-1 model, or fitting a separate model on them, did not improve predictions on held-out games. The app shows them as their own event in Deck Search and Format Explorer.
+
 Three terms have fixed meanings in the app:
 
 - **Pool:** all the cards you opened in your Sealed packs (excluding unlimited basic lands).
@@ -108,6 +113,7 @@ The app shows up to **5 families** the data cannot cleanly separate — #1, plus
 
 Several panels show **observed player behavior**, not estimates of what wins games.
 
+- **Cards by color pair, Sealed vs Draft and Pair specialists (Format Explorer):** These pages show how a card's games went, with player skill, play or draw and mulligans taken out. Cards with few games are pulled toward zero. The **Certainty** column allows for hundreds of cards being compared at once, and only 95% or more is marked **clear**. No model or builder uses them: a card has one value per format, not one per color pair, because values per color pair have not improved held-out predictions in any set calculated so far.
 - **Opening-hand keep and mulligan rates (Report tab):** From replay data, the Report tab lists nonland cards (at least 200 opening hands) most often kept and most often mulliganed in the initial seven-card hand, with 95% intervals — with no win rates and no labels like "mulligan-saver" or "trap," since keeping depends on all seven cards. **Worked example (SOS):** **Potioner's Trove** was kept in **94.5%** of SOS Bo1 opening hands (364 hands, third highest among nonlands) despite a **−2.2 point** model value, because a 3-mana artifact that taps for any color makes a hand *feel* keepable without winning more games. Conversely, **Practiced Offense** is worth **+2.7 points** in SOS Bo1 yet had the highest mulligan rate in SOS Bo3 (**37.7%** across 228 hands).
 - **Bo3 sideboarding (Deck search):** Swaps are ranked by how often strong players (60%+ win rate) make them, not by post-board win rate, which is confounded by game-1 results and game-3 selection after 1–1 splits. Post-board win rates appear only with game count and a 95% interval.
 - **Rebuilds (Deck search):** Rebuilds compare the model score before and after rebuilding rather than before-and-after win rates, since runs picked for a 0–2 start naturally rebound by chance.
@@ -139,9 +145,7 @@ Other tested ideas left out include per-archetype creature windows (failed on he
 
 ## 7. New sets: the provisional pick-file model
 
-When a new set releases, 17Lands often publishes Premier Draft **pick files** days before Sealed **game files**. Through 0.1.9, `sealed_lab` had to wait for a game file before calculating a set.
-
-Coming in **0.1.10**, `sealed_lab` will be able to build a **provisional model** from Premier Draft pick files whenever a set has no game files yet. It rebuilds each run's main deck and win–loss record from the pick file, fits a Draft-stage model, scales those card values to Sealed using the average transfer from recent sets, and borrows deck-shape and baseline terms from recent sets.
+When a new set releases, 17Lands often publishes Premier Draft **pick files** days before Sealed **game files**. Since 0.1.10, `sealed_lab` can build a **provisional model** from Premier Draft pick files whenever a set has no game files yet. It rebuilds each run's main deck and win–loss record from the pick file, fits a Draft-stage model, scales those card values to Sealed using the average transfer from recent sets, and borrows deck-shape and baseline terms from recent sets.
 
 Tested on the first 12 days of five sets, this clearly beats having no card values in Bo1 Sealed (card-value correlation 0.87–0.95 with the full model). Bo3 uses the same card values; there the test leaned the same way but did not confirm, so treat provisional Bo3 numbers with extra caution. Two more limits:
 
@@ -233,7 +237,7 @@ The default order is **color fit first, then value**. You can switch to plain va
 
 **Live pick is not a tested pick policy.** It is not a recommendation, and the screen says so. Nobody has shown that following its order wins more. A lower-ranked card may be the right pick for your curve, your synergies or a deliberate color choice. The pick-by-pick review in My Events uses the same yardstick, so a pick it ranks below the top card is a difference from this ranking, not a proven mistake.
 
-**One adjustment, tested on simulated drafts.** A nonbasic land's value is measured against the basic it replaces, while a spell's value is measured against the average played spell. A spell that makes your deck pushes out your weakest spell, so comparing the two raw ranks lands too high. Lands are therefore ranked lower, by half the median value of a deck's weakest spell (the full value is about −0.8 to −2.0 points in the five sets tested). In 750 simulated drafts, when this put a land first and the full adjustment did not, taking the land gave a deck 0.21 points better [+0.13, +0.30] on average. It was better in four of the five sets and worse in one, SOS. Ranking lands with no adjustment at all did not pass the test. The value shown does not change, and its tooltip says where the land is ranked.
+**One adjustment, tested on simulated drafts.** A nonbasic land's value is measured against the basic it replaces, while a spell's value is measured against the average played spell. A spell that makes your deck pushes out your weakest spell, so comparing the two raw ranks lands too high. Lands are therefore ranked lower, by half the median value of a deck's weakest spell (the full value is about −0.8 to −2.0 points in the five sets tested). In 750 simulated drafts, when this put a land first and the full adjustment did not, taking the land gave a deck 0.21 points better [+0.13, +0.29] on average. It was better in four of the five sets and worse in one, SOS. Ranking lands with no adjustment at all did not pass the test. The value shown does not change, and its tooltip says where the land is ranked.
 
 The rule was written first. The change could not lower agreement with real picks by more than 1 point in any set, and it had to cut the share of picks where the top suggestion is a land the player did not take. It passed:
 

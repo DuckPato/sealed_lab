@@ -609,6 +609,12 @@ def test_column_sets_with_changing_columns_use_their_own_state(qapp, tmp_path):
         tab._configure_tree(COLUMNS_DECKS)
         settle()
         assert widths(tab.tree)[0] == w[0]                                  # back on the Decks columns: its widths again
+        sizer = tab.tree._col_sizer
+        sizer.hdr.resizeSection(3, 36)
+        sizer._user = False
+        tab.tree.resize(300, 300)                                            # too narrow for every column:
+        sizer.refit_now()
+        assert widths(tab.tree)[3] >= sizer._measure(3) > 36                 # "Colors" stays readable (a scroll bar shows the rest)
         cmp_sizer = win.format_explorer_tab.pair_page.cmp_table._col_sizer
         assert cmp_sizer.key.startswith("format_compare_")
         assert DeckSearchTab is not None

@@ -891,7 +891,7 @@ class DeckSearchTab(QWidget):
         stretch = min(stretch, len(cols) - 1)
         sizer = getattr(self.tree, "_col_sizer", None)
         if sizer is None:
-            resizable_columns(self.tree, key, flex=stretch, sort_room=True)
+            resizable_columns(self.tree, key, flex=stretch, flex_fit_min=True, sort_room=True)      # (never narrower than its text: a scroll bar instead)
         else:
             sizer.reconfigure(key, flex=stretch)
 

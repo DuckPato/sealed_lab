@@ -9,7 +9,7 @@ The full tour of every tab, setting and number. New here? Start with the [README
 2. [Calculating a set](#2-calculating-a-set)
 3. [Deck Builder tab](#3-deck-builder-tab)
 4. [Report tab](#4-report-tab)
-5. [Format Explorer tab (Cards by color pair, Deck Search)](#5-format-explorer-tab)
+5. [Format Explorer tab (Cards by color pair, Deck Search, Sealed vs Draft, Pair specialists)](#5-format-explorer-tab)
 6. [Draft Assistant tab](#6-draft-assistant-tab)
 7. [My Events tab](#7-my-events-tab)
 8. [What the numbers mean](#8-what-the-numbers-mean)
@@ -44,6 +44,17 @@ The app follows **one data folder**. By default it is where your 17lands downloa
 | Game data for **TradSealed** | the target format |
 | Game data for **Sealed**, **PremierDraft**, **TradDraft** | priors |
 | Replay data | calibrating the mana simulator |
+| **PremierDraftCombined**, **SealedCombined** (TRK and later) | used in place of the plain Premier Draft and Sealed files, so no game counts twice |
+
+**Games that are left out:**
+
+- **Arena Direct and Qualifier Play-In Sealed:** their players and decks differ from the Sealed queue, so no model uses them. Deck
+  Search and Format Explorer show them as their own event.
+- **Themed Sealed events:** some Best of 1 Sealed events on SOS, TDM and ECL used themed packs or pools. Their games are used nowhere;
+  the Sets tab says what was left out. Those sets have Sealed Best of 3 and Draft only.
+
+**"New data set aside"** on the set panel means a newly added file could not be read. The set is calculated without it (or with the
+file's earlier version), and the app tries it again after its next update.
 
 ### Set status
 
@@ -126,6 +137,7 @@ Paste the Arena export of the whole pool (deck and sideboard).
   the set. The help "?" explains why values are fitted per format.
 - **Guessed names:** card names that are not exact are guessed and listed in a yellow box ("3 card names were guessed — please
   confirm") with the five closest names and "Remove this card". Builds use the guesses; changing one marks the result out of date.
+  **These are right** writes all the guessed names into your list.
 
 ### Watching Arena for new pools
 
@@ -261,7 +273,10 @@ your best 23 playable cards in its colors. The Deck Builder's **See in Report** 
 
 ## 5. Format Explorer tab
 
-Two pages, switched at the top: **Cards by color pair** and **Deck Search**.
+Four pages, switched at the top: **Cards by color pair**, **Deck Search**, **Sealed vs Draft** and **Pair specialists**.
+
+> Apart from Deck Search's Model score, these pages only describe 17Lands games. The model, the Deck Builder and the pick advice do not
+> use them.
 
 ### Cards by color pair
 
@@ -273,9 +288,16 @@ A picture of each card, placed by how it did in one two-color pair. It follows t
 - **Card size** shows how many games the card has. Cards with few games are pulled toward 0, so they do not land in a corner by luck.
 - A dashed amber outline marks a splash (a card outside the pair's colors).
 - **Min games** and **Off-color splashes** hide cards with too few games. The rarity buttons filter C, U, R, M.
-- Point at a card to read its numbers in the side panel; click to pin it. **Find decks with this card** opens Deck Search for that card, in decks with exactly this pair's colors.
+- Point at a card to read its numbers in the side panel; click to pin it. It stays pinned when you change the pair or format.
+- **Compare cards:** Ctrl+click up to 4. The **Comparing** table shows each card's win rate against each pair's decks, best one
+  underlined. **Clear** ends it.
+- **How specialized** says how much the card's effect differs between the pairs it fits, with the luck taken out.
+- **Deck shape** (Draft) lists what the winning decks of the pair have in common: how many creatures, removal spells, flyers and so on.
+- **Arena Direct / Qualifier Sealed** is a format of its own in the Format box when the set has those games.
+- **Find decks with this card** opens Deck Search for that card, in decks with exactly this pair's colors.
 - A format with too few games shows a note: most cards sit near 0.
-- It only describes the games. The model, the Deck Builder and the pick advice do not use it.
+- A set with pick data only gets its Draft numbers from decks rebuilt from the picks. Differences then come out about half as large;
+  a banner says so.
 
 ### Deck Search
 
@@ -287,6 +309,33 @@ Real 17Lands decks, searched by card.
 - Sorting by **Model score** uses the Deck Builder's score.
 - **Corpus insights** sums the matches by color pair; click a pair to filter to it.
 - The views at the top right are **Similar pools**, **Rebuilds** and **Bo3 sideboarding**.
+
+### Sealed vs Draft
+
+How each card's games went in Sealed next to Draft. **Best of 1** compares Sealed with Premier Draft, **Best of 3** compares
+Traditional Sealed with Traditional Draft. Skill, play or draw and mulligans are taken out.
+
+| Column | Meaning |
+|---|---|
+| **Sealed**, **Draft** | points against the same players' usual result with decks of the same colors |
+| **Difference seen** | the plain difference, luck included |
+| **Likely difference** | the difference once luck is taken into account |
+| **Certainty** | how sure the direction is, allowing for hundreds of cards being compared at once; 95% or more is marked **clear** |
+
+### Pair specialists
+
+Single-color and colorless cards that do better in some color pairs than in others.
+
+| Column | Meaning |
+|---|---|
+| **Best pair**, **In best pair** | where the card did best, and how it did there |
+| **Gap vs its other pairs (±)** | how much better than in its other pairs, with the error |
+| **Weakest pair** | where it did worst |
+| **Certainty** | as above; **Clear only** hides the rest |
+
+Pair results need many games, so Draft comes first. It has not been checked whether a pair difference seen in Draft holds in Sealed.
+
+On both pages, rest the mouse on a row to see the card with a small chart of its numbers.
 
 ---
 
@@ -337,6 +386,12 @@ a land is moved down by half the value of a typical deck's weakest spell in that
 simulated drafts this gave better decks than moving lands down by the full amount. The value shown is unchanged, and its
 tooltip gives the ranked value.
 
+**Cards missing from a pack that comes back**
+
+From pick 9 of each round you see a pack again. Live pick then lists the cards the others took from it, best first, with a count by color
+("Taken: W 2 · U 1 · …"). It hints at the colors drafted around you; it is not a pick recommendation. It needs Arena's log, and shows only
+when the pack matches what you saw 8 picks earlier.
+
 ### Colors so far
 
 Counts, colored pips, pip share, total and average value per color, and the list of your picks.
@@ -359,15 +414,17 @@ Your own Sealed and Draft events, read from Arena's log and kept in a local jour
 > Arena keeps only its last few sessions of logs, so open this tab at least every few days. If the 17Lands client runs on your
 > computer, the app also reads the event records in that client's log, which goes back about a week.
 
-- **Played on your phone?** The record still arrives: Arena sends it to your computer the next time you start it there. The
-  picks of a draft made on the phone do not.
-- **"End unknown" or "Result unknown"** means the event is over, but no log on this computer shows how it ended.
-
-- **Columns:** date, event, format, record, model score and cards.
+- **Columns:** date, event, format, record, model score and cards. Arena Direct events count as Sealed.
 - **Deck** shows the deck and the rest of the pool.
 - **Picks** shows a draft's pick-by-pick review: your pick, its value, the best card in the pack, its rank there, and color fit
   (judged the same way as Live pick).
 - **Open in Deck Builder** loads the pool.
+
+**Missing results**
+
+- **Played on your phone?** The record still arrives: Arena sends it to your computer the next time you start it there. The
+  picks of a draft made on the phone do not.
+- **"End unknown" or "Result unknown"** means the event is over, but no log on this computer shows how it ended.
 
 ---
 
@@ -378,7 +435,7 @@ Your own Sealed and Draft events, read from Arena's log and kept in a local jour
 | **Game win rate** | Estimated chance of winning a game with this deck, for an average 17lands pilot, 50/50 play/draw, against the format's typical opponents. The 80% interval comes from the bootstrap refits of the model (model uncertainty, not luck). The scale is not centred on 50%: the average real deck of the format is shown next to it ("avg real deck"). |
 | **Match win rate** (Bo3) | p²(3−2p), from the game win rate p. |
 | **Score 0–100** | Percentile of the win rate among all decks 17lands users registered for this set and format. 50 = the median 17lands deck (17lands users are stronger than average). Scores compare within one set only. |
-| **Value (pp)** | Change in game win rate from taking one copy of the card out (deck) or adding one (sideboard), holding the rest. "Above replacement" compares with the best sideboard replacement instead. |
+| **Value (pp)** | Change in game win rate from taking one copy of the card out (deck) or adding one (sideboard), holding the rest. "Above replacement" compares with the best sideboard replacement instead. The model has one value per card and format, not one per color pair; what changes with your deck is how well its mana casts the card. |
 | **P(better) / P(best)** | The share of the model's bootstrap refits (16 by default; the tooltip says "15/16 refits") in which a swap helps, or a family's deck is the best. They step in 1/16 and are coarse, not probabilities of being right. |
 | **Win-rate breakdown** | Percentage points of game win rate, applied from 50% one bar after the other. The model's log-odds are in the tooltips. |
 | **Castable on time** | From the mana simulation. |
@@ -392,6 +449,8 @@ is. Read it after every Calculate on a new set.
 
 ## 9. Layout
 
-- All panes are resizable: drag the dividers (they highlight on hover). Sizes are remembered between sessions.
-- Table columns can be dragged wider; double-click a divider to fit the contents.
+- **Panels:** drag the line with three small dots between two panels. Double-click it to go back to the default size.
+- **Table columns:** drag the border between two column names. Double-click it to fit the column to its text. Right-click the column
+  names for **Reset column widths**.
+- Sizes and widths are remembered between sessions.
 - The Sets tab shows the full path and note of the selected file in the pane below the file list.

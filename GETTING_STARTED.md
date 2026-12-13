@@ -11,17 +11,16 @@ Not installed yet? Follow **Install** in [README.md](README.md) first. Every det
 
 ---
 
-## What's new in Limited Lab
+## What's new lately
 
-If you are upgrading from **sealed_lab**, nothing is lost: your sets, models, data folder, and settings carry over as they are.
-Only the window is new, putting Sealed and Draft side by side:
+- **Format Explorer** (new tab) holds Deck Search and three new pages: **Cards by color pair**, **Sealed vs Draft** and **Pair
+  specialists**.
+- **Live pick** lists the cards the other drafters took when a pack comes back to you.
+- **My Events** finds the results of events that ended in an older Arena session, or that you finished on your phone.
+- **Panels and table columns can be resized**, and the app remembers the sizes.
 
-- **Sealed | Draft switch** at the top left of the window. The **Report** and **Deck Builder** follow it.
-- **Draft Assistant** (new tab): live pack ranking (**Live pick**), full set **Pick list**, and **Colors so far**.
-- **My Events** (new tab): a journal of your own Sealed and Draft events from Arena's log, including a pick-by-pick review for drafts.
-- **Report in Draft mode**, plus new Sealed sections (how each archetype wins, named 3-color decks, splash fixers, and printable
-  Archetype dossiers).
-- **Deck Search** quick **All / Sealed / Draft** buttons next to the event filters.
+Coming from **sealed_lab**? Nothing is lost: your sets, models, data folder and settings carry over as they are. Every change is
+listed in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -41,8 +40,8 @@ At the top left of the window sits the **Sealed | Draft** switch. The app rememb
 - **Report** switches between the Sealed sections and the Draft sections.
 - **Deck Builder** switches between Sealed formats and Draft formats (a small badge next to its title shows which mode is active).
 
-The other four tabs stay the same in both modes: **Sets** and **Deck Search** cover both formats, **Draft Assistant** is always for
-drafts, and **My Events** shows both with its own filter.
+**Format Explorer**'s card chart starts on the mode you are in, and its **Format** box changes it. The other three tabs stay the same:
+**Sets** covers both formats, **Draft Assistant** is always for drafts, and **My Events** shows both with its own filter.
 
 | Tab | What it is for |
 |---|---|
@@ -50,10 +49,15 @@ drafts, and **My Events** shows both with its own filter.
 | **Report** | Plain-language breakdown of what wins in the set, plus a table of every card. Follows Sealed \| Draft. |
 | **Deck Builder** | Paste or import a pool, get the best decks, edit them live, test opening hands, or practice in Pool trainer. Follows Sealed \| Draft. |
 | **Draft Assistant** | While you draft: **Live pick** pack ranker, full set **Pick list**, and **Colors so far**. |
-| **Deck Search** | Search real 17Lands decks by card, filter by All / Sealed / Draft, find similar pools, and inspect rebuilds. |
+| **Format Explorer** | Four pages: **Cards by color pair**, **Deck Search**, **Sealed vs Draft** and **Pair specialists**. |
 | **My Events** | Your own Sealed and Draft events from Arena's log, saved in a local journal, with a pick-by-pick draft review. |
 
-**Tip:** hover over any number in the app to see what it means and how sure the app is.
+**Tips**
+
+- Hover over any number in the app to see what it means and how sure the app is.
+- Drag the line with three small dots between two panels to resize them; double-click it to go back.
+- Drag the border between two column names to resize a table's columns; double-click it to fit the text. Right-click the column
+  names for **Reset column widths**.
 
 ---
 
@@ -112,6 +116,9 @@ only pick data is available, **Calculate** builds a **Provisional (pick data)** 
 Search (over rebuilt draft decks), and Draft pick statistics work right away with clear provisional banners. Once game files arrive,
 the next **Calculate** replaces the provisional model completely.
 
+**Themed Sealed events are left out.** Some Best of 1 Sealed events did not use normal packs (SOS, TDM and ECL had one). Their games are
+not used, and the Sets tab says so. Those sets have Sealed Best of 3 and Draft only.
+
 When 17Lands publishes fresher data later, the download panel appears at startup (or open **Data > Check for new 17lands data**).
 
 ---
@@ -149,7 +156,8 @@ Flip the top-left switch to **Draft** to see the Draft sections:
 - **Draft: colors** — how quickly drafters settle into two colors across picks 1–42.
 - **Draft: Diamond+** — cards taken noticeably earlier or later by Diamond+ drafters than by Bronze–Gold drafters.
 
-Sets with pick data only show their provisional pick statistics here too. **Cheat sheet…**, **Archetype dossier…**, and **Export…** are Sealed-only and are hidden in Draft mode.
+Sets with pick data only show their provisional pick statistics here too. **Cheat sheet…**, **Archetype dossier…**, and **Export…**
+are Sealed-only and are hidden in Draft mode.
 
 ![Report tab in Draft mode showing value vs pick position and early-vs-late pick drift](guide_images/14_report_draft.png)
 
@@ -167,7 +175,8 @@ watching the numbers update.
 
 **3.1 Load your pool.** Export your pool from Arena and paste it into the box, or click **Import from Arena log**. Turn on
 **Watch Arena for new Sealed pools** to pull in new Sealed pools automatically while Arena runs. The app detects the set from card
-names and flags any misread name in yellow. Pick **Bo1** or **Bo3**, then click **Build best decks**.
+names and lists guessed names in a yellow box: click **These are right**, or choose another name. Pick **Bo1** or **Bo3**, then
+click **Build best decks**.
 
 ![Deck Builder in Sealed mode with a pasted pool, set detected, and Bo3 selected](guide_images/06_builder_pool.png)
 
@@ -234,6 +243,11 @@ check **Pick list** to see what wheels.
 
 ![Draft Assistant Live pick sub-tab ranking a pasted 8-card pack with 5 picks so far](guide_images/15_draft_live_pick.png)
 
+- **When a pack comes back (pick 9 and later):** Live pick also lists the cards the other drafters took from it, best first, and counts
+  them by color. It is a hint of which colors are being drafted around you, not advice. It needs Arena's log.
+
+![Live pick at pick 9, listing the seven cards taken from the pack since pick 1 above the ranking](guide_images/22_draft_wheel.png)
+
 - **Colors so far:** summarizes the cards you have picked so far — counts, colored pips, pip share, total and average value per
   color, and the list of your picks.
 
@@ -247,23 +261,54 @@ check **Pick list** to see what wheels.
 
 ---
 
-## 5. Deck Search tab — real 17Lands decks
+## 5. Format Explorer tab — cards and real decks
 
-**What it is for:** browsing real 17Lands decks to see how specific cards, color pairs, or splashes are actually built and played.
+**What it is for:** looking at the 17Lands games themselves: how a card did in each color pair, how it did in Sealed next to Draft,
+and the real decks that played it.
 
-**Typical use:** type a card name, narrow by **All / Sealed / Draft** or date/rank/colors, click a winning run to inspect its deck,
-and copy it to Arena or send it to the Deck Builder.
+**Typical use:** find a card on the chart, click it to read its numbers, then press **Find decks with this card**.
 
-- Use the **All / Sealed / Draft** buttons next to the event checkboxes to focus on Sealed, Draft, or both at once.
-- Open **Advanced search** to filter by colors (exact or including), splash, land count, pilot rank and skill, trophy runs,
-  excluded cards, or cards drafted and left in the sideboard.
-- Sort by **Model score** to rank decks by the same model score the Deck Builder uses (precomputed for ready-made sets).
-- **Corpus insights** summarizes the matching decks by color pair — click any pair pill to filter to it. When replay data is
-  present, cast counts show how often the searched card was actually cast and its average first cast turn.
-- Switch views at the top right for **Similar pools** (real Sealed pools close to yours), **Rebuilds** (mid-event deck changes),
+The four buttons at the top switch pages. These pages describe the games; the model, the Deck Builder and the pick advice do not use
+them.
+
+### Cards by color pair
+
+Choose a color pair. Each card is drawn where its results put it:
+
+- **Higher** means better than the pair's average card. **Further right** means better in this pair than in its other pairs.
+- **Four zones:** good everywhere, pair specialist, best here but below average, better elsewhere.
+- **Click** a card to pin it and read its numbers. **Ctrl+click** up to 4 cards to compare them in every pair.
+
+![Cards by color pair: the White-Red chart with its four zones, two cards being compared and one pinned](guide_images/19_explorer_pairs.png)
+
+### Deck Search
+
+Type a card name, narrow by **All / Sealed / Draft**, date, rank or colors, and click a run to see its deck. Copy it to Arena or send
+it to the Deck Builder.
+
+- **Advanced search** filters by colors (exact or including), splash, land count, pilot rank and skill, trophy runs, excluded cards,
+  or cards left in the sideboard.
+- Sort by **Model score** to rank decks by the score the Deck Builder uses (already computed for ready-made sets).
+- **Corpus insights** sums up the matching decks by color pair; click a pair to filter to it. With replay data, it also shows how
+  often the card was cast and on which turn.
+- The views at the top right are **Similar pools** (real Sealed pools close to yours), **Rebuilds** (decks changed during an event)
   and **Bo3 sideboarding**.
 
 ![Deck Search showing All / Sealed / Draft buttons, Corpus insights, matching decks, and the selected deck](guide_images/11_deck_search.png)
+
+### Sealed vs Draft
+
+For each card: its results in Sealed, its results in Draft, and the **likely difference** once luck is taken into account. **Clear**
+means 95% certain or more. Rest the mouse on a row to see the card with a small chart.
+
+![Sealed vs Draft table with the hover card of one card showing both values and their error bars](guide_images/20_explorer_sealed_vs_draft.png)
+
+### Pair specialists
+
+Single-color and colorless cards that do better in some color pairs than in others: the best pair, the gap over the other pairs, the
+weakest pair and the certainty. Pair results need many games, so Draft finds more of them than Sealed.
+
+![Pair specialists table with the hover card of one card showing a line per color pair](guide_images/21_explorer_pair_specialists.png)
 
 ---
 
@@ -276,10 +321,12 @@ draft review.
 (**Open in Deck Builder**), and open **Picks** on any draft to review your choices.
 
 - Use **Show** (**All / Sealed / Draft**) to filter your event list.
-- **Your local journal:** Arena keeps only **2 sessions** of logs before overwriting them. Each time Limited Lab reads the log, it
-  saves your events (cards, event names, records, and draft picks) in its own journal so they stay available later. Open the app
-  while you play or right after, and press **Refresh from Arena log** — events from older sessions that were never read cannot be
-  recovered once Arena rotates its log.
+- **Your local journal:** Arena deletes its logs after a few days. Each time Limited Lab reads them, it saves your events (cards,
+  event names, records, and draft picks) in its own journal so they stay available later. Open this tab at least every few days. If
+  the 17Lands client runs on your computer, its log is read too and goes back about a week.
+- **Played on your phone?** The result arrives the next time you start Arena on this computer. The picks of a draft made on the
+  phone do not.
+- **"End unknown" or "Result unknown"** means the event is over, but no log on this computer shows how it ended.
 - **Pick review (`Picks`):** for a draft, lists every pick with the card you took, its value, the highest-value card in that pack,
   your pick's rank in the pack, and its color fit with your earlier picks.
 
@@ -289,28 +336,29 @@ draft review.
 
 > ### Arena's Detailed Logs (needed for Live pick, My Events, and Arena import)
 >
-> Three features read MTG Arena's log file (`Player.log`): **Live pick**, **My Events**, and **Import from Arena log** in the Deck
-> Builder.
+> Three features read MTG Arena's log files (`Player.log` and the older sessions Arena keeps):
+> **Live pick**, **My Events**, and **Import from Arena log** in the Deck Builder.
 >
 > 1. In MTG Arena, open **Options > Account**.
 > 2. Tick **Detailed Logs (Plugin Support)**.
 > 3. **Restart Arena** so it starts writing detailed logs.
 >
-> Keep in mind: **Arena keeps only 2 sessions of logs.** Open Limited Lab during or right after playing so **My Events** can save
-> your events and draft picks into its journal before Arena rotates the log. Card names for brand-new sets are read from Arena's
-> local card database on your computer, even offline.
+> Keep in mind: **Arena keeps its logs for a few days only.** Open **My Events** every few days so it can save your events and draft
+> picks in its journal before Arena deletes them. The logs are read on your computer; your events and picks are sent nowhere. Card
+> names for brand-new sets are read from Arena's local card database on your computer, even offline.
 
 ---
 
 > ### What the numbers mean
 >
 > - **Card value (points / pp):** how many percentage points of game win rate a copy adds compared with an average card, for an
->   average player (for example, `+1.5 pp` means roughly 1.5 percentage points higher game win rate per copy).
+>   average player (for example, `+1.5 pp` means roughly 1.5 percentage points higher game win rate per copy). Each card has one
+>   value per format, not one per color pair; **Format Explorer** shows how it did in each pair.
 > - **Intervals (95% CI or 80% range):** how sure the estimate is. Narrow intervals mean plenty of data; wide intervals mean more
 >   uncertainty. If an interval crosses zero, the difference is not clear.
 > - **Descriptive, not causal:** Report sections — color pair win rates, splash fixers, opening hands, color commitment, and
->   Diamond+ picking — describe what happened in 17Lands games and drafts. They do not prove cause and effect, and the Deck Builder
->   does not use those descriptive tables.
+>   Diamond+ picking — and the Format Explorer pages describe what happened in 17Lands games and drafts. They do not prove cause and
+>   effect, and the Deck Builder does not use those descriptive tables.
 > - **Live pick and Pick review are not a tested pick policy:** both rank cards by plain model card value plus color fit with your
 >   earlier picks. Nobody has shown that blindly following the top row drafts better decks — a lower-ranked pick can easily be the
 >   right call for curve, colors, or synergy.
