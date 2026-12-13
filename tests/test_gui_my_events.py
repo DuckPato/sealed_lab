@@ -109,7 +109,7 @@ def test_pick_review_table(tab):
     assert [tab.picks_table.horizontalHeaderItem(c).text() for c in range(6)] == PICK_COLUMNS
     assert tab.picks_label.isHidden() and not tab.picks_table.isHidden()
     assert tab.picks_values_label.text() == "Values from: Sealed Bo1 (no draft model)"
-    assert "not a validated pick policy" in tab.picks_note_label.text()
+    assert "tested in simulated drafts only" in tab.picks_note_label.text()
     cells = [[tab.picks_table.item(r, c).text() for c in range(6)] for r in range(42)]
     assert cells[0][0] == "P1p1" and cells[41][0] == "P3p14"
     assert any("known" in c[4] for c in cells) and any(" of " in c[4] and "known" not in c[4] for c in cells)

@@ -280,12 +280,12 @@ def main() -> None:
     until(app, lambda: da.set_combo.count() >= 1, 30, "draft assistant sets")
     lp = da.live_panel
     da.tabs.setCurrentWidget(lp)
-    # Pick 5 invented TST cards already drafted (3 White + 2 Blue) so color fit is active, and paste an 8-card pack
+    # Pick 4 invented TST cards already drafted (3 White + 1 Blue) so color fit is active, and paste an 8-card pack
     nonlands = [d["name"] for d in fake_api._CARDS.values() if not d["is_land"]]
     w_cards = [d["name"] for d in fake_api._CARDS.values() if not d["is_land"] and d["colors"] == "W"]
     u_cards = [d["name"] for d in fake_api._CARDS.values() if not d["is_land"] and d["colors"] == "U"]
     other_cards = [d["name"] for d in fake_api._CARDS.values() if not d["is_land"] and d["colors"] not in ("W", "U")]
-    picked_sample = w_cards[:3] + u_cards[:2]
+    picked_sample = w_cards[:3] + u_cards[:1]
     pack_sample = w_cards[3:5] + u_cards[2:4] + other_cards[:4]
     if len(pack_sample) < 6:
         pack_sample = nonlands[:8]

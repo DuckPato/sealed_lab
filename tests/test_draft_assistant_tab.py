@@ -88,7 +88,7 @@ def test_subtabs_newest_first_order_and_honesty_note(qapp, tmp_path, monkeypatch
         assert live_items == ["SOS", "TST", "AAA", "ECL"]
 
         # 3. Live pick keeps the honesty note and hides duplicate embedded set/fmt selectors
-        assert "not a validated" in tab.live_panel.disclaimer_label.text().lower()
+        assert "a guide, not a rule" in tab.live_panel.disclaimer_label.text().lower()
         assert not tab.live_panel._set_box.isVisibleTo(tab.live_panel)
         assert not tab.live_panel._fmt_box.isVisibleTo(tab.live_panel)
 

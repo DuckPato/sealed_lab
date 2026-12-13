@@ -1,7 +1,7 @@
 """The "Draft Assistant" tab for Limited Lab: Live pick, Pick list, and Colors so far.
 
 Combines three draft tools under one shared set picker (newest first) and Bo1 / Bo3 switch:
-  1. Live pick     — embedded `LivePickPanel` (plain card value + color fit, not a validated pick policy).
+  1. Live pick     — embedded `LivePickPanel` (card value minus a color penalty, or one of the two older orders).
   2. Pick list     — shared `PickListPanel` from `draft_tab.py` (value, ATA, TWS by band, wheel %, flags).
   3. Colors so far — live color-fit breakdown of the user's picks so far (card counts, colored pips,
                      and plain model card values per color in the selected format).
@@ -123,8 +123,8 @@ class ColorsSoFarPanel(QWidget):
 
         self.note_label = muted(
             QLabel(
-                "Shows plain model card values and color counts for your current picks only "
-                "(not a validated pick-order policy)."
+                "Shows card values and color counts for your current picks only. Your top colors are the ones Live pick ranks "
+                "the pack with."
             )
         )
         self.note_label.setWordWrap(True)
@@ -271,8 +271,8 @@ class ColorsSoFarPanel(QWidget):
             )
         else:
             self.note_label.setText(
-                "Shows plain model card values and color counts for your current picks only "
-                "(not a validated pick-order policy)."
+                "Shows card values and color counts for your current picks only. Your top colors are the ones Live pick ranks "
+                "the pack with."
             )
 
         counts = pool.get("counts") or {}

@@ -282,7 +282,7 @@ def test_pick_review_bo1_and_bo3_with_color_fit_progression(tmp_path, monkeypatc
     assert rev_bo1[0]["picked_value_pp"] == pytest.approx(2.97, abs=0.02)
     assert rev_bo1[0]["best_value_pp"] == pytest.approx(3.96, abs=0.02)
     assert rev_bo1[0]["color_fit"] == "On-color"
-    assert "not a validated pick policy" in rev_bo1[0]["note"].lower()
+    assert "tested in simulated drafts only" in rev_bo1[0]["note"].lower()
 
     # Pick 4: after 2 W + 1 U picks, top_colors_before is W/U -> Red Dragon is Off-color, rank 1
     assert set(rev_bo1[3]["top_colors_before"]) == {"W", "U"}

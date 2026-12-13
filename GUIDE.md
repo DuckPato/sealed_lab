@@ -343,7 +343,7 @@ On both pages, rest the mouse on a row to see the card with a small chart of its
 
 Choose the set and **Format** at the top; the three sub-tabs share that choice.
 
-> Live pick is plain card value plus color fit, not a tested pick policy.
+> Live pick is a guide, not a rule: it knows card values and your colors, not your curve or synergies.
 
 ### Live pick
 
@@ -360,6 +360,7 @@ Choose the set and **Format** at the top; the three sub-tabs share that choice.
 | Card, Color, MV, Rarity | the card |
 | **Value (pp)** and **95% CI** | the model's card value and its interval |
 | **Color fit** | how the card fits your picks so far (below) |
+| **Score** | what the default order ranks by; hover it to see how it adds up |
 | **Data** | low-data cards are marked; hover for the exposure |
 
 **Color fit**
@@ -372,19 +373,31 @@ Choose the set and **Format** at the top; the three sub-tabs share that choice.
 | **Colorless / Land** | a colorless spell or colorless utility land; fits any colors |
 
 - Fit is read from the cost you actually pay: hybrid, Phyrexian and "prepare" cards included.
-- Every card is On-color until you have 3 colored picks.
+- Your top colors are the two where your picks have the most card value. (In the two older orders: the most mana symbols.)
+- Until your picks show two colors, a card is judged in the best color pair still open to you. (In the two older orders: every card is
+  On-color until you have 3 colored picks.)
 - Basic lands are never suggested.
 
 **Order**
 
-- **Color fit first, then value** (default) or **Plain value (color fit tiebreak)**. Your choice is remembered.
+| Order | How it ranks |
+|---|---|
+| **Value minus color penalty** (default) | the **Score**: the value, less a penalty for cards that do not fit your colors |
+| **Color fit first, then value** | every card in your colors before every other card |
+| **Plain value (color fit tiebreak)** | your colors only break ties |
+
+- **The penalty grows with your picks.** It starts at 0 and is full after 14 picks: 4 points for an off-color card, 2 for a partly
+  matching one. Early on the best card usually wins; later, an off-color card must be much better to come first.
+- In simulated drafts the default built slightly better decks than **Color fit first**. The decks were scored by the model, not by real
+  games.
+- Your choice is remembered.
 
 **How lands are ranked**
 
 A nonbasic land's value is measured against the basic it replaces; a spell's against the average played spell. So for ranking,
 a land is moved down by half the value of a typical deck's weakest spell in that set and format (about 0.4 to 1 pp). In
-simulated drafts this gave better decks than moving lands down by the full amount. The value shown is unchanged, and its
-tooltip gives the ranked value.
+simulated drafts this gave better decks than moving lands down by the full amount. The value shown is unchanged; hover the
+**Score** (or the value) to see the adjustment.
 
 **Cards missing from a pack that comes back**
 
@@ -416,8 +429,8 @@ Your own Sealed and Draft events, read from Arena's log and kept in a local jour
 
 - **Columns:** date, event, format, record, model score and cards. Arena Direct events count as Sealed.
 - **Deck** shows the deck and the rest of the pool.
-- **Picks** shows a draft's pick-by-pick review: your pick, its value, the best card in the pack, its rank there, and color fit
-  (judged the same way as Live pick).
+- **Picks** shows a draft's pick-by-pick review: your pick, its value, the card Live pick's default order puts first, your card's rank
+  in that order, and its color fit. A grey row is a pick that scored 2 points or more below the first card.
 - **Open in Deck Builder** loads the pool.
 
 **Missing results**

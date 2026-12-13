@@ -65,18 +65,18 @@ def cmd_pools(a) -> None:
 _W: dict = {}
 
 
-def _winit(halves: str, sc: str) -> None:
+def _winit(halves: str, sc: str, fmt: str = "bo1") -> None:
     from sealed_lab import live_pick as lp
     from sealed_lab.model.artifact import SetModel
 
     for h in ("A", "B"):
         chk._setup(_home(halves, sc, h))
         m = SetModel.load(sc)
-        _, rows, prov, aids = lp._load_model_rows(sc, "bo1")
-        _W[h] = dict(model=m, rows=rows, prov=prov, aids=aids, shift=lp.land_rank_shift_pp(sc, "bo1"))
+        _, rows, prov, aids = lp._load_model_rows(sc, fmt)
+        _W[h] = dict(model=m, rows=rows, prov=prov, aids=aids, shift=lp.land_rank_shift_pp(sc, fmt))
     chk._setup(_home(halves, sc, "A"))         # corpus, caches: identical copies in both homes
     m = _W["A"]["model"]
-    _W.update(sc=sc, names=chk._name_map(m),
+    _W.update(sc=sc, fmt=fmt, names=chk._name_map(m),
               is_land={int(r["card_id"]): bool(r["is_land"]) for r in m.cards.select("card_id", "is_land").iter_rows(named=True)})
 
 
@@ -84,7 +84,7 @@ def _build(h: str, pool: dict[int, int]):
     from sealed_lab.deck import builder
 
     try:
-        return builder.build(_W[h]["model"], pool, "bo1", n_decks=1, families=False, n_jobs=1).decks[0]
+        return builder.build(_W[h]["model"], pool, _W.get("fmt", "bo1"), n_decks=1, families=False, n_jobs=1).decks[0]
     except ValueError:
         return None
 

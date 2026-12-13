@@ -15,7 +15,8 @@ Not installed yet? Follow **Install** in [README.md](README.md) first. Every det
 
 - **Format Explorer** (new tab) holds Deck Search and three new pages: **Cards by color pair**, **Sealed vs Draft** and **Pair
   specialists**.
-- **Live pick** lists the cards the other drafters took when a pack comes back to you.
+- **Live pick** has a new default order that weighs a card's value against your colors. It also lists the cards the other drafters took
+  when a pack comes back to you.
 - **My Events** finds the results of events that ended in an older Arena session, or that you finished on your phone.
 - **Panels and table columns can be resized**, and the app remembers the sizes.
 
@@ -236,12 +237,12 @@ check **Pick list** to see what wheels.
 
 - **Live pick:** click **Read Arena log** or tick **Auto-watch Player.log** to follow your live Arena draft automatically (needs
   Detailed Logs on). You can also open **Paste pack / test manually** to paste a pack and optional picks without Arena running.
-  **Order** sets how the pack is sorted: **Color fit first, then value** (the default) or **Plain value (color fit tiebreak)**.
-  The app remembers your choice. Nonbasic lands are ranked a little lower than the value shown, because that value is
-  measured against a basic land and not against a spell. A clearly good land can still rank first; hover a land's value to see
-  where it is ranked.
+  The pack is ordered by **Score**: the card's value, less a penalty when it does not fit your colors. The penalty grows over your
+  first 14 picks, so early on the best card usually wins, and later an off-color card must be much better to come first. Hover a
+  score to see how it adds up. Nonbasic lands are also ranked a little lower, because their value is measured against a basic land.
+  **Order** offers two more ways to sort the pack; the app remembers your choice.
 
-![Draft Assistant Live pick sub-tab ranking a pasted 8-card pack with 5 picks so far](guide_images/15_draft_live_pick.png)
+![Draft Assistant Live pick sub-tab ranking a pasted 8-card pack with 4 picks so far](guide_images/15_draft_live_pick.png)
 
 - **When a pack comes back (pick 9 and later):** Live pick also lists the cards the other drafters took from it, best first, and counts
   them by color. It is a hint of which colors are being drafted around you, not advice. It needs Arena's log.
@@ -359,9 +360,9 @@ draft review.
 > - **Descriptive, not causal:** Report sections — color pair win rates, splash fixers, opening hands, color commitment, and
 >   Diamond+ picking — and the Format Explorer pages describe what happened in 17Lands games and drafts. They do not prove cause and
 >   effect, and the Deck Builder does not use those descriptive tables.
-> - **Live pick and Pick review are not a tested pick policy:** both rank cards by plain model card value plus color fit with your
->   earlier picks. Nobody has shown that blindly following the top row drafts better decks — a lower-ranked pick can easily be the
->   right call for curve, colors, or synergy.
+> - **Live pick and Pick review are a guide, not a rule:** both rank cards by value minus a color penalty. That order built slightly
+>   better decks in simulated drafts, scored by the model; it was not tested in real games. A lower-ranked pick can easily be the right
+>   call for curve or synergy.
 
 ---
 

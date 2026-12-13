@@ -3,11 +3,13 @@
 Reads the current active draft pack and already-picked cards from Arena's `Player.log`
 (human Premier/Traditional draft `Draft.Notify` + `EventPlayerDraftMakePick` /
 `Draft.MakeHumanDraftPick`, and Quick/Bot draft `DraftPack` / `DraftStatus`), and
-ranks the pack purely by plain model card value (`beta_<fmt> * 24.75`) and transparent
-color fit with your picks so far.
+ranks the pack by model card value (`beta_<fmt> * 24.75`) and color fit with your picks so far.
 
-Honesty constraint: this module does NOT apply any unvalidated mispricing override or
-learned pick-order policy. Every ranked payload includes `DISCLAIMER`.
+The default order, "color_penalty", takes a penalty off the value of a card that does not fit your colors; the penalty grows over
+the first picks. It passed docs/soft_color/RULE.md (simulated drafts, decks scored by the model).
+
+Honesty constraint: this module applies no other mispricing override and no learned pick-order policy. Every ranked payload
+includes `DISCLAIMER`.
 """
 from __future__ import annotations
 
@@ -33,6 +35,11 @@ log = logging.getLogger(__name__)
 
 PP_SCALE = 24.75
 LOW_DATA_EXPOSURE = 2000.0
+SORT_DEFAULT = "color_penalty"
+SORTS = ("color_penalty", "color_fit", "value")
+PENALTY_PP = 4.0            # off-color penalty once it is full grown (a partly fitting card: half); passed docs/soft_color/RULE.md (arm P4_N14_quality)
+PENALTY_FULL_PICKS = 14     # picks made when it is full grown; it grows evenly from 0
+PENALTY_SHARE = {3: 0.0, 2: 0.5, 1: 1.0}       # by fit score: on-color or colorless, partial, off-color
 LAND_SHIFT_SCALE = 0.5      # share of `land_rank_shift_pp` that lands are ranked lower by; passed docs/land_rank_sim/RULE.md (arm H)
 COLORS = "WUBRG"
 COLOR_NAMES = {"W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green"}
@@ -41,14 +48,14 @@ MIN_COMPLETED_POOL = 40
 COMPLETE_DRAFT_PICKS = 42
 
 DISCLAIMER = (
-    "Ranked by plain model card value and color fit with your picks so far. "
-    "This is not a validated pick-order policy."
+    "The default order built slightly better decks in simulated drafts. It was not tested in real games "
+    "and does not see your curve or synergies."
 )
 PICK_REVIEW_NOTE = (
-    "Compares each pick against plain model card value plus color fit with earlier picks, "
-    "not a validated pick policy — a lower-ranked pick may be a deliberate color, curve, or synergy choice."
+    "Compares each pick with Live pick's default order (card value minus a color penalty), tested in simulated drafts only. "
+    "A lower-ranked pick may be a deliberate color, curve, or synergy choice."
 )
-UI_SHORT_NOTE = "Plain card value + color fit only — not a validated draft recommendation rule."
+UI_SHORT_NOTE = "Ranked by card value and color fit — a guide, not a rule."
 
 DRAFT_EVENT_RE = re.compile(r"draft", re.IGNORECASE)
 _EXTRA_NOT_SETS = {"bot", "two", "pick", "pod", "pvp", "mtga", "hum"}
@@ -1615,6 +1622,57 @@ def classify_color_fit(row: dict[str, Any], pool_summary: dict[str, Any]) -> tup
     return "Off-color", 1, detail
 
 
+# ---------------------------------------------------------------- the "color_penalty" order (docs/soft_color)
+def value_top_colors(picked_rows: list[dict[str, Any]], floor_pp: float) -> list[str]:
+    """The (up to) two colors where the picks so far hold the most value above `floor_pp`, the weakest spell of a typical deck.
+
+    A card of several colors is split evenly; lands and colorless cards do not count. Ties: more cards, then WUBRG order."""
+    worth = dict.fromkeys(COLORS, 0.0)
+    n = dict.fromkeys(COLORS, 0)
+    for r in picked_rows:
+        cols = [c for c in COLORS if c in str(r.get("colors") or "")]
+        if r.get("is_land") or not cols:
+            continue
+        beta = r.get("beta")
+        v = float(beta) * PP_SCALE if (beta is not None and math.isfinite(float(beta))) else floor_pp
+        for c in cols:
+            n[c] += 1
+            worth[c] += max(0.0, v - floor_pp) / len(cols)
+    have = [c for c in COLORS if n[c]]
+    return sorted(have, key=lambda c: (-worth[c], -n[c], COLORS.index(c)))[:2]
+
+
+def color_penalty_pp(fit_score: int, n_made: int) -> float:
+    """Points taken off a card's value for its color fit after `n_made` picks."""
+    return PENALTY_PP * min(1.0, n_made / PENALTY_FULL_PICKS) * PENALTY_SHARE[fit_score]
+
+
+def _by_value_summary(summary: dict[str, Any], top: list[str]) -> dict[str, Any]:
+    """`summary` with the two colors read from card value instead of mana symbols."""
+    top = sorted(top, key=COLORS.index)
+    if len(top) == 2:
+        label = f"Top colors by value: {COLOR_NAMES[top[0]]} / {COLOR_NAMES[top[1]]} ({''.join(top)})"
+    elif top:
+        label = f"First color: {COLOR_NAMES[top[0]]} — the second is still open"
+    else:
+        label = f"No colors yet ({summary['n_picked']} pick{'s' if summary['n_picked'] != 1 else ''}) — every color is open"
+    return dict(summary, top_colors=list(top), pool_open=len(top) < 2, label=label, by_value=True)
+
+
+def fit_in_pool(row: dict[str, Any], summary: dict[str, Any]) -> tuple[str, int, str]:
+    """`classify_color_fit`, except that a "color_penalty" pool with fewer than two colors reads the card in the best pair still open."""
+    if not summary.get("by_value") or not summary["pool_open"]:
+        return classify_color_fit(row, summary)
+    top = set(summary["top_colors"])
+    pairs = [[a, b] for i, a in enumerate(COLORS) for b in COLORS[i + 1:] if top <= {a, b}]
+    label, score, detail = max((classify_color_fit(row, dict(pool_open=False, top_colors=p)) for p in pairs), key=lambda f: f[1])
+    if label == "On-color":
+        detail = "Fits a color pair that is still open to you"
+    elif label != "Colorless / Land":
+        detail = "Needs a third color in every pair that is still open to you"
+    return label, score, detail
+
+
 def _format_ci(lo: float | None, hi: float | None) -> str:
     if lo is None or hi is None:
         return "—"
@@ -1632,15 +1690,18 @@ def rank_pack_from_rows(
     provisional: bool = False,
     arena_ids: dict[int, str] | None = None,
     land_shift_pp: float = 0.0,
+    floor_pp: float = 0.0,
 ) -> dict[str, Any]:
     """Pure, testable pack ranker over a list of per-card dicts (used by both the real model loader and `fake_api`).
 
+    `sort`: "color_penalty" (value minus a color penalty that grows with the picks made; `floor_pp`, the weakest spell of a typical
+    deck, is used to find your two colors), "color_fit" (color groups first, then value) or "value".
     `land_shift_pp` (<= 0) is added to a nonbasic land's value for sorting only: a land's value is measured against the basic
     it replaces, a spell's against the average played spell (see `land_rank_shift_pp`)."""
     import polars as pl
 
     sc = set_code.upper()
-    sort_mode = sort if sort in ("value", "color_fit") else "value"
+    sort_mode = sort if sort in SORTS else "value"
     by_id: dict[int, dict[str, Any]] = {int(r["card_id"]): r for r in card_rows}
     idx_df = pl.DataFrame(
         {
@@ -1681,6 +1742,10 @@ def rank_pack_from_rows(
             picked_rows.append(r)
 
     pool_summary = summarize_picked_colors(picked_rows)
+    n_made = len(picked_cards or [])
+    if sort_mode == "color_penalty":
+        pool_summary = _by_value_summary(pool_summary, value_top_colors(picked_rows, float(floor_pp or 0.0)))
+    exact: dict[int, float] = {}                # index in `ranked` -> unrounded value
 
     ranked: list[dict[str, Any]] = []
     unmatched: list[str] = []
@@ -1729,7 +1794,9 @@ def rank_pack_from_rows(
         ci_lo = (val_pp - 1.96 * se_pp) if (val_pp is not None and se_pp is not None) else None
         ci_hi = (val_pp + 1.96 * se_pp) if (val_pp is not None and se_pp is not None) else None
         low_data = bool(expo < LOW_DATA_EXPOSURE)
-        fit_label, fit_score, fit_detail = classify_color_fit(row, pool_summary)
+        fit_label, fit_score, fit_detail = fit_in_pool(row, pool_summary)
+        if val_pp is not None:
+            exact[len(ranked)] = val_pp
         ranked.append(
             {
                 "rank": 0,
@@ -1755,8 +1822,24 @@ def rank_pack_from_rows(
         )
 
     shift = min(0.0, float(land_shift_pp or 0.0))
-    for c in ranked:
-        if c.get("is_land") and c["value_pp"] is not None and shift < 0:
+    scores: dict[int, float] = {}               # id(card) -> unrounded score of the "color_penalty" order
+    for i, c in enumerate(ranked):
+        if sort_mode == "color_penalty" and i in exact:
+            down = shift if c["is_land"] else 0.0
+            pen = color_penalty_pp(int(c["fit_score"]), n_made)
+            scores[id(c)] = exact[i] + down - pen
+            c["rank_value_pp"] = round(scores[id(c)], 2)
+            c["penalty_pp"] = round(pen, 2)
+            parts = [f"Value {exact[i]:+.2f}"]
+            if pen > 0:
+                parts.append(f"{c['color_fit'].lower()} after {n_made} pick{'s' if n_made != 1 else ''} {-pen:+.2f}")
+            if down < 0:
+                parts.append(f"land {down:+.2f}")
+            c["rank_note"] = ", ".join(parts) + f" = score {c['rank_value_pp']:+.2f}."
+            if down < 0:
+                c["rank_note"] += (" A land's value is measured against the basic it replaces, a spell's against the average "
+                                   "played spell, so lands are ranked lower than their value.")
+        elif c.get("is_land") and c["value_pp"] is not None and shift < 0:
             c["rank_value_pp"] = round(float(c["value_pp"]) + shift, 2)
             c["rank_note"] = (f"Ranked as {c['rank_value_pp']:+.2f} pp: a land's value is measured against the basic it "
                               f"replaces, a spell's against the average played spell. A spell that makes your deck pushes "
@@ -1766,6 +1849,8 @@ def rank_pack_from_rows(
         known = 1 if (c["known"] and c["value_pp"] is not None) else 0
         val = float(c.get("rank_value_pp", c["value_pp"])) if c["value_pp"] is not None else -1e9
         fit = int(c["fit_score"])
+        if sort_mode == "color_penalty":
+            return (-known, -scores.get(id(c), -1e9), -fit, c["name"])
         if sort_mode == "color_fit":
             return (-known, -fit, -val, c["name"])
         return (-known, -val, -fit, c["name"])
@@ -1893,12 +1978,12 @@ def rank_pack(
     fmt: str = "bo1",
     sort: str = "value",
 ) -> dict[str, Any]:
-    """Rank a draft pack by plain model card value (`beta_<fmt> * 24.75`) and color fit with `picked_cards`.
+    """Rank a draft pack by model card value (`beta_<fmt> * 24.75`) and color fit with `picked_cards`, in one of the `SORTS`.
 
-    Reads `model/cards.parquet` and `model/meta.json` read-only. Never modifies the model or applies any
-    unvalidated pick-order policy.
+    Reads `model/cards.parquet` and `model/meta.json` read-only. Never modifies the model.
     """
     sc, rows, is_prov, arena_ids = _load_model_rows(set_code, fmt)
+    floor = land_rank_shift_pp(sc, fmt)
     return rank_pack_from_rows(
         sc,
         rows,
@@ -1908,7 +1993,8 @@ def rank_pack(
         sort=sort,
         provisional=is_prov,
         arena_ids=arena_ids,
-        land_shift_pp=LAND_SHIFT_SCALE * land_rank_shift_pp(sc, fmt),     # docs/land_rank_sim/RULE.md
+        land_shift_pp=LAND_SHIFT_SCALE * floor,     # docs/land_rank_sim/RULE.md
+        floor_pp=floor,
     )
 
 
@@ -1920,12 +2006,15 @@ def pick_review_from_rows(
     *,
     provisional: bool = False,
     arena_ids: dict[int, str] | None = None,
+    land_shift_pp: float = 0.0,
+    floor_pp: float = 0.0,
 ) -> list[dict[str, Any]]:
-    """Pure, testable pick-by-pick review against plain model card value and color fit with prior picks.
+    """Pure, testable pick-by-pick review against Live pick's default order, given the picks made before each pick.
 
-    Compares each pick's plain value against the highest-value card in that pack and records the
-    color-fit label from `rank_pack_from_rows` given the picks made before it. Not a validated pick policy.
+    `best_card` is the card that order puts first, `rank_in_pack` the picked card's place in it and `value_diff_pp` the gap between
+    their scores (value minus color penalty; lands adjusted). `picked_value_pp` and `best_value_pp` are the plain values.
     """
+    order = dict(fmt=fmt, sort=SORT_DEFAULT, provisional=provisional, land_shift_pp=land_shift_pp, floor_pp=floor_pp)
     sc = set_code.upper()
     aid_map = dict(arena_ids or {})
     picked_so_far: list[str | int] = []
@@ -1947,10 +2036,8 @@ def pick_review_from_rows(
                 card_rows,
                 eval_items,
                 picked_so_far,
-                fmt=fmt,
-                sort="value",
-                provisional=provisional,
                 arena_ids=aid_map,
+                **order,
             )
             if eval_items
             else {
@@ -1963,11 +2050,13 @@ def pick_review_from_rows(
 
         best_card: str | None = None
         best_val: float | None = None
+        best_score: float | None = None
         if has_pack:
             for c in ranked_cards:
                 if c.get("known") and c.get("value_pp") is not None:
                     best_card = str(c["name"])
                     best_val = float(c["value_pp"])
+                    best_score = float(c["rank_value_pp"])
                     break
 
         picked_card_info: dict[str, Any] | None = None
@@ -1978,10 +2067,8 @@ def pick_review_from_rows(
                 card_rows,
                 [picked_item],
                 picked_so_far,
-                fmt=fmt,
-                sort="value",
-                provisional=provisional,
                 arena_ids=aid_map,
+                **order,
             )
             p_single = (single.get("cards") or [None])[0]
             if p_single is None and single.get("only_basics_left"):
@@ -1997,7 +2084,7 @@ def pick_review_from_rows(
                 else:
                     bname = _clean_card_query(str(picked_item)) or str(picked_item)
                 basic_prod = next((v for k, v in config.BASICS.items() if k.casefold() == bname.casefold()), "")
-                bfit, bscore, bdetail = classify_color_fit(
+                bfit, bscore, bdetail = fit_in_pool(
                     {"name": bname, "is_land": True, "is_basic": True, "produces": basic_prod},
                     pool_before,
                 )
@@ -2037,8 +2124,8 @@ def pick_review_from_rows(
             else None
         )
         value_diff = (
-            round(picked_val - best_val, 2)
-            if (picked_val is not None and best_val is not None)
+            round(float(picked_card_info["rank_value_pp"]) - best_score, 2)
+            if (picked_val is not None and best_score is not None)
             else None
         )
 
@@ -2104,15 +2191,14 @@ def _known_ids(rows: list[dict[str, Any]], arena_ids: dict[int, str], picks: lis
 
 
 def pick_review(set_code: str, fmt: str, picks: list[dict[str, Any]], names: dict[int, str] | None = None) -> list[dict[str, Any]]:
-    """Review a draft's pick history (`picks` from `draft_picks`) for Bo1 or Bo3 against plain card value and color fit.
+    """Review a draft's pick history (`picks` from `draft_picks`) for Bo1 or Bo3 against Live pick's default order.
 
     `fmt` may be "dbo1" / "dbo3": the draft model's values when the set's model has that format, else the Sealed twin's (bo1 / bo3);
     every row says which in `values_from` ("Draft Bo1", "Sealed Bo1 (no draft model)").  `names` ({grpId: name}) is merged into the
     Arena id -> name map (the journal knows names the id cache does not).  Each row also has `n_known` / `n_unknown`: the cards of its
     pack with / without a model value.  The model and the known-card lookup are built once per call.
 
-    Reads `model/cards.parquet` and `model/meta.json` read-only. Keeps the honesty note: compares against
-    plain card value plus color fit only, not a validated pick policy.
+    Reads `model/cards.parquet` and `model/meta.json` read-only. Keeps the honesty note (`PICK_REVIEW_NOTE`).
     """
     if fmt not in ("bo1", "bo3", "dbo1", "dbo3"):
         raise ValueError(f"format must be 'bo1', 'bo3', 'dbo1' or 'dbo3', got {fmt!r}")
@@ -2129,7 +2215,8 @@ def pick_review(set_code: str, fmt: str, picks: list[dict[str, Any]], names: dic
     aid = dict(arena_ids)
     aid.update({int(k): str(v) for k, v in (names or {}).items() if v})
     known = _known_ids(rows, aid, picks)
-    out = pick_review_from_rows(sc, used, picks, rows, provisional=is_prov, arena_ids=aid)
+    floor = land_rank_shift_pp(sc, used)
+    out = pick_review_from_rows(sc, used, picks, rows, provisional=is_prov, arena_ids=aid, land_shift_pp=LAND_SHIFT_SCALE * floor, floor_pp=floor)
     for row, e in zip(out, picks):
         pack = list(e.get("pack_cards") or [])
         row["n_known"] = sum(1 for c in pack if known.get(c))

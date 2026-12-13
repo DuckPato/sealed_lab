@@ -2668,7 +2668,7 @@ def my_event_review(key: str) -> dict:
             picked = known[min(len(known) - 1, 2 if k % 4 == 0 else 0)]
             picks.append(dict(pack=p, pick=k, pack_cards=pack, picked=picked, time=f"2026-11-05T20:{p:02d}:{k:02d}"))
     names = {7000 + p * 20 + k: f"Unreleased Card {p}{k}" for p in (1, 2, 3) for k in range(1, 15)}
-    rev = live_pick.pick_review_from_rows("TST", "bo1", picks, rows, arena_ids=names)
+    rev = live_pick.pick_review_from_rows("TST", "bo1", picks, rows, arena_ids=names, floor_pp=-1.5)
     has_draft = "dbo1" in ((_models.get("TST") or {}).get("formats") or [])        # as the real pick_review: the draft values when the model has them
     from_label = "Draft Bo1" if has_draft else "Sealed Bo1 (no draft model)"
     known_ids = set(info)
@@ -3805,4 +3805,5 @@ def rank_draft_pack(
         sort=sort,
         provisional=bool(m.get("provisional")),
         arena_ids=arena_ids,
+        floor_pp=-1.5,
     )

@@ -5,7 +5,7 @@ pasted pack) and displays plain model card value (pp), 95% CI, rarity, mana valu
 color, transparent color-fit badge relative to picks so far, and low-data indicators.
 
 Honesty constraint: always shows a prominent note that this is plain card value +
-color fit only, not a validated draft recommendation policy.
+color fit: a guide, tested in simulated drafts only.
 """
 from __future__ import annotations
 
@@ -64,7 +64,18 @@ MISSING_TOOLTIP = (
     "Cards the other drafters took from this pack since you last saw it (an 8-player pod: the pack you see at "
     "pick N came back from pick N\u22128). A hint of which colors the others are taking; not a pick recommendation."
 )
-TABLE_COLUMNS = ["#", "Card", "Color", "MV", "Rarity", "Value (pp)", "95% CI", "Color fit", "Data"]
+TABLE_COLUMNS = ["#", "Card", "Color", "MV", "Rarity", "Value (pp)", "95% CI", "Color fit", "Score", "Data"]
+SCORE_COL = TABLE_COLUMNS.index("Score")         # shown in the "color_penalty" order only
+SCORE_TIP = (
+    f"What the pack is ordered by: the card's value minus a color penalty. The penalty grows with your picks: after "
+    f"{live_pick.PENALTY_FULL_PICKS} picks an off-color card loses {live_pick.PENALTY_PP:g} points and a partly matching one "
+    f"{live_pick.PENALTY_PP / 2:g}. Lands are also ranked a little lower. Hover a score to see how it adds up."
+)
+ORDER_TIP = (
+    "Value minus color penalty: the default. A much better off-color card can still come first.\n"
+    "Color fit first: every card in your colors comes before every other card.\n"
+    "Plain value: ignores your colors, except for ties."
+)
 
 
 class PickedColorBar(QFrame):
@@ -254,15 +265,19 @@ class LivePickPanel(QWidget):
         rbl.setSpacing(4)
         rbl.addWidget(QLabel("Order:"))
         self.sort_combo = QComboBox()
-        self.sort_combo.addItem("Plain value (color fit tiebreak)", "value")
+        self.sort_combo.addItem("Value minus color penalty", "color_penalty")
         self.sort_combo.addItem("Color fit first, then value", "color_fit")
-        # Default "Color fit first": in "Plain value" the top suggestion after pack 1 was off-color in about half the picks,
-        # and players' picks agree with it less often (pre-release audit 2026-11-29, finding 5). The choice is remembered.
-        i = self.sort_combo.findData(str(new_settings().value("livepick/sort", "color_fit")))
-        self.sort_combo.setCurrentIndex(i if i >= 0 else self.sort_combo.findData("color_fit"))
+        self.sort_combo.addItem("Plain value (color fit tiebreak)", "value")
+        self.sort_combo.setToolTip(ORDER_TIP)
+        # Default "Value minus color penalty" (docs/soft_color). The choice is remembered in "livepick/order"; of the older
+        # "livepick/sort" only "value" was ever a choice against the default, so a stored "color_fit" gets the new default.
+        st = new_settings()
+        old = "value" if str(st.value("livepick/sort", "")) == "value" else live_pick.SORT_DEFAULT
+        i = self.sort_combo.findData(str(st.value("livepick/order", old)))
+        self.sort_combo.setCurrentIndex(i if i >= 0 else self.sort_combo.findData(live_pick.SORT_DEFAULT))
         self.sort_combo.currentIndexChanged.connect(self._on_option_changed)
         self.sort_combo.currentIndexChanged.connect(
-            lambda *_: new_settings().setValue("livepick/sort", self.sort_mode()))
+            lambda *_: new_settings().setValue("livepick/order", self.sort_mode()))
         rbl.addWidget(self.sort_combo)
         ctrl.addWidget(sort_box)
 
@@ -324,7 +339,9 @@ class LivePickPanel(QWidget):
         self.table = make_table(TABLE_COLUMNS)
         self.table.setMouseTracking(True)
         self.table.viewport().setMouseTracking(True)
-        resizable_columns(self.table, "live_pick_pack", flex=1)
+        self.table.horizontalHeaderItem(SCORE_COL).setToolTip(SCORE_TIP)
+        resizable_columns(self.table, "live_pick_score", flex=1)
+        self._show_score(self.sort_mode() == "color_penalty")
         self.table.cellEntered.connect(self._on_row_hovered)
         self.table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._on_row_hovered(r, 0))
         split.addWidget(self.table)
@@ -387,7 +404,7 @@ class LivePickPanel(QWidget):
         return "bo3" if self.fmt_bo3.isChecked() else "bo1"
 
     def sort_mode(self) -> str:
-        return str(self.sort_combo.currentData() or "color_fit")
+        return str(self.sort_combo.currentData() or live_pick.SORT_DEFAULT)
 
     def selected_set(self) -> str | None:
         if self._embedded and self._external_set is not None:
@@ -712,6 +729,7 @@ class LivePickPanel(QWidget):
             self.statusMessage.emit("Only basic lands left")
         self.warn_box.set_lines(warns)
 
+        self._show_score(self.last_result.get("sort") == "color_penalty")
         self._populate_table(cards)
         if missing_res and self._active_source == "arena":
             self._populate_missing(missing_res, missing_info[0], missing_info[1])
@@ -732,6 +750,12 @@ class LivePickPanel(QWidget):
         if self._rank_key is None or self._running_rank_key != self._rank_key or self._pending_rank is not None:
             return  # ignore errors from superseded or cancelled rank jobs
         self.errorOccurred.emit(short_error(tb), tb)
+
+    def _show_score(self, on: bool) -> None:
+        """The Score column belongs to the "color_penalty" order; each of the two column sets keeps its own widths."""
+        if self.table.isColumnHidden(SCORE_COL) == on:
+            self.table.setColumnHidden(SCORE_COL, not on)
+            self.table._col_sizer.reconfigure("live_pick_score" if on else "live_pick_pack")
 
     @bulk_fill('table')
     def _populate_table(self, cards: list[dict[str, Any]]) -> None:
@@ -780,6 +804,12 @@ class LivePickPanel(QWidget):
             elif fit_label == "Off-color":
                 fit_it.setForeground(QBrush(QColor(145, 150, 158)))
 
+            sc_v = c.get("rank_value_pp")
+            score_it = QTableWidgetItem("—" if sc_v is None else f"{sc_v:+.2f}")
+            score_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            if c.get("rank_note"):
+                score_it.setToolTip(str(c["rank_note"]))
+
             low = bool(c.get("low_data"))
             expo = float(c.get("exposure") or 0.0)
             data_it = QTableWidgetItem("⚠ Low data" if low else "")
@@ -789,7 +819,7 @@ class LivePickPanel(QWidget):
             else:
                 data_it.setToolTip(f"Exposure: {expo:,.0f}")
 
-            for col_idx, it in enumerate((rank_it, name_it, col_it, mv_it, rar_it, val_it, ci_it, fit_it, data_it)):
+            for col_idx, it in enumerate((rank_it, name_it, col_it, mv_it, rar_it, val_it, ci_it, fit_it, score_it, data_it)):
                 self.table.setItem(r, col_idx, it)
 
     def _natural_missing_h(self) -> int:
@@ -907,6 +937,8 @@ class LivePickPanel(QWidget):
         parts = [f"<b>{escape(name)}</b>", escape(vtxt), f"Color fit: {escape(str(card.get('color_fit') or ''))}"]
         if card.get("color_fit_detail"):
             parts.append(escape(str(card["color_fit_detail"])))
+        if card.get("penalty_pp") is not None and card.get("rank_value_pp") is not None:
+            parts.append(f"Score: {card['rank_value_pp']:+.2f}")
         if card.get("low_data"):
             parts.append("⚠ Low data (&lt; 2,000 exposure)")
         self.preview.show_card(sc, name, "<br>".join(parts))

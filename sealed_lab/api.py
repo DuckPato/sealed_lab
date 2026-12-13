@@ -1323,10 +1323,7 @@ def rank_draft_pack(
     fmt: str = "bo1",
     sort: str = "value",
 ) -> dict:
-    """Rank a draft pack purely by plain model card value (`beta_<fmt> * 24.75`) and color fit with `picked`.
-
-    No unvalidated mispricing override or learned pick-order policy is applied.
-    """
+    """Rank a draft pack by model card value (`beta_<fmt> * 24.75`) and color fit with `picked` (`sort`: one of `live_pick.SORTS`)."""
     from sealed_lab import live_pick
 
     _guard(set_code)

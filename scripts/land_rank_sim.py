@@ -64,7 +64,7 @@ def _rank(s: str, pack: list[str], taken: list[str], scale: float = 1.0) -> list
     from sealed_lab import live_pick as lp
 
     S = das._W[s]
-    r = lp.rank_pack_from_rows(das._W["sc"], S["rows"], pack, taken, fmt="bo1", sort="color_fit", provisional=S["prov"],
+    r = lp.rank_pack_from_rows(das._W["sc"], S["rows"], pack, taken, fmt=das._W["fmt"], sort="color_fit", provisional=S["prov"],
                                arena_ids=S["aids"], land_shift_pp=S["shift"] * scale)
     return r.get("cards") or []
 
@@ -95,7 +95,7 @@ def _score(s: str, o: str, arm: list[str]):
     if deck is None:
         return None
     dd = das._deck_dict(deck)
-    return dd, das._W[s]["model"].evaluate(dd, "bo1").game_wr, das._W[o]["model"].evaluate(dd, "bo1").game_wr
+    return dd, das._W[s]["model"].evaluate(dd, das._W["fmt"]).game_wr, das._W[o]["model"].evaluate(dd, das._W["fmt"]).game_wr
 
 
 def _one(job: dict) -> dict:
@@ -136,7 +136,7 @@ def cmd_run(a) -> None:
         done = {json.loads(x)["draft"] for x in rp.read_text(encoding="utf-8").splitlines() if x.strip()}
     jobs = [j for j in pools["drafts"] if j["draft"] not in done][: a.limit or None]
     t0 = time.time()
-    with open(rp, "a", encoding="utf-8") as fo, cf.ProcessPoolExecutor(a.jobs, initializer=das._winit, initargs=(a.halves, sc)) as ex:
+    with open(rp, "a", encoding="utf-8") as fo, cf.ProcessPoolExecutor(a.jobs, initializer=das._winit, initargs=(a.halves, sc, a.fmt)) as ex:
         for n, res in enumerate(ex.map(_one, jobs), start=1):
             n_dis = sum("land" in r for r in res["rows"])
             if a.timing:       # no outcome numbers in timing runs
@@ -228,6 +228,7 @@ def main() -> None:
             s.add_argument("--jobs", type=int, default=8)
             s.add_argument("--limit", type=int, default=0)
             s.add_argument("--timing", action="store_true")
+            s.add_argument("--fmt", default="bo1")
     s = sub.add_parser("report")
     s.add_argument("out")
     a = ap.parse_args()

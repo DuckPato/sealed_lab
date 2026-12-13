@@ -388,7 +388,8 @@ class _DummyLiveApi:
         }
 
 
-def test_item8_live_pick_panel_stale_state_sort_and_format_clamping():
+def test_item8_live_pick_panel_stale_state_sort_and_format_clamping(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEALED_LAB_SETTINGS", str(tmp_path / "s.ini"))          # no order remembered by another test
     _app()
     api = _DummyLiveApi()
     panel = LivePickPanel(api, embedded=True)
@@ -433,7 +434,7 @@ def test_item8_live_pick_panel_stale_state_sort_and_format_clamping():
     assert api.rank_calls[-1][:2] == ("PRV", "bo1")
 
     # 3) Changing sort order must rank against detected set (PRV), NOT header set (HDR)
-    assert api.rank_calls[-1][:3] == ("PRV", "bo1", "color_fit")      # the default order
+    assert api.rank_calls[-1][:3] == ("PRV", "bo1", "color_penalty")      # the default order
     panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("value"))
     panel.rank_task.wait(5000)
     QApplication.processEvents()

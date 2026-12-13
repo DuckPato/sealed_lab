@@ -261,7 +261,7 @@ def test_rank_pack_plain_value_color_fit_low_data_and_provisional(home):
 
     res = live_pick.rank_pack("SOS", pack, picked, fmt="bo1", sort="value")
     assert res["set_code"] == "SOS" and res["fmt"] == "bo1" and res["provisional"] is True
-    assert "not a validated pick-order policy" in res["disclaimer"]
+    assert "not tested in real games" in res["disclaimer"]
     assert res["pool_summary"]["top_colors"] == ["W", "U"] and res["pool_summary"]["pool_open"] is False
 
     # Default view ("value"): ordered strictly by plain beta * 24.75 descending
@@ -361,8 +361,8 @@ def test_live_pick_panel_gui_offscreen():
     panel.show()
 
     # Honest framing note is visible and auto-watch is off by default (no spinning timers)
-    assert "not a validated draft recommendation rule" in panel.disclaimer_label.text()
-    assert "not a validated pick-order policy" in panel.disclaimer_detail.text()
+    assert "a guide, not a rule" in panel.disclaimer_label.text()
+    assert "not tested in real games" in panel.disclaimer_detail.text()
     assert panel.auto_watch_cb.isChecked() is False
     assert panel.watch_timer.isActive() is False
 
@@ -373,7 +373,7 @@ def test_live_pick_panel_gui_offscreen():
     assert panel.table.rowCount() == 12
     assert "WU" in panel.color_bar.summary_label.text()
     # Low-data marker appears for at least one card
-    data_col = [panel.table.item(r, 8).text() for r in range(panel.table.rowCount())]
+    data_col = [panel.table.item(r, 9).text() for r in range(panel.table.rowCount())]
     assert any("Low data" in t for t in data_col)
 
     # 2) Toggle Bo1 -> Bo3 re-ranks cleanly
@@ -419,7 +419,7 @@ def test_live_pick_panel_gui_offscreen():
         workers._closing = False
 
 
-def test_live_pick_sort_defaults_to_color_fit_and_is_remembered():
+def test_live_pick_sort_default_and_remembered_choice():
     """Pre-release audit 2026-11-29, finding 5: "Plain value" put an off-color card on top in about half the picks after
     pack 1, so "Color fit first" is the default; a drafter's own choice is kept for the next start."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -436,7 +436,7 @@ def test_live_pick_sort_defaults_to_color_fit_and_is_remembered():
     try:
         QApplication.instance() or QApplication([])
         p1 = LivePickPanel(fake_api)
-        assert p1.sort_mode() == "color_fit"
+        assert p1.sort_mode() == "color_penalty"
         p1.sort_combo.setCurrentIndex(p1.sort_combo.findData("value"))
         p2 = LivePickPanel(fake_api)
         assert p2.sort_mode() == "value"

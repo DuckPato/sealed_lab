@@ -5,6 +5,14 @@ What each release changed, newest first. The app offers a new release at start a
 
 ## 0.2.13 (not released yet)
 
+- **Live pick has a new default order, "Value minus color penalty".** Each card gets a score: its value, less a penalty when it does
+  not fit your colors. The penalty starts at 0 and is full after 14 picks (4 points for an off-color card, 2 for a partly matching
+  one), so a much better off-color card can still come first. A new Score column shows it; hover a score to see how it adds up.
+  - Your colors are now the two where your picks have the most card value, not the most mana symbols.
+  - In 1,000 simulated drafts on the five newest sets, its decks were 0.18 points better on average than those of "Color fit first"
+    (range +0.12 to +0.24), and better in four of the five (slightly worse in FRA, within chance). The decks were scored by the model, not by real games.
+  - "Color fit first" and "Plain value" are still in the Order box. If you had chosen "Plain value", it stays chosen.
+  - My Events' pick review now compares your picks with this order.
 - **Table columns you can resize:** drag the border between two column names on any table. The widths are remembered when you close
   the app. Double-click a border to fit the column to its text; right-click the column names for "Reset column widths".
 - **Fixed: finished events shown as "In progress" on My Events.** The app read only Arena's last two sessions, so an event that

@@ -38,6 +38,9 @@ EMPTY_DETAILED_OFF = ("Arena is not writing detailed logs, so events cannot be r
 EMPTY_NO_EVENTS = "No Sealed or Draft events yet. Play or open one in Arena, then press Refresh."
 PICK_COLUMNS = ["Pick", "Picked", "Value (pp)", "Best in pack", "Rank in pack", "Color fit"]
 MISS_PP = 2.0                                          # a pick this far (pp) below the pack's best is marked
+PICK_TIPS = {3: "The card Live pick's default order puts first for your picks so far: value minus color penalty",
+             4: "Where your card stood in that order",
+             5: "How the card fitted the colors of your earlier picks"}
 PICKS_LOADING = "Loading the pick-by-pick review..."
 CLOSED_TIP = ("This event is over: Arena no longer lists it. Its last matches are in no log on this computer, so the final result is "
               "not known.")
@@ -175,6 +178,8 @@ class MyEventsTab(QWidget):
         self.picks_label.setWordWrap(True)
         self.picks_table = QTableWidget(0, len(PICK_COLUMNS))
         self.picks_table.setHorizontalHeaderLabels(PICK_COLUMNS)
+        for c, tip in PICK_TIPS.items():
+            self.picks_table.horizontalHeaderItem(c).setToolTip(tip)
         self.picks_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.picks_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.picks_table.verticalHeader().setVisible(False)
@@ -492,7 +497,7 @@ class MyEventsTab(QWidget):
                     it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if missed(row):
                     it.setForeground(muted_brush)
-                    it.setToolTip(f"{abs(row['value_diff_pp']):.1f} pp below the best card of the pack")
+                    it.setToolTip(f"{abs(row['value_diff_pp']):.1f} points below the best card of the pack (color penalty included)")
                 elif c == 5 and row.get("color_fit_detail"):
                     it.setToolTip(str(row["color_fit_detail"]))
                 t.setItem(r, c, it)
