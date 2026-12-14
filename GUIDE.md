@@ -353,15 +353,31 @@ Choose the set and **Format** at the top; the three sub-tabs share that choice.
 - **Auto-watch Player.log** re-reads it whenever Arena writes. Both need Arena's Detailed Logs.
 - **Paste pack / test manually** ranks a pasted pack, with optional picks so far.
 
-**Columns**
+**The pack in pictures**
 
-| Column | Meaning |
+The cards are shown as pictures, most recommended first; the number on each is its place. **Picture size** makes them larger or
+smaller, and the size is remembered. Click a card to see it full size. Under each card:
+
+| Line | Meaning |
 |---|---|
-| Card, Color, MV, Rarity | the card |
-| **Value (pp)** and **95% CI** | the model's card value and its interval |
-| **Color fit** | how the card fits your picks so far (below) |
-| **Score** | what the default order ranks by; hover it to see how it adds up |
-| **Data** | low-data cards are marked; hover for the exposure |
+| **All 57.2%** | its win rate when drawn, over all decks. Green or red: 1.5 points or more above or below the average card |
+| **WR 55.7%** | the same in decks of your two colors. Until you have two, or when it was not played there: in the colors it was drawn most |
+| **Score** | what the default order ranks by (in the other orders: the card's **Value**) |
+| **On-color** ... | how the card fits your picks so far (below) |
+
+A ⚠ means few games: fewer than 500 draws for a win rate, or 2,000 card-games for a value.
+
+**One card in detail**
+
+Rest the mouse on a card. The panel at the right shows its value, how its score adds up, and its **win rate by deck colors**:
+
+- The blue dot is the card's win rate when drawn, the grey dot the win rate of all decks of those colors.
+- The number under each bar is how often it was drawn. Your own colors are in bold. **RG+** is a Red-Green deck with a splash.
+- **Best of 1** uses Premier Draft games, **Best of 3** Traditional Draft games.
+- 17lands.com shows more games than its public files hold, so its numbers differ a little.
+
+A win rate is not the card's value: it is also higher for cards that better players or stronger decks play. The model takes that out
+for the **Value**, and does not use these win rates.
 
 **Color fit**
 
@@ -385,6 +401,7 @@ Choose the set and **Format** at the top; the three sub-tabs share that choice.
 | **Value minus color penalty** (default) | the **Score**: the value, less a penalty for cards that do not fit your colors |
 | **Color fit first, then value** | every card in your colors before every other card |
 | **Plain value (color fit tiebreak)** | your colors only break ties |
+| **Win rate when drawn** | the win rate over all decks, without your colors; cards with few games are pulled toward the average. Not tested |
 
 - **The penalty grows with your picks.** It starts at 0 and is full after 14 picks: 4 points for an off-color card, 2 for a partly
   matching one. Early on the best card usually wins; later, an off-color card must be much better to come first.
@@ -396,14 +413,14 @@ Choose the set and **Format** at the top; the three sub-tabs share that choice.
 
 A nonbasic land's value is measured against the basic it replaces; a spell's against the average played spell. So for ranking,
 a land is moved down by half the value of a typical deck's weakest spell in that set and format (about 0.4 to 1 pp). In
-simulated drafts this gave better decks than moving lands down by the full amount. The value shown is unchanged; hover the
-**Score** (or the value) to see the adjustment.
+simulated drafts this gave better decks than moving lands down by the full amount. The value shown is unchanged; rest the mouse on
+the card to see the adjustment.
 
 **Cards missing from a pack that comes back**
 
-From pick 9 of each round you see a pack again. Live pick then lists the cards the others took from it, best first, with a count by color
-("Taken: W 2 · U 1 · …"). It hints at the colors drafted around you; it is not a pick recommendation. It needs Arena's log, and shows only
-when the pack matches what you saw 8 picks earlier.
+From pick 9 of each round you see a pack again. Live pick then shows pictures of the cards the others took from it, best first, with a
+count by color ("Taken: W 2 · U 1 · …"). They have their own **Picture size**. It hints at the colors drafted around you; it is not a
+pick recommendation. It needs Arena's log, and shows only when the pack matches what you saw 8 picks earlier.
 
 ### Colors so far
 

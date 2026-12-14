@@ -1330,6 +1330,15 @@ def rank_draft_pack(
     return live_pick.rank_pack(set_code.upper(), list(pack), list(picked or []), fmt=fmt, sort=sort)
 
 
+def card_winrates(set_code: str, fmt: str = "bo1", refresh: bool = False) -> dict:
+    """Plain 17Lands-style win rates per card, overall and by deck colors, in the draft queue of `fmt` (see `card_winrates`).  Purely
+    descriptive: the model and the default pick order do not use them.  `available=False` with a `reason` without game data."""
+    from sealed_lab import card_winrates as CW
+
+    _guard(set_code)
+    return CW.card_winrates(set_code.upper(), fmt, refresh=refresh)
+
+
 def replay_summary(set_code: str, progress: Progress | None = None, cancel: threading.Event | None = None,
                    n_jobs: int | None = None, refresh: bool = False) -> dict:
     """Replay (turn-by-turn) analysis of a set as a JSON-able dict: mana simulator versus real play, tempo / curving out,

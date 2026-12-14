@@ -251,7 +251,7 @@ def test_empty_states_are_clean_single_muted_lines(qapp, tmp_path, monkeypatch):
         _wait_until(lambda: not tab.live_panel.log_task.running and tab.live_panel.draft_state is not None)
         assert tab.live_panel.draft_state["available"] is False
         assert "not found" in tab.live_panel.pack_header.text().lower()
-        assert tab.live_panel.table.rowCount() == 0
+        assert not tab.live_panel.grid.tiles
 
         # State C: unmodelled set named by Arena log (XYZ not in statuses)
         live_pick.reset_tail_cache()
@@ -264,7 +264,7 @@ def test_empty_states_are_clean_single_muted_lines(qapp, tmp_path, monkeypatch):
         tab.live_panel._log_path = str(unmod_log)
         tab.live_panel.read_arena_log(quiet=True)
         _wait_until(lambda: not tab.live_panel.log_task.running and (tab.live_panel.draft_state or {}).get("set_code") == "XYZ")
-        assert tab.live_panel.table.rowCount() == 0
+        assert not tab.live_panel.grid.tiles
         assert any("no model" in ln.lower() for ln in tab.live_panel.warn_box.lines)
 
         # State D: provisional set (pick data with provisional flag shows clean banner + table, no crash)

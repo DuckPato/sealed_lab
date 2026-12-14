@@ -1,20 +1,21 @@
 """Live draft pick helper UI (`LivePickPanel` + `LivePickHelperDialog`).
 
 Reads the current active draft pack from MTG Arena's `Player.log` (or ranks a manually
-pasted pack) and displays plain model card value (pp), 95% CI, rarity, mana value,
-color, transparent color-fit badge relative to picks so far, and low-data indicators.
+pasted pack) and shows its cards as pictures, most recommended first.  Under each card: its
+win rate when drawn (all decks, and decks of your colors), its score and its color fit.  The
+card under the mouse has its details and its win rate by deck colors in the panel at the right.
 
 Honesty constraint: always shows a prominent note that this is plain card value +
 color fit: a guide, tested in simulated drafts only.
 """
 from __future__ import annotations
 
+import logging
 from html import escape
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -22,23 +23,22 @@ from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
-    QTableWidgetItem,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
+from sealed_lab import card_winrates as CW
 from sealed_lab import live_pick
 from sealed_lab.deck import arenalog
 
+from .card_grid import CardGrid, WinrateChart, winrate_lines
 from .deckbuilder import ImageStore
-from .widgets import resizable_columns
 from .widgets import (
-    bulk_fill,
     MTG_COLORS,
     CardPreview,
     Collapsible,
@@ -46,36 +46,38 @@ from .widgets import (
     ElidedLabel,
     FlowLayout,
     WarningBox,
-    make_table,
     muted,
     new_settings,
     primary_button,
     remember_splitter,
-    semantic,
     Splitter,
     short_error,
     sized_font,
 )
 from .workers import TaskController
 
+log = logging.getLogger(__name__)
+
 WATCH_POLL_MS = 5000
-MISSING_COLUMNS = ["Card", "Color", "Rarity", "Value (pp)"]
 MISSING_TOOLTIP = (
     "Cards the other drafters took from this pack since you last saw it (an 8-player pod: the pack you see at "
     "pick N came back from pick N\u22128). A hint of which colors the others are taking; not a pick recommendation."
 )
-TABLE_COLUMNS = ["#", "Card", "Color", "MV", "Rarity", "Value (pp)", "95% CI", "Color fit", "Score", "Data"]
-SCORE_COL = TABLE_COLUMNS.index("Score")         # shown in the "color_penalty" order only
-SCORE_TIP = (
-    f"What the pack is ordered by: the card's value minus a color penalty. The penalty grows with your picks: after "
-    f"{live_pick.PENALTY_FULL_PICKS} picks an off-color card loses {live_pick.PENALTY_PP:g} points and a partly matching one "
-    f"{live_pick.PENALTY_PP / 2:g}. Lands are also ranked a little lower. Hover a score to see how it adds up."
-)
 ORDER_TIP = (
-    "Value minus color penalty: the default. A much better off-color card can still come first.\n"
+    f"Value minus color penalty: the default. The penalty grows with your picks: after {live_pick.PENALTY_FULL_PICKS} picks an off-color "
+    f"card loses {live_pick.PENALTY_PP:g} points and a partly matching one {live_pick.PENALTY_PP / 2:g}, so a much better off-color card "
+    "can still come first.\n"
     "Color fit first: every card in your colors comes before every other card.\n"
-    "Plain value: ignores your colors, except for ties."
+    "Plain value: ignores your colors, except for ties.\n"
+    "Win rate when drawn: 17Lands' win rate over all decks. It ignores your colors, and it is higher for cards that better players or "
+    "stronger decks play. Cards with few games are pulled toward the average. This order was not tested."
 )
+WINRATE_ORDER = "winrate"
+WINRATE_NOTE = ("Ordered by 17Lands win rate, without your colors.",
+                "This order was not tested. Better players and stronger decks raise a card's win rate too.")
+LOW_DATA = "\u26a0 Low data (< 2,000 card-games): its value is pulled toward average."
+PREVIEW_MIN_SIDE = 430                       # a lower details panel leaves the picture out: the chart needs the room, and the pack shows the card
+FIT_TONE = {"On-color": "good", "Colorless / Land": "accent", "Partial / Splash": "warn", "Off-color": "muted"}
 
 
 class PickedColorBar(QFrame):
@@ -168,6 +170,8 @@ class LivePickPanel(QWidget):
         self._rank_key: tuple[Any, ...] | None = None
         self._running_rank_key: tuple[Any, ...] | None = None
         self._pending_rank: tuple[str, list[str | int], list[str | int]] | None = None
+        self._winrates: dict[str, Any] = {}                      # the `card_winrates` payload of the pack shown
+        self._shown: dict[str, Any] | None = None                # the card in the details panel
 
         self.log_task = TaskController(self)
         self.log_task.result.connect(self._on_log_result)
@@ -268,6 +272,7 @@ class LivePickPanel(QWidget):
         self.sort_combo.addItem("Value minus color penalty", "color_penalty")
         self.sort_combo.addItem("Color fit first, then value", "color_fit")
         self.sort_combo.addItem("Plain value (color fit tiebreak)", "value")
+        self.sort_combo.addItem("Win rate when drawn", WINRATE_ORDER)
         self.sort_combo.setToolTip(ORDER_TIP)
         # Default "Value minus color penalty" (docs/soft_color). The choice is remembered in "livepick/order"; of the older
         # "livepick/sort" only "value" was ever a choice against the default, so a stored "color_fit" gets the new default.
@@ -276,6 +281,8 @@ class LivePickPanel(QWidget):
         i = self.sort_combo.findData(str(st.value("livepick/order", old)))
         self.sort_combo.setCurrentIndex(i if i >= 0 else self.sort_combo.findData(live_pick.SORT_DEFAULT))
         self.sort_combo.currentIndexChanged.connect(self._on_option_changed)
+        self.sort_combo.currentIndexChanged.connect(lambda *_: self._show_order_note())
+        self._show_order_note()
         self.sort_combo.currentIndexChanged.connect(
             lambda *_: new_settings().setValue("livepick/order", self.sort_mode()))
         rbl.addWidget(self.sort_combo)
@@ -287,7 +294,14 @@ class LivePickPanel(QWidget):
         self.pack_header = QLabel("Click 'Read Arena log' to load your current draft pack, or paste a pack below.")
         self.pack_header.setFont(sized_font(self.font(), 1, bold=True))
         self.pack_header.setWordWrap(True)
-        root.addWidget(self.pack_header)
+        store = ImageStore.for_api(self.api)
+        self.grid = CardGrid(store, "livepick/card_w", 130)
+        self.grid.hovered.connect(self._on_card_hovered)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        head.addWidget(self.pack_header, 1)
+        head.addWidget(self.grid.size_control())
+        root.addLayout(head)
 
         self.prov_banner = QLabel(
             "Provisional model (17Lands pick data only — no game results yet): values are rougher than a full model."
@@ -313,45 +327,34 @@ class LivePickPanel(QWidget):
         self.missing_header.setFont(sized_font(self.font(), 0, bold=True))
         self.missing_header.setWordWrap(True)
         self.missing_header.setToolTip(MISSING_TOOLTIP)
-        mbl.addWidget(self.missing_header)
+        self.missing_grid = CardGrid(store, "livepick/missing_w", 90)
+        self.missing_grid.hovered.connect(self._on_missing_hovered)
+        self.missing_grid.slider.valueChanged.connect(self._on_missing_size)
+        mhead = QHBoxLayout()
+        mhead.setSpacing(10)
+        mhead.addWidget(self.missing_header, 1)
+        mhead.addWidget(self.missing_grid.size_control())
+        mbl.addLayout(mhead)
         self.missing_colors_label = muted(QLabel(""))
         mbl.addWidget(self.missing_colors_label)
-        self.missing_table = make_table(MISSING_COLUMNS)
-        self.missing_table.setMouseTracking(True)
-        self.missing_table.viewport().setMouseTracking(True)
-        resizable_columns(self.missing_table, "live_pick_missing", flex=0)
-        self.missing_table.cellEntered.connect(self._on_missing_hovered)
-        self.missing_table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._on_missing_hovered(r, 0))
-        mbl.addWidget(self.missing_table)
+        mbl.addWidget(self.missing_grid, 1)
         self.missing_box.setVisible(False)
         self.missing_box.setMinimumHeight(self.missing_box.minimumSizeHint().height())
-        # the missing-cards box above, the pack area (table | card) below: a handle between them while the box is shown
+        # the missing-cards box above, the pack area (pictures | details) below: a handle between them while the box is shown
         self.vsplit = Splitter(Qt.Orientation.Vertical)
         self.vsplit.setChildrenCollapsible(False)
         self.vsplit.addWidget(self.missing_box)
         root.addWidget(self.vsplit, 1)
 
-        # Main splitter: ranked pack table + card preview
+        # Main splitter: the pack's pictures + the details of one card
         split = Splitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
         self.split = split
-
-        self.table = make_table(TABLE_COLUMNS)
-        self.table.setMouseTracking(True)
-        self.table.viewport().setMouseTracking(True)
-        self.table.horizontalHeaderItem(SCORE_COL).setToolTip(SCORE_TIP)
-        resizable_columns(self.table, "live_pick_score", flex=1)
-        self._show_score(self.sort_mode() == "color_penalty")
-        self.table.cellEntered.connect(self._on_row_hovered)
-        self.table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._on_row_hovered(r, 0))
-        split.addWidget(self.table)
-
-        self.preview = CardPreview(ImageStore.for_api(self.api))
-        self.preview.setMinimumWidth(220)
-        split.addWidget(self.preview)
+        split.addWidget(self.grid)
+        split.addWidget(self._build_details(store))
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 1)
-        split.setSizes([720, 260])
+        split.setSizes([700, 340])
         remember_splitter(split, "livepick/h")
         self.vsplit.addWidget(split)
         self.vsplit.setStretchFactor(0, 0)
@@ -399,6 +402,55 @@ class LivePickPanel(QWidget):
         self.manual_section = Collapsible("Paste pack / test manually", manual_host, expanded=False)
         root.addWidget(self.manual_section)
 
+    def _build_details(self, store: ImageStore) -> QWidget:
+        """The panel at the right: the card under the mouse, its figures and its win rate by deck colors."""
+        side = QWidget()
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(8, 0, 0, 0)
+        sl.setSpacing(6)
+        self.preview = CardPreview(store)
+        self.preview.set_min_art_height(110)
+        sl.addWidget(self.preview, 1)
+        self.details = QLabel("")
+        self.details.setTextFormat(Qt.TextFormat.RichText)
+        self.details.setWordWrap(True)
+        self.details.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.chart: WinrateChart | None = None
+        self.chart_title = QLabel("")
+        self.chart_title.setWordWrap(True)
+        self.chart_title.setFont(sized_font(self.font(), 0, bold=True))
+        self.chart_note = muted(QLabel(""))
+        self.chart_note.setWordWrap(True)
+        info = QWidget()
+        self._info_lay = QVBoxLayout(info)
+        self._info_lay.setContentsMargins(0, 0, 4, 0)
+        self._info_lay.setSpacing(4)
+        for w in (self.details, self.chart_title, self.chart_note):
+            self._info_lay.addWidget(w)
+        self._info_lay.addStretch(1)
+        self.info_scroll = QScrollArea()                          # a low window scrolls the details instead of squeezing the card away
+        self.info_scroll.setWidgetResizable(True)
+        self.info_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.info_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.info_scroll.setWidget(info)
+        self.info_scroll.setMinimumHeight(110)
+        self.info_scroll.setStyleSheet("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }")
+        sl.addWidget(self.info_scroll, 2)
+        side.setMinimumWidth(328)
+        self._side = side
+        side.installEventFilter(self)
+        return side
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is getattr(self, "_side", None) and event.type() == QEvent.Type.Resize:
+            self.preview.setVisible(event.size().height() >= PREVIEW_MIN_SIDE)
+        return super().eventFilter(obj, event)
+
+    def _show_order_note(self) -> None:
+        head, detail = WINRATE_NOTE if self.sort_mode() == WINRATE_ORDER else (self.DISCLAIMER_TEXT, live_pick.DISCLAIMER)
+        self.disclaimer_label.setText(f"<b>{escape(head)}</b>")
+        self.disclaimer_detail.setText(detail)
+
     # ------------------------------------------------------------------ state helpers
     def fmt(self) -> str:
         return "bo3" if self.fmt_bo3.isChecked() else "bo1"
@@ -441,7 +493,7 @@ class LivePickPanel(QWidget):
                 self._run_ranking(target, self._active_pack, self._active_picked)
             elif sc_norm and sc_norm not in self.statuses and not detected:
                 self._clear_rank_state()
-                self.table.setRowCount(0)
+                self._show_cards([])
                 self._hide_missing()
                 self.pack_header.setText(f"No model is calculated for {sc_norm} yet.")
         elif sc_norm and sc_norm not in self.statuses and not self._active_source:
@@ -574,7 +626,7 @@ class LivePickPanel(QWidget):
             self.last_result = None
             self.pack_header.setText(reason)
             self.color_bar.set_summary(None)
-            self.table.setRowCount(0)
+            self._show_cards([])
             self._hide_missing()
             self.warn_box.set_lines([])
             if not getattr(self, "_quiet_read", False):
@@ -610,7 +662,7 @@ class LivePickPanel(QWidget):
                 "Calculate the set on the Sets tab or choose another set."
             )
             self.warn_box.set_lines(list(self.draft_state.get("warnings") or []) + [msg])
-            self.table.setRowCount(0)
+            self._show_cards([])
             self._hide_missing()
             return
 
@@ -625,7 +677,7 @@ class LivePickPanel(QWidget):
             self.warn_box.set_lines(
                 list(self.draft_state.get("warnings") or []) + ["The latest draft entry has no remaining cards in the pack."]
             )
-            self.table.setRowCount(0)
+            self._show_cards([])
             self._hide_missing()
             return
 
@@ -684,11 +736,17 @@ class LivePickPanel(QWidget):
         self._running_rank_key = req_key
 
         def job(progress=None, cancel=None):
-            res = self.api.rank_draft_pack(set_code, pack_copy, picked_copy, fmt=fmt, sort=sort_mode)
+            res = self.api.rank_draft_pack(set_code, pack_copy, picked_copy, fmt=fmt,
+                                           sort=live_pick.SORT_DEFAULT if sort_mode == WINRATE_ORDER else sort_mode)
             res_missing = None
             if missing_copy:
                 res_missing = self.api.rank_draft_pack(set_code, missing_copy, picked_copy, fmt=fmt, sort="value")
-            return dict(_rank_key=req_key, payload=res, missing=res_missing)
+            rates: dict[str, Any] = {}
+            try:
+                rates = self.api.card_winrates(set_code, fmt)
+            except Exception:  # noqa: BLE001 - the ranking does not need them
+                log.warning("win rates of %s %s not available", set_code, fmt, exc_info=True)
+            return dict(_rank_key=req_key, payload=res, missing=res_missing, winrates=rates)
 
         self.rank_task.run(job, label=f"rank pack {set_code} {fmt}")
         self._update_controls()
@@ -699,6 +757,7 @@ class LivePickPanel(QWidget):
             if res["_rank_key"] != self._rank_key:
                 return  # stale result from an earlier option/pack
             missing_res = res.get("missing")
+            self._winrates = res.get("winrates") or {}
             key = res["_rank_key"]
             missing_info = (int(key[6]), bool(key[7])) if isinstance(key, tuple) and len(key) >= 8 else (0, True)
             res = res["payload"]
@@ -727,16 +786,20 @@ class LivePickPanel(QWidget):
         if only_basics:
             warns.append("Only basic lands left")
             self.statusMessage.emit("Only basic lands left")
+        if self.sort_mode() == WINRATE_ORDER and cards:
+            if self._ordered_by_rate():
+                cards = self._by_winrate(cards)
+            else:
+                warns.append("No win rates for this set and format: the cards are ordered by value minus color penalty.")
         self.warn_box.set_lines(warns)
 
-        self._show_score(self.last_result.get("sort") == "color_penalty")
-        self._populate_table(cards)
+        self._show_cards(cards)
         if missing_res and self._active_source == "arena":
             self._populate_missing(missing_res, missing_info[0], missing_info[1])
         else:
             self._hide_missing()
-        if cards:
-            self._on_row_hovered(0, 0)
+        if self.grid.tiles:
+            self._on_card_hovered(self.grid.tiles[0].card)
         self.packUpdated.emit(self.last_result)
 
     def _on_rank_ended(self) -> None:
@@ -751,90 +814,120 @@ class LivePickPanel(QWidget):
             return  # ignore errors from superseded or cancelled rank jobs
         self.errorOccurred.emit(short_error(tb), tb)
 
-    def _show_score(self, on: bool) -> None:
-        """The Score column belongs to the "color_penalty" order; each of the two column sets keeps its own widths."""
-        if self.table.isColumnHidden(SCORE_COL) == on:
-            self.table.setColumnHidden(SCORE_COL, not on)
-            self.table._col_sizer.reconfigure("live_pick_score" if on else "live_pick_pack")
+    # ------------------------------------------------------------------ pictures and their lines
+    def _rec(self, card: dict[str, Any] | None) -> dict | None:
+        cid = (card or {}).get("card_id")
+        return (self._winrates.get("cards") or {}).get(str(cid)) if self._winrates.get("available") and cid is not None else None
 
-    @bulk_fill('table')
-    def _populate_table(self, cards: list[dict[str, Any]]) -> None:
-        sem = semantic()
+    def _my_colors(self) -> str:
+        """Your two colors as a deck-colors key ("WU"), or "" until your picks show two."""
+        top = ((self.last_result or {}).get("pool_summary") or {}).get("top_colors") or []
+        key = "".join(c for c in live_pick.COLORS if c in top)
+        return key if len(key) == 2 else ""
+
+    def _ordered_by_rate(self) -> bool:
+        return self.sort_mode() == WINRATE_ORDER and bool(self._winrates.get("available"))
+
+    def _by_winrate(self, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        avg = float(self._winrates.get("card_wr") or 0.0)
+        rate = {id(c): CW.order_rate(self._rec(c), avg) for c in cards}
+        out = sorted(cards, key=lambda c: (rate[id(c)] is None, -(rate[id(c)] or 0.0), str(c.get("name") or "")))
+        return [dict(c, rank=i) for i, c in enumerate(out, 1)]
+
+    def _rate_lines(self, card: dict[str, Any]) -> list[tuple[str, str]]:
+        """The win rate in all decks, and in decks of your colors (before you have two, or without games there: where it was drawn most)."""
+        if not self._winrates.get("available"):
+            return []
+        rec = self._rec(card)
+        if not rec:
+            return [("No win rate", "muted"), ("", "")]
+        d = rec["wr"] - float(self._winrates.get("card_wr") or rec["wr"])
+        few = " \u26a0" if rec["n"] < CW.FEW_GAMES else ""
+        mine = self._my_colors()
+        row = (CW.row_for(rec, mine) if mine else None) or next((r for r in rec["rows"] if r["n"] >= 100), None)
+        return [(f"All {rec['wr']:.1f}%{few}", "good" if d >= 1.5 else "bad" if d <= -1.5 else "bold"),
+                (f"{row['key']} {row['wr']:.1f}%", "") if row else ("", "")]
+
+    def _rate_tip(self, card: dict[str, Any]) -> str:
+        rec = self._rec(card)
+        if not rec:
+            return ""
+        how = "times drawn" if self._winrates.get("measure") == "drawn" else "games in the deck"
+        tip = f"Win rate {rec['wr']:.1f}% over {rec['n']:,} {how} (average card: {self._winrates['card_wr']:.1f}%)."
+        if rec["n"] < CW.FEW_GAMES:
+            tip += f" \u26a0 Fewer than {CW.FEW_GAMES}: luck can move it by several points."
+        return tip
+
+    def _show_cards(self, cards: list[dict[str, Any]]) -> None:
+        """The pack as pictures, in the given order."""
+        sc = str((self.last_result or {}).get("set_code") or self.selected_set() or "")
         cards = [c for c in cards if not live_pick.is_basic_land(c, str(c.get("name") or ""))]
-        self.table.setRowCount(len(cards))
-        for r, c in enumerate(cards):
-            rank_it = QTableWidgetItem(str(c.get("rank", r + 1)))
-            rank_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        by_score = (self.last_result or {}).get("sort") == "color_penalty" and not self._ordered_by_rate()
+        items = []
+        for i, c in enumerate(cards, 1):
+            v = c.get("rank_value_pp") if by_score else c.get("value_pp")
+            word = "Score" if by_score else "Value"
+            fit = str(c.get("color_fit") or "")
+            low = " \u26a0" if c.get("low_data") else ""
+            lines = self._rate_lines(c) + [(f"{word} \u2014" if v is None else f"{word} {v:+.2f}{low}", ""), (fit, FIT_TONE.get(fit, "muted"))]
+            tip = (str(c.get("name") or ""), self._rate_tip(c), str(c.get("rank_note") or "") if by_score else "",
+                   LOW_DATA if low else "", str(c.get("color_fit_detail") or ""), "Click to see the card full size.")
+            items.append(dict(card=c, lines=lines, badge=str(c.get("rank", i)), tooltip="\n".join(x for x in tip if x)))
+        self.grid.set_tiles(sc, items)
+        if not cards:
+            self._clear_details()
 
-            name_it = QTableWidgetItem(str(c.get("name") or ""))
-            name_it.setData(Qt.ItemDataRole.UserRole, c)
+    def _clear_details(self) -> None:
+        self._shown = None
+        self.preview.clear()
+        self.details.setText("")
+        self._set_chart(None)
 
-            cols_txt = str(c.get("colors") or "") or ("Land" if c.get("is_land") else "C")
-            col_it = QTableWidgetItem(cols_txt)
-            col_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+    def _set_chart(self, card: dict[str, Any] | None) -> None:
+        if self.chart is not None:
+            self._info_lay.removeWidget(self.chart)
+            self.chart.hide()
+            self.chart.deleteLater()
+            self.chart = None
+        data = self._winrates
+        self.chart_title.setVisible(card is not None)
+        self.chart_note.setVisible(card is not None)
+        if card is None:
+            return
+        got = winrate_lines(self._rec(card), data, self._my_colors())
+        if got is None:
+            self.chart_title.setText("No win rate for this card" if data.get("available") else "No win rates for this set and format")
+            self.chart_note.setText(str(data.get("reason") or ""))
+            self.chart_note.setVisible(bool(data.get("reason")))
+            return
+        drawn = data.get("measure") == "drawn"
+        self.chart_title.setText("Win rate when drawn, by deck colors" if drawn else "Win rate of decks with it, by deck colors")
+        self.chart = WinrateChart(*got)
+        self.chart.setAccessibleName("; ".join(f"{ln['label']} {ln['text']}" for ln in got[0]))
+        self._info_lay.insertWidget(2, self.chart)
+        self.chart_note.setText(
+            f"Number under each bar: {'times drawn' if drawn else 'games'}. Grey dot: all decks of those colors. \u201c+\u201d: with a splash. "
+            f"17Lands public data, {CW.EVENT_LABEL.get(str(data.get('event')), 'Draft')}, {data.get('games', 0):,} games.")
 
-            mv = c.get("mana_value")
-            mv_txt = "—" if mv is None else (f"{mv:.0f}" if float(mv).is_integer() else f"{mv:.1f}")
-            mv_it = QTableWidgetItem(mv_txt)
-            mv_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-            rar_raw = str(c.get("rarity") or "")
-            rar_it = QTableWidgetItem(rar_raw[:1].upper() + rar_raw[1:] if rar_raw else "—")
-
-            vpp = c.get("value_pp")
-            val_it = QTableWidgetItem("—" if vpp is None else f"{vpp:+.2f}")
-            val_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            if vpp is not None:
-                val_it.setForeground(QBrush(sem["good"] if vpp > 0 else sem["bad"] if vpp < 0 else self.palette().text().color()))
-            if c.get("rank_note"):
-                val_it.setToolTip(str(c["rank_note"]))
-
-            ci_it = QTableWidgetItem(str(c.get("ci_text") or "—"))
-            ci_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-            fit_label = str(c.get("color_fit") or "")
-            fit_it = QTableWidgetItem(fit_label)
-            fit_it.setToolTip(str(c.get("color_fit_detail") or ""))
-            if fit_label == "On-color":
-                fit_it.setForeground(QBrush(sem["good"]))
-            elif fit_label == "Colorless / Land":
-                fit_it.setForeground(QBrush(sem["accent"]))
-            elif fit_label == "Partial / Splash":
-                fit_it.setForeground(QBrush(sem["warn"]))
-            elif fit_label == "Off-color":
-                fit_it.setForeground(QBrush(QColor(145, 150, 158)))
-
-            sc_v = c.get("rank_value_pp")
-            score_it = QTableWidgetItem("—" if sc_v is None else f"{sc_v:+.2f}")
-            score_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            if c.get("rank_note"):
-                score_it.setToolTip(str(c["rank_note"]))
-
-            low = bool(c.get("low_data"))
-            expo = float(c.get("exposure") or 0.0)
-            data_it = QTableWidgetItem("⚠ Low data" if low else "")
-            if low:
-                data_it.setForeground(QBrush(sem["warn"]))
-                data_it.setToolTip(f"Exposure: {expo:,.0f} (< {int(live_pick.LOW_DATA_EXPOSURE):,}; estimate leans on prior)")
-            else:
-                data_it.setToolTip(f"Exposure: {expo:,.0f}")
-
-            for col_idx, it in enumerate((rank_it, name_it, col_it, mv_it, rar_it, val_it, ci_it, fit_it, score_it, data_it)):
-                self.table.setItem(r, col_idx, it)
-
+    # ------------------------------------------------------------------ cards missing from a pack that came back
     def _natural_missing_h(self) -> int:
-        """The missing box at its natural height: its table shows its rows, up to about 210 px."""
-        t = self.missing_table
-        want = t.horizontalHeader().height() + sum(t.rowHeight(i) for i in range(t.rowCount())) + 4
-        want = min(max(want, 60), 210)
-        return max(self.missing_box.sizeHint().height() - t.sizeHint().height() + want, self.missing_box.minimumHeight())
+        """The missing box at its natural height: one row of pictures."""
+        g = self.missing_grid
+        m = self.missing_box.layout().contentsMargins()
+        above = max(self.missing_header.sizeHint().height(), g.slider.sizeHint().height()) + self.missing_colors_label.sizeHint().height()
+        return max(above + g.row_height() + m.top() + m.bottom() + 2 * self.missing_box.layout().spacing() + 4, self.missing_box.minimumHeight())
+
+    def _on_missing_size(self, *_a) -> None:
+        if not self.missing_box.isHidden() and self._missing_h is None:
+            self._apply_missing_h(None)
 
     def _apply_missing_h(self, h: int | None) -> None:
         """Give the shown missing box `h` px (None: its natural height) and the pack area the rest."""
         if self.missing_box.isHidden():
             return
         total = self.vsplit.height() - self.vsplit.handleWidth()
-        h = self._natural_missing_h() if h is None else h
+        if h is None:                                             # its own height, but the pack keeps the larger share of a low window
+            h = min(self._natural_missing_h(), int(0.45 * total))
         lo = self.missing_box.minimumHeight()
         hi = max(lo, total - self.split.minimumSizeHint().height())
         h = min(max(h, lo), hi)
@@ -851,15 +944,13 @@ class LivePickPanel(QWidget):
             new_settings().setValue("livepick/missing_h", self._missing_h)
 
     def _hide_missing(self) -> None:
-        self.missing_table.setRowCount(0)
+        self.missing_grid.set_tiles("", [])
         self.missing_header.setText("")
         self.missing_colors_label.setText("")
         self.missing_box.setVisible(False)
 
-    @bulk_fill('missing_table')
     def _populate_missing(self, res: dict[str, Any], seen_pick: int, own_known: bool) -> None:
         """Show the cards the other drafters took from this pack (wheel pick), best value first."""
-        sem = semantic()
         cards = [
             c for c in (res.get("cards") or [])
             if not live_pick.is_basic_land(c, str(c.get("name") or ""))
@@ -884,64 +975,47 @@ class LivePickPanel(QWidget):
         self.missing_colors_label.setText(
             "Taken: " + " \u00b7 ".join(f"{ch} {counts[ch]}" for ch in live_pick.COLORS) + f" \u00b7 colorless {colorless}"
         )
-        self.missing_table.setRowCount(n)
-        for r, c in enumerate(cards):
-            name_it = QTableWidgetItem(str(c.get("name") or ""))
-            name_it.setData(Qt.ItemDataRole.UserRole, c)
-            cols_txt = str(c.get("colors") or "") or ("Land" if c.get("is_land") else ("C" if c.get("card_id") is not None else "—"))
-            col_it = QTableWidgetItem(cols_txt)
-            col_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            rar_raw = str(c.get("rarity") or "")
-            rar_it = QTableWidgetItem(rar_raw[:1].upper() + rar_raw[1:] if rar_raw else "\u2014")
-            vpp = c.get("value_pp")
-            val_it = QTableWidgetItem("\u2014" if vpp is None else f"{vpp:+.2f}")
-            val_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            if vpp is not None:
-                val_it.setForeground(QBrush(sem["good"] if vpp > 0 else sem["bad"] if vpp < 0 else self.palette().text().color()))
-            for col_idx, it in enumerate((name_it, col_it, rar_it, val_it)):
-                self.missing_table.setItem(r, col_idx, it)
+        items = []
+        for c in cards:
+            v = c.get("value_pp")
+            lines = self._rate_lines(c)[:1] + [("Value \u2014" if v is None else f"Value {v:+.2f}", "")]
+            tip = (str(c.get("name") or ""), self._rate_tip(c), "Taken by another drafter.")
+            items.append(dict(card=c, lines=lines, tooltip="\n".join(x for x in tip if x)))
+        self.missing_grid.set_tiles(str((self.last_result or {}).get("set_code") or self.selected_set() or ""), items)
         was_hidden = self.missing_box.isHidden()
         self.missing_box.setVisible(True)
         if was_hidden:
             self._apply_missing_h(self._missing_h)
             QTimer.singleShot(0, lambda: self._apply_missing_h(self._missing_h))      # again once the splitter has laid out the new pane
 
-    def _on_missing_hovered(self, row: int, _col: int) -> None:
-        if row < 0 or row >= self.missing_table.rowCount():
-            return
-        it = self.missing_table.item(row, 0)
-        card = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
-        if not isinstance(card, dict):
-            return
-        sc = (self.last_result or {}).get("set_code") or self.selected_set() or ""
-        name = str(card.get("name") or "")
-        vpp = card.get("value_pp")
-        ci = card.get("ci_text") or "\u2014"
-        vtxt = "\u2014" if vpp is None else f"{vpp:+.2f} pp (95% CI: {ci})"
-        self.preview.show_card(sc, name, f"<b>{escape(name)}</b><br>{escape(vtxt)}<br>Taken by another drafter")
+    # ------------------------------------------------------------------ details of one card
+    def _on_missing_hovered(self, card: dict[str, Any]) -> None:
+        self._show_details(card, ["Taken by another drafter"])
 
-    def _on_row_hovered(self, row: int, _col: int) -> None:
-        if row < 0 or row >= self.table.rowCount():
+    def _on_card_hovered(self, card: dict[str, Any]) -> None:
+        parts = []
+        if not self._ordered_by_rate() and card.get("rank_value_pp") not in (None, card.get("value_pp")):
+            parts.append(escape(str(card.get("rank_note") or "")))             # (how the score differs from the value)
+        fit = escape(str(card.get("color_fit") or ""))
+        if card.get("color_fit_detail"):
+            fit += ": " + escape(str(card["color_fit_detail"]))
+        parts.append(fit)
+        if card.get("low_data"):
+            parts.append(escape(LOW_DATA))
+        self._show_details(card, parts)
+
+    def _show_details(self, card: dict[str, Any], parts: list[str]) -> None:
+        if not isinstance(card, dict) or card is self._shown:
             return
-        it = self.table.item(row, 1)
-        if it is None:
-            return
-        card = it.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(card, dict):
-            return
-        sc = (self.last_result or {}).get("set_code") or self.selected_set() or ""
+        self._shown = card
+        self.grid.set_active(card)
+        self.missing_grid.set_active(card)
         name = str(card.get("name") or "")
         vpp = card.get("value_pp")
-        ci = card.get("ci_text") or "—"
-        vtxt = "—" if vpp is None else f"{vpp:+.2f} pp (95% CI: {ci})"
-        parts = [f"<b>{escape(name)}</b>", escape(vtxt), f"Color fit: {escape(str(card.get('color_fit') or ''))}"]
-        if card.get("color_fit_detail"):
-            parts.append(escape(str(card["color_fit_detail"])))
-        if card.get("penalty_pp") is not None and card.get("rank_value_pp") is not None:
-            parts.append(f"Score: {card['rank_value_pp']:+.2f}")
-        if card.get("low_data"):
-            parts.append("⚠ Low data (&lt; 2,000 exposure)")
-        self.preview.show_card(sc, name, "<br>".join(parts))
+        vtxt = "No value" if vpp is None else f"Value {vpp:+.2f} points (95% range {card.get('ci_text') or chr(8212)})"
+        self.preview.show_card(str((self.last_result or {}).get("set_code") or self.selected_set() or ""), name)
+        self.details.setText("<br>".join([f"<b>{escape(name)}</b>", escape(vtxt), *[p for p in parts if p]]))
+        self._set_chart(card)
 
     def wait(self, ms: int = 5000) -> None:
         self.stop_watching()

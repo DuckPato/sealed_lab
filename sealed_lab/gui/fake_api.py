@@ -3757,6 +3757,36 @@ def live_draft_state(log_path: str | None = None) -> dict:
     }
 
 
+def card_winrates(set_code: str, fmt: str = "bo1", refresh: bool = False) -> dict:
+    """Synthetic win rates for Live pick's pictures and chart: in line with the toy card values, with a few rarely drawn cards."""
+    from sealed_lab import card_winrates as CW
+
+    sc = set_code.upper()
+    _guard(sc)
+    rng = random.Random(f"card_winrates_{sc}_{fmt}")
+    keys = ["WU", "WB", "WR", "WG", "UB", "UR", "UG", "BR", "BG", "RG", "WU+", "RG+"]
+    colors = {k: dict(games=int(rng.uniform(6000, 26000)), wr=round(55.5 + rng.gauss(0, 1.6), 2)) for k in keys}
+    cards: dict[str, dict] = {}
+    for cid, d in sorted(card_info(sc).items()):
+        if d["is_basic"]:
+            continue
+        lift = 1.2 + 60.0 * _beta(cid)
+        rows = []
+        for k in keys:
+            n = int(rng.uniform(150, 2600) * (0.05 if cid % 7 == 0 else 1.0))
+            w = round(colors[k]["wr"] + lift + rng.gauss(0, 1.2), 2)
+            if all(c in k for c in d["colors"]) and n >= CW.MIN_ROW_GAMES:
+                rows.append(dict(key=k, n=n, wr=w))
+        rows.sort(key=lambda r: -r["n"])
+        n = sum(r["n"] for r in rows)
+        if n:
+            cards[str(cid)] = dict(n=n, wr=round(sum(r["n"] * r["wr"] for r in rows) / n, 2), rows=rows)
+    tot = sum(c["n"] for c in cards.values())
+    return dict(version=CW.VERSION, available=True, set_code=sc, fmt=fmt, event=CW.EVENT[fmt], measure="drawn",
+                games=sum(c["games"] for c in colors.values()), deck_wr=55.5,
+                card_wr=round(sum(c["n"] * c["wr"] for c in cards.values()) / tot, 2), colors=colors, cards=cards)
+
+
 def rank_draft_pack(
     set_code: str,
     pack: list[str | int],

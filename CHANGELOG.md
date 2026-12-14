@@ -3,11 +3,21 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
-## 0.2.13 (not released yet)
+## 0.2.13 (2026-12-14)
 
+The first release after 0.2.11; version 0.2.12 was never published, and its changes are included here.
+
+- **Live pick shows the pack as pictures**, most recommended first, instead of a table.
+  - Under each card: its win rate when drawn (in all decks, and in decks of your colors), its score and its color fit.
+  - Rest the mouse on a card to see its win rate by deck colors as a chart, next to the win rate of all decks of those colors.
+  - The cards missing from a pack that comes back are pictures too.
+  - A **Picture size** slider for each; the sizes are remembered.
+  - New order "Win rate when drawn". The default order is still "Value minus color penalty".
+  - The win rates come from 17Lands' public files (Premier Draft for Best of 1, Traditional Draft for Best of 3). The website has more
+    games, so its numbers differ a little.
 - **Live pick has a new default order, "Value minus color penalty".** Each card gets a score: its value, less a penalty when it does
   not fit your colors. The penalty starts at 0 and is full after 14 picks (4 points for an off-color card, 2 for a partly matching
-  one), so a much better off-color card can still come first. A new Score column shows it; hover a score to see how it adds up.
+  one), so a much better off-color card can still come first. The score is under each card.
   - Your colors are now the two where your picks have the most card value, not the most mana symbols.
   - In 1,000 simulated drafts on the five newest sets, its decks were 0.18 points better on average than those of "Color fit first"
     (range +0.12 to +0.24), and better in four of the five (slightly worse in FRA, within chance). The decks were scored by the model, not by real games.
@@ -21,10 +31,6 @@ What each release changed, newest first. The app offers a new release at start a
   that Arena no longer lists, and whose end is in no log, now says "end unknown" instead of "in progress".
 - **Fixed: "Import from Arena log" in the Deck Builder** failed with an error.
 - **Arena Direct events** on My Events are now shown as Sealed and get a model score.
-- **Help pages:** new pictures, and Getting started and the guide now cover all four Format Explorer pages.
-
-## 0.2.12 (2026-12-13)
-
 - **Panels you can resize:** drag the line with three small dots between two panels. New on Format Explorer (chart and card
   panel; the card image grows with it), Report (section list), Live pick (missing cards and pack), Colors so far, My Events
   (deck, rest of the pool and details) and Sets (the bottom box, while the Log is open). Every divider now keeps its position
@@ -32,7 +38,8 @@ What each release changed, newest first. The app offers a new release at start a
 - **Live pick ranks nonbasic lands higher:** a land is still ranked lower than the value shown, because that value is measured
   against a basic land and not against a spell, but by only half as much as before. In 750 simulated drafts on the five newest
   sets, taking a land that this moves to first place gave a deck 0.21 points better on average (range +0.13 to +0.30). It helped
-  in four of the sets and was slightly worse in SOS. Hover a land's value to see where it is ranked.
+  in four of the sets and was slightly worse in SOS. Rest the mouse on a land to see the adjustment.
+- **Help pages:** new pictures, and Getting started and the guide now cover all four Format Explorer pages.
 
 ## 0.2.11 (2026-12-11)
 

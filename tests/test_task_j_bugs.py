@@ -134,7 +134,7 @@ def test_bug2_and_bug6_live_pick_detected_unmodelled_set_and_newest_first_order(
         )
         app.processEvents()
         assert rank_called == []
-        assert panel.table.rowCount() == 0
+        assert not panel.grid.tiles
         assert "UNM" in panel.pack_header.text()
         assert any("no model is calculated" in ln for ln in panel.warn_box.lines)
     finally:

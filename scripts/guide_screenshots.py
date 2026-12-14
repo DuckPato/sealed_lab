@@ -294,6 +294,7 @@ def main() -> None:
     lp.manual_picked_edit.setPlainText("\n".join(picked_sample))
     lp.rank_manual_pack()
     until(app, lambda: lp.last_result is not None and not lp.rank_task.running, 30, "live pick manual rank")
+    lp.manual_section.set_expanded(False)
     pump(app, 0.6)
     shot("15_draft_live_pick")
 

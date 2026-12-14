@@ -370,17 +370,16 @@ def test_live_pick_panel_gui_offscreen():
     panel.read_log_btn.click()
     _wait_until(qapp, lambda: panel.last_result is not None and not panel.log_task.running and not panel.rank_task.running, what="live pack load")
     assert "Pack 1, Pick 4" in panel.pack_header.text() and "TST" in panel.pack_header.text()
-    assert panel.table.rowCount() == 12
+    assert len(panel.grid.tiles) == 12
     assert "WU" in panel.color_bar.summary_label.text()
     # Low-data marker appears for at least one card
-    data_col = [panel.table.item(r, 9).text() for r in range(panel.table.rowCount())]
-    assert any("Low data" in t for t in data_col)
+    assert any("Low data" in t.toolTip() for t in panel.grid.tiles)
 
     # 2) Toggle Bo1 -> Bo3 re-ranks cleanly
-    bo1_vals = [panel.table.item(r, 5).text() for r in range(panel.table.rowCount())]
+    bo1_vals = {t.card["name"]: t.card["value_pp"] for t in panel.grid.tiles}
     panel.fmt_bo3.click()
     _wait_until(qapp, lambda: panel.last_result is not None and panel.last_result["fmt"] == "bo3" and not panel.rank_task.running, what="bo3 rerank")
-    bo3_vals = [panel.table.item(r, 5).text() for r in range(panel.table.rowCount())]
+    bo3_vals = {t.card["name"]: t.card["value_pp"] for t in panel.grid.tiles}
     assert bo3_vals != bo1_vals
 
     # 3) Toggle sort mode to color_fit

@@ -228,9 +228,9 @@ def test_missing_box_hidden_on_normal_read(qapp, tmp_path, monkeypatch):
     try:
         _read(tab)
         assert tab.live_panel.draft_state["pick_number"] == 4
-        assert tab.live_panel.table.rowCount() > 0
+        assert tab.live_panel.grid.tiles
         assert not tab.live_panel.missing_box.isVisible()
-        assert tab.live_panel.missing_table.rowCount() == 0
+        assert not tab.live_panel.missing_grid.tiles
     finally:
         workers._closing = True
         tab.close()
@@ -245,18 +245,18 @@ def test_missing_box_shows_on_wheel_and_hides_for_manual_pack(qapp, tmp_path, mo
         lp = tab.live_panel
         assert lp.draft_state["pick_number"] == 9
         _wait_until(lambda: lp.missing_box.isVisible())
-        assert lp.missing_table.rowCount() == 7
+        assert len(lp.missing_grid.tiles) == 7
         assert "7 cards taken since you saw it at pick 1" in lp.missing_header.text()
         assert "could not be read" not in lp.missing_header.text()
         assert lp.missing_header.toolTip()
         assert lp.missing_colors_label.text() == "Taken: W 2 · U 1 · B 0 · R 3 · G 1 · colorless 0"
         # sorted by value, best first
         vals = []
-        for r in range(7):
-            txt = lp.missing_table.item(r, 3).text()
+        for t in lp.missing_grid.tiles:
+            txt = t.lines[-1][0].removeprefix("Value ")
             vals.append(float("-inf") if txt == "—" else float(txt))
         assert vals == sorted(vals, reverse=True)
-        names = {lp.missing_table.item(r, 0).text() for r in range(7)}
+        names = set(lp.missing_grid.names())
         assert names == {fake_api._CARDS[i]["name"] for i in (4, 5, 14, 31, 32, 33, 43)}
 
         # a manual pack afterwards hides it
@@ -265,7 +265,7 @@ def test_missing_box_shows_on_wheel_and_hides_for_manual_pack(qapp, tmp_path, mo
         lp.manual_pack_edit.setPlainText(f"{c0}\n{c2}")
         lp.rank_manual_pack()
         _wait_until(lambda: not lp.missing_box.isVisible())
-        assert lp.missing_table.rowCount() == 0
+        assert not lp.missing_grid.tiles
         _wait_until(lambda: not lp.rank_task.running)
         assert not lp.missing_box.isVisible()
     finally:

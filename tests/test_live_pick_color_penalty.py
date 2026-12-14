@@ -117,7 +117,7 @@ def test_default_order_and_remembered_choice(tmp_path, monkeypatch, stored, want
     from PySide6.QtWidgets import QApplication
 
     from sealed_lab.gui import fake_api
-    from sealed_lab.gui.live_pick_panel import SCORE_COL, LivePickPanel
+    from sealed_lab.gui.live_pick_panel import LivePickPanel
     from sealed_lab.gui.widgets import new_settings
 
     QApplication.instance() or QApplication([])
@@ -126,7 +126,7 @@ def test_default_order_and_remembered_choice(tmp_path, monkeypatch, stored, want
         s.setValue(k, v)
     s.sync()
     p = LivePickPanel(fake_api)
-    assert p.sort_mode() == want and p.table.isColumnHidden(SCORE_COL) == (want != "color_penalty")
+    assert p.sort_mode() == want
     p.sort_combo.setCurrentIndex(p.sort_combo.findData("color_fit"))
     q = LivePickPanel(fake_api)
     assert q.sort_mode() == "color_fit"

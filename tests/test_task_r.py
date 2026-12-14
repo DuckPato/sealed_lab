@@ -105,7 +105,7 @@ def test_live_pick_panel_hides_basics_and_shows_only_basics_message():
         from PySide6.QtWidgets import QLabel
 
         assert panel.last_result is not None
-        assert panel.table.rowCount() == 0
+        assert not panel.grid.tiles
         warn_texts = " ".join(lbl.text() for lbl in panel.warn_box.findChildren(QLabel))
         assert "Only basic lands left" in warn_texts
     finally:

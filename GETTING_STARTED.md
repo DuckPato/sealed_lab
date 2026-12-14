@@ -15,8 +15,8 @@ Not installed yet? Follow **Install** in [README.md](README.md) first. Every det
 
 - **Format Explorer** (new tab) holds Deck Search and three new pages: **Cards by color pair**, **Sealed vs Draft** and **Pair
   specialists**.
-- **Live pick** has a new default order that weighs a card's value against your colors. It also lists the cards the other drafters took
-  when a pack comes back to you.
+- **Live pick** shows the pack as pictures, most recommended first, with each card's win rate overall and by color pair. Its new order
+  weighs a card's value against your colors, and it shows the cards the other drafters took when a pack comes back to you.
 - **My Events** finds the results of events that ended in an older Arena session, or that you finished on your phone.
 - **Panels and table columns can be resized**, and the app remembers the sizes.
 
@@ -237,17 +237,20 @@ check **Pick list** to see what wheels.
 
 - **Live pick:** click **Read Arena log** or tick **Auto-watch Player.log** to follow your live Arena draft automatically (needs
   Detailed Logs on). You can also open **Paste pack / test manually** to paste a pack and optional picks without Arena running.
-  The pack is ordered by **Score**: the card's value, less a penalty when it does not fit your colors. The penalty grows over your
-  first 14 picks, so early on the best card usually wins, and later an off-color card must be much better to come first. Hover a
-  score to see how it adds up. Nonbasic lands are also ranked a little lower, because their value is measured against a basic land.
-  **Order** offers two more ways to sort the pack; the app remembers your choice.
+- **The cards are pictures, most recommended first.** Under each one: its win rate when drawn (in all decks, and in decks of your
+  colors), its score and its color fit. Rest the mouse on a card for its details and its win rate in every color pair. **Picture size**
+  makes the cards larger or smaller.
+- **The order** comes from the **Score**: the card's value, less a penalty when it does not fit your colors. The penalty grows over your
+  first 14 picks, so early on the best card usually wins, and later an off-color card must be much better to come first. Nonbasic
+  lands are also ranked a little lower, because their value is measured against a basic land. **Order** offers three more ways to sort
+  the pack, such as by win rate; the app remembers your choice.
 
 ![Draft Assistant Live pick sub-tab ranking a pasted 8-card pack with 4 picks so far](guide_images/15_draft_live_pick.png)
 
-- **When a pack comes back (pick 9 and later):** Live pick also lists the cards the other drafters took from it, best first, and counts
+- **When a pack comes back (pick 9 and later):** Live pick also shows the cards the other drafters took from it, best first, and counts
   them by color. It is a hint of which colors are being drafted around you, not advice. It needs Arena's log.
 
-![Live pick at pick 9, listing the seven cards taken from the pack since pick 1 above the ranking](guide_images/22_draft_wheel.png)
+![Live pick at pick 9, showing the seven cards taken from the pack since pick 1 above the ranking](guide_images/22_draft_wheel.png)
 
 - **Colors so far:** summarizes the cards you have picked so far — counts, colored pips, pip share, total and average value per
   color, and the list of your picks.

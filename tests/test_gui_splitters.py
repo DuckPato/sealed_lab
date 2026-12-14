@@ -30,7 +30,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from sealed_lab.gui import fake_api  # noqa: E402
 from sealed_lab.gui.app import MainWindow  # noqa: E402
-from sealed_lab.gui.widgets import apply_theme, new_settings  # noqa: E402
+from sealed_lab.gui.widgets import CardPreview, apply_theme, new_settings  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -439,8 +439,8 @@ def test_pool_preview_can_be_squeezed_but_defaults_are_unchanged(windows):
     assert 150 <= h < pt.preview.art.READABLE_H and pt.preview.art.minimumHeight() == 160
     assert pt.preview.isVisible()
     # other users of the card keep the readable minimum
-    lp_preview = win.draft_assistant_tab.live_panel.preview
-    assert lp_preview.art.minimumHeight() == lp_preview.art.READABLE_H == 340
+    other = CardPreview(win.draft_assistant_tab.live_panel.grid.store)
+    assert other.art.minimumHeight() == other.art.READABLE_H == 340
 
 
 def test_my_events_view_switch_still_works_and_stays_in_the_split(windows):
