@@ -33,8 +33,10 @@ from PySide6.QtWidgets import (
 )
 
 from sealed_lab import card_winrates as CW
+from sealed_lab import deck_help
 from sealed_lab import live_pick
 from sealed_lab.deck import arenalog
+from sealed_lab.types import SetBusy
 
 from .card_grid import CardGrid, WinrateChart, winrate_lines
 from .deckbuilder import ImageStore
@@ -45,12 +47,15 @@ from .widgets import (
     ElidedCombo,
     ElidedLabel,
     FlowLayout,
+    SetCombo,
+    Splitter,
     WarningBox,
+    apply_page_layout,
+    heading_font,
     muted,
     new_settings,
     primary_button,
     remember_splitter,
-    Splitter,
     short_error,
     sized_font,
 )
@@ -64,11 +69,11 @@ MISSING_TOOLTIP = (
     "pick N came back from pick N\u22128). A hint of which colors the others are taking; not a pick recommendation."
 )
 ORDER_TIP = (
-    f"Value minus color penalty: the default. The penalty grows with your picks: after {live_pick.PENALTY_FULL_PICKS} picks an off-color "
-    f"card loses {live_pick.PENALTY_PP:g} points and a partly matching one {live_pick.PENALTY_PP / 2:g}, so a much better off-color card "
-    "can still come first.\n"
+    f"Score (recommended): the default. Adds up card value, average mana and curve help, color fit "
+    f"(after {live_pick.PENALTY_FULL_PICKS} picks an off-color card loses {live_pick.PENALTY_PP:g} points and a partly matching one "
+    f"{live_pick.PENALTY_PP / 2:g}, so a much better off-color card can still come first), and the nonbasic land adjustment.\n"
     "Color fit first: every card in your colors comes before every other card.\n"
-    "Plain value: ignores your colors, except for ties.\n"
+    "Plain value: ignores your colors and mana/curve help, except for ties.\n"
     "Win rate when drawn: 17Lands' win rate over all decks. It ignores your colors, and it is higher for cards that better players or "
     "stronger decks play. Cards with few games are pulled toward the average. This order was not tested."
 )
@@ -137,6 +142,20 @@ class PickedColorBar(QFrame):
         self.summary_label.setText(str(pool_summary.get("label") or ""))
 
 
+def draft_state_format(state: dict[str, Any] | None) -> str:
+    """"bo1" / "bo3" of the draft in a `live_draft_state` payload, from its event name; "" when there is no draft."""
+    if not state or not state.get("available"):
+        return ""
+    return {"dbo1": "bo1", "dbo3": "bo3"}.get(arenalog.draft_format_of(str(state.get("event_name") or "")), "")
+
+
+def draft_state_key(state: dict[str, Any] | None) -> str:
+    """Names one draft in progress, so its format is chosen once; "" for no draft, a finished one or an event that is no draft."""
+    if not draft_state_format(state) or state.get("completed"):
+        return ""
+    return f"{state.get('event_name')}|{state.get('draft_id') or ''}"
+
+
 class LivePickPanel(QWidget):
     """Reusable live draft pick helper widget (reads Arena Player.log or manual paste)."""
 
@@ -170,8 +189,13 @@ class LivePickPanel(QWidget):
         self._rank_key: tuple[Any, ...] | None = None
         self._running_rank_key: tuple[Any, ...] | None = None
         self._pending_rank: tuple[str, list[str | int], list[str | int]] | None = None
+        self._followed_draft = ""                               # the draft whose format was already chosen (standalone panel)
         self._winrates: dict[str, Any] = {}                      # the `card_winrates` payload of the pack shown
         self._shown: dict[str, Any] | None = None                # the card in the details panel
+        self._help_set: str | None = None                        # set whose deck_help background job is running
+        self._help_want: str | None = None                       # next set to compute deck_help for once current job ends
+        self._help_failed: set[str] = set()
+        self._help_busy: set[str] = set()
 
         self.log_task = TaskController(self)
         self.log_task.result.connect(self._on_log_result)
@@ -183,6 +207,11 @@ class LivePickPanel(QWidget):
         self.rank_task.error.connect(self._on_rank_error)
         self.rank_task.ended.connect(self._on_rank_ended)
 
+        self.help_task = TaskController(self)
+        self.help_task.result.connect(self._on_help_result)
+        self.help_task.error.connect(self._on_help_error)
+        self.help_task.ended.connect(self._on_help_ended)
+
         self.watch_timer = QTimer(self)
         self.watch_timer.setInterval(WATCH_POLL_MS)
         self.watch_timer.timeout.connect(self._poll_log_file)
@@ -191,9 +220,7 @@ class LivePickPanel(QWidget):
 
     # ------------------------------------------------------------------ UI construction
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 10)
-        root.setSpacing(8)
+        root = apply_page_layout(QVBoxLayout(self))
 
         # Prominent honest framing banner
         self.disclaimer_banner = QFrame()
@@ -233,7 +260,7 @@ class LivePickPanel(QWidget):
         sbl.setContentsMargins(0, 0, 0, 0)
         sbl.setSpacing(4)
         sbl.addWidget(QLabel("Set:"))
-        self.set_combo = ElidedCombo()
+        self.set_combo = SetCombo(self.api)
         self.set_combo.setMinimumWidth(90)
         self.set_combo.currentIndexChanged.connect(self._on_option_changed)
         sbl.addWidget(self.set_combo)
@@ -269,12 +296,12 @@ class LivePickPanel(QWidget):
         rbl.setSpacing(4)
         rbl.addWidget(QLabel("Order:"))
         self.sort_combo = QComboBox()
-        self.sort_combo.addItem("Value minus color penalty", "color_penalty")
+        self.sort_combo.addItem("Score (recommended)", "color_penalty")
         self.sort_combo.addItem("Color fit first, then value", "color_fit")
         self.sort_combo.addItem("Plain value (color fit tiebreak)", "value")
         self.sort_combo.addItem("Win rate when drawn", WINRATE_ORDER)
         self.sort_combo.setToolTip(ORDER_TIP)
-        # Default "Value minus color penalty" (docs/soft_color). The choice is remembered in "livepick/order"; of the older
+        # Default "Score (recommended)" (docs/deck_help, docs/soft_color). The choice is remembered in "livepick/order"; of the older
         # "livepick/sort" only "value" was ever a choice against the default, so a stored "color_fit" gets the new default.
         st = new_settings()
         old = "value" if str(st.value("livepick/sort", "")) == "value" else live_pick.SORT_DEFAULT
@@ -292,7 +319,7 @@ class LivePickPanel(QWidget):
 
         # Pack header + provisional banner + notes + picked color bar
         self.pack_header = QLabel("Click 'Read Arena log' to load your current draft pack, or paste a pack below.")
-        self.pack_header.setFont(sized_font(self.font(), 1, bold=True))
+        self.pack_header.setFont(heading_font(self.font(), 2))
         self.pack_header.setWordWrap(True)
         store = ImageStore.for_api(self.api)
         self.grid = CardGrid(store, "livepick/card_w", 130)
@@ -309,6 +336,11 @@ class LivePickPanel(QWidget):
         self.prov_banner.setWordWrap(True)
         self.prov_banner.setVisible(False)
         root.addWidget(self.prov_banner)
+
+        self.help_label = muted(QLabel(deck_help.WORKING_NOTE))
+        self.help_label.setWordWrap(True)
+        self.help_label.setVisible(False)
+        root.addWidget(self.help_label)
 
         self.warn_box = WarningBox("Notes", compact=True)
         root.addWidget(self.warn_box)
@@ -452,6 +484,43 @@ class LivePickPanel(QWidget):
         self.disclaimer_detail.setText(detail)
 
     # ------------------------------------------------------------------ state helpers
+    def draft_format(self) -> str:
+        """"bo1" or "bo3" of the draft read from the Arena log (Traditional Draft is Best of 3), "" when no draft was read."""
+        return draft_state_format(self.draft_state)
+
+    def current_picks(self) -> list[str]:
+        """Names of the cards picked so far: the pasted picks of a manual pack, else the draft read from Arena (also for a set
+        without a model). A card Arena's log names only by its number is left out."""
+        if self._active_source == "manual":
+            picks = list(self._active_picked)
+        else:
+            st = self.draft_state or {}
+            picks = list(st.get("picked_cards") or []) if st.get("available") else []
+        return [str(p) for p in picks if not str(p).isdigit()]
+
+    def picks_from_arena(self) -> bool:
+        return self._active_source != "manual"
+
+    def _follow_draft_format(self) -> None:
+        """Standalone panel: choose the draft's format once per draft; a later click on the other format is kept for that draft.
+        (Inside the Draft Assistant, its header does this for all three sub-tabs.)"""
+        key = draft_state_key(self.draft_state)
+        if self._embedded or not key or key == self._followed_draft:
+            return
+        self._followed_draft = key
+        self.fmt_bo1.blockSignals(True)
+        self.fmt_bo3.blockSignals(True)
+        (self.fmt_bo3 if self.draft_format() == "bo3" else self.fmt_bo1).setChecked(True)
+        self.fmt_bo1.blockSignals(False)
+        self.fmt_bo3.blockSignals(False)
+
+    def _rates_format(self, set_code: str, fmt: str) -> str:
+        """Format of the win rates shown. They come from draft games, so a set without Sealed values in the draft's format (SOS, TDM
+        and ECL have no regular Best of 1 Sealed) still shows the draft's own win rates."""
+        want = self.draft_format() if self._active_source == "arena" else ""
+        have = list(getattr(self.statuses.get(set_code), "formats", []) or [])
+        return want if want and have and want not in have else fmt
+
     def fmt(self) -> str:
         return "bo3" if self.fmt_bo3.isChecked() else "bo1"
 
@@ -506,6 +575,7 @@ class LivePickPanel(QWidget):
     def _clear_rank_state(self) -> None:
         self._rank_key = None
         self._pending_rank = None
+        self.help_label.setVisible(False)
         if self.rank_task.running:
             self.rank_task.cancel()
 
@@ -519,16 +589,10 @@ class LivePickPanel(QWidget):
     def refresh_sets(self, statuses: list[Any]) -> None:
         """Populate the set selector from sets that have a calculated model."""
         self.statuses = {s.set_code: s for s in statuses if getattr(s, "has_model", False)}
+        self._help_busy.clear()
+        self._help_failed.clear()
         cur = self.selected_set()
-        self.set_combo.blockSignals(True)
-        self.set_combo.clear()
-        for code in self.statuses:  # preserve Sets-tab order (newest first)
-            self.set_combo.addItem(code, code)
-        if cur and cur in self.statuses:
-            self.set_combo.setCurrentIndex(self.set_combo.findData(cur))
-        elif self.set_combo.count() > 0:
-            self.set_combo.setCurrentIndex(0)
-        self.set_combo.blockSignals(False)
+        self.set_combo.set_codes(list(self.statuses), keep=cur, default_index=0 if self.statuses else None)
         self._sync_format_buttons()
         self._update_controls()
 
@@ -638,6 +702,7 @@ class LivePickPanel(QWidget):
             self.set_combo.blockSignals(True)
             self.set_combo.setCurrentIndex(self.set_combo.findData(detected))
             self.set_combo.blockSignals(False)
+            self._follow_draft_format()
             self._sync_format_buttons()
 
         sc = detected if detected else self.selected_set()
@@ -648,7 +713,8 @@ class LivePickPanel(QWidget):
         knum = self.draft_state.get("pick_number") or 0
         ev = self.draft_state.get("event_name") or "Draft"
         done_tag = " · Draft completed" if self.draft_state.get("completed") else ""
-        self.pack_header.setText(f"Pack {pnum}, Pick {knum} · {sc or '?'} · {ev}{done_tag}")
+        dfmt = {"bo1": " · Best of 1", "bo3": " · Best of 3"}.get(self.draft_format(), "")
+        self.pack_header.setText(f"Pack {pnum}, Pick {knum} · {sc or '?'} · {ev}{dfmt}{done_tag}")
 
         if not sc or sc not in self.statuses:
             self._clear_rank_state()
@@ -717,6 +783,7 @@ class LivePickPanel(QWidget):
 
     def _run_ranking(self, set_code: str, pack: list[str | int], picked: list[str | int]) -> None:
         fmt = self._effective_format(set_code)
+        rates_fmt = self._rates_format(set_code, fmt)
         sort_mode = self.sort_mode()
         pack_copy = list(pack)
         picked_copy = list(picked)
@@ -726,7 +793,8 @@ class LivePickPanel(QWidget):
             missing_copy = list(self.draft_state.get("missing_cards") or [])
             seen_pick = int(self.draft_state.get("missing_seen_pick") or 0)
         own_known = bool((self.draft_state or {}).get("missing_own_pick_known", True))
-        req_key = (set_code, fmt, sort_mode, tuple(pack_copy), tuple(picked_copy), tuple(missing_copy), seen_pick, own_known)
+        req_key = (set_code, fmt, sort_mode, tuple(pack_copy), tuple(picked_copy), tuple(missing_copy), seen_pick, own_known,
+                   rates_fmt)
         self._rank_key = req_key
         if self.rank_task.running:
             self._pending_rank = (set_code, pack_copy, picked_copy)
@@ -743,9 +811,9 @@ class LivePickPanel(QWidget):
                 res_missing = self.api.rank_draft_pack(set_code, missing_copy, picked_copy, fmt=fmt, sort="value")
             rates: dict[str, Any] = {}
             try:
-                rates = self.api.card_winrates(set_code, fmt)
+                rates = self.api.card_winrates(set_code, rates_fmt)
             except Exception:  # noqa: BLE001 - the ranking does not need them
-                log.warning("win rates of %s %s not available", set_code, fmt, exc_info=True)
+                log.warning("win rates of %s %s not available", set_code, rates_fmt, exc_info=True)
             return dict(_rank_key=req_key, payload=res, missing=res_missing, winrates=rates)
 
         self.rank_task.run(job, label=f"rank pack {set_code} {fmt}")
@@ -765,6 +833,19 @@ class LivePickPanel(QWidget):
             missing_info = (0, True)
         self.last_result = dict(res or {})
         self.prov_banner.setVisible(bool(self.last_result.get("provisional")))
+        sc = str(self.last_result.get("set_code") or self._target_set_for_active() or "").upper()
+        pending = (
+            bool(self.last_result.get("deck_help_pending"))
+            and not bool(self.last_result.get("provisional"))
+            and self.sort_mode() == "color_penalty"
+            and bool(sc)
+            and getattr(self.api, "ensure_deck_help", None) is not None
+            and sc not in self._help_failed
+            and sc not in self._help_busy
+        )
+        self.help_label.setVisible(pending)
+        if pending:
+            self._start_deck_help(sc)
         self.color_bar.set_summary(self.last_result.get("pool_summary"))
 
         warns: list[str] = []
@@ -772,6 +853,11 @@ class LivePickPanel(QWidget):
             warns.extend(self.draft_state.get("warnings") or [])
             if not self._active_pack:
                 warns.append("The latest draft entry has no remaining cards in the pack.")
+            used = str(self.last_result.get("fmt") or "")
+            if used and self._rates_format(sc, used) != used:
+                names = {"bo1": "Best of 1", "bo3": "Best of 3"}
+                want = names[self.draft_format()]
+                warns.append(f"{sc} has no {want} card values, so the values are {names.get(used, used)}. The win rates are {want}, like your draft.")
         unmatched = self.last_result.get("unmatched") or []
         if unmatched:
             warns.append(f"{len(unmatched)} card(s) not found in {self.last_result.get('set_code')}: " + ", ".join(unmatched[:6]))
@@ -790,7 +876,7 @@ class LivePickPanel(QWidget):
             if self._ordered_by_rate():
                 cards = self._by_winrate(cards)
             else:
-                warns.append("No win rates for this set and format: the cards are ordered by value minus color penalty.")
+                warns.append("No win rates for this set and format: the cards are ordered by Score (recommended).")
         self.warn_box.set_lines(warns)
 
         self._show_cards(cards)
@@ -813,6 +899,70 @@ class LivePickPanel(QWidget):
         if self._rank_key is None or self._running_rank_key != self._rank_key or self._pending_rank is not None:
             return  # ignore errors from superseded or cancelled rank jobs
         self.errorOccurred.emit(short_error(tb), tb)
+
+    # ------------------------------------------------------------------ lazy mana-and-curve help job
+    def _start_deck_help(self, set_code: str) -> None:
+        sc = str(set_code or "").upper()
+        fn = getattr(self.api, "ensure_deck_help", None)
+        if not sc or fn is None or sc in self._help_failed or sc in self._help_busy:
+            return
+        if self.help_task.running:
+            if self._help_set != sc:
+                self._help_want = sc
+            return
+        self._help_set = sc
+        self._help_want = None
+
+        def job(progress=None, cancel=None):
+            try:
+                ok = bool(fn(sc, progress=progress, cancel=cancel))
+                return dict(set_code=sc, done=ok, busy=False)
+            except SetBusy:
+                return dict(set_code=sc, done=False, busy=True)
+
+        self.help_task.run(job, label=f"deck help {sc}")
+
+    def _on_help_result(self, res: Any) -> None:
+        if not isinstance(res, dict):
+            return
+        sc = str(res.get("set_code") or "").upper()
+        if not sc:
+            return
+        if res.get("busy"):
+            self._help_busy.add(sc)
+            cur = str((self.last_result or {}).get("set_code") or self._target_set_for_active() or "").upper()
+            if cur == sc:
+                self.help_label.setVisible(False)
+            return
+        if not res.get("done"):
+            self._help_failed.add(sc)
+            cur = str((self.last_result or {}).get("set_code") or self._target_set_for_active() or "").upper()
+            if cur == sc:
+                self.help_label.setVisible(False)
+            return
+        self._help_failed.discard(sc)
+        self._help_busy.discard(sc)
+        cur = str((self.last_result or {}).get("set_code") or self._target_set_for_active() or "").upper()
+        if cur == sc:
+            self.help_label.setVisible(False)
+            if self._active_pack or self._active_picked:
+                self._run_ranking(sc, self._active_pack, self._active_picked)
+
+    def _on_help_error(self, tb: str) -> None:
+        sc = self._help_set or ""
+        if sc:
+            self._help_failed.add(sc)
+        log.warning("deck help for %s failed: %s", sc, tb)
+        cur = str((self.last_result or {}).get("set_code") or self._target_set_for_active() or "").upper()
+        if cur == sc:
+            self.help_label.setVisible(False)
+
+    def _on_help_ended(self) -> None:
+        self._help_set = None
+        if self._help_want:
+            nxt = self._help_want
+            self._help_want = None
+            self._start_deck_help(nxt)
 
     # ------------------------------------------------------------------ pictures and their lines
     def _rec(self, card: dict[str, Any] | None) -> dict | None:
@@ -994,7 +1144,12 @@ class LivePickPanel(QWidget):
 
     def _on_card_hovered(self, card: dict[str, Any]) -> None:
         parts = []
-        if not self._ordered_by_rate() and card.get("rank_value_pp") not in (None, card.get("value_pp")):
+        has_adj = (
+            card.get("rank_value_pp") not in (None, card.get("value_pp"))
+            or abs(float(card.get("help_pp") or 0.0)) >= 0.005
+            or bool(card.get("penalty_pp"))
+        )
+        if not self._ordered_by_rate() and has_adj and card.get("rank_note"):
             parts.append(escape(str(card.get("rank_note") or "")))             # (how the score differs from the value)
         fit = escape(str(card.get("color_fit") or ""))
         if card.get("color_fit_detail"):
@@ -1021,6 +1176,7 @@ class LivePickPanel(QWidget):
         self.stop_watching()
         self.log_task.wait(ms)
         self.rank_task.wait(ms)
+        self.help_task.wait(ms)
 
 
 class LivePickHelperDialog(QDialog):

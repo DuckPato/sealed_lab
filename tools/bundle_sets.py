@@ -128,7 +128,7 @@ def _copy_cache_file(src: Path, dst: Path) -> None:
 
 
 def _copy_set(code: str, out: Path, with_written: bool) -> dict:
-    from sealed_lab import archetype_wins, bundled, color_commitment, config, deck_search, draft_insights, draft_provisional, draft_rank_picks, draft_stats, mulligan_summary, play_rates, provisional, splash_economics, written_report
+    from sealed_lab import archetype_wins, bundled, color_commitment, config, deck_help, deck_search, draft_insights, draft_provisional, draft_rank_picks, draft_stats, mulligan_summary, play_rates, provisional, splash_economics, written_report
 
     dest = out / code
     model = config.model_dir(code)
@@ -151,6 +151,8 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
     skip_raw_caches = {color_commitment.CACHE_FILENAME, draft_rank_picks.CACHE_FILENAME}
 
     if is_provisional(code):                       # pick-file model: no corpus, no written report, nothing that needs game data
+        for dh_name in (deck_help.HELP_FILE, deck_help.STAMP_FILE):
+            (dest / "model" / dh_name).unlink(missing_ok=True)
         # 1. Write draft_sleepers BEFORE draft_stats so draft_stats picks up the fresh sleepers file.
         if has_local_picks:
             ds = draft_insights.draft_sleepers(code, refresh=True, write_dir=dest / "model")
@@ -179,12 +181,14 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
         meta = json.loads((model / "meta.json").read_text(encoding="utf-8"))
         return dict(built_at=meta.get("built_at"))
 
-    # Precompute portable deck model scores, Sealed play rates, draft sleepers, and draft stats directly into dest/model
+    # Precompute portable deck model scores, Sealed play rates, deck help, draft sleepers, and draft stats directly into dest/model
     # without writing anything into the maintainer's app home. Write draft_sleepers BEFORE draft_stats.
     if (model / "cards.parquet").exists() and (model / "draws.npz").exists():
         deck_search.model_scores(code, write_dir=dest / "model")
         if all((cd / fn).exists() for fn in ("cards.parquet", "games.parquet", "pools.parquet", "deck_cards.parquet")):
             play_rates.play_rates_df(code, refresh=True, write_dir=dest / "model")
+        if (model / "reference.npz").exists() and (cd / "games.parquet").exists() and (cd / "deck_cards.parquet").exists():
+            deck_help.ensure_deck_help(code, write_dir=dest / "model")
         if has_local_picks:
             ds = draft_insights.draft_sleepers(code, refresh=True, write_dir=dest / "model")
             if not ds.get("available"):

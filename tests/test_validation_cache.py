@@ -500,7 +500,7 @@ def test_pool_concurrency_follows_the_memory_budget(tmp_path, monkeypatch):
         got = list(glm.run_parallel(_timed_task, tasks, 4))
     assert sorted(i for i, _s, _e in got) == list(range(6))
     spans = [(s, e) for _i, s, e in got]
-    most = max(sum(1 for s2, e2 in spans if s2 < e - 0.05 and e2 > s + 0.05) for s, e in spans)
+    most = max(sum(1 for s2, e2 in spans if s2 <= s + 0.05 < e2) for s, _e in spans)      # at one moment (a slow task may overlap two in a row)
     assert most <= 2, most
     assert b.pool.peak <= b.pool.budget and b.pool.used == 0
 

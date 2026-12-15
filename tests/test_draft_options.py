@@ -59,7 +59,7 @@ def test_calculate_set_passes_the_switch_and_a_set_without_draft_games_is_not_pe
 
     seen: list[dict] = []
     monkeypatch.setattr(corpus, "build_corpus", lambda *a, **k: None)
-    monkeypatch.setattr(api, "_precompute_analysis", lambda sc: None)
+    monkeypatch.setattr(api, "_precompute_analysis", lambda sc, **kw: None)
 
     def fake_calculate(set_code, **kw):
         seen.append(kw)

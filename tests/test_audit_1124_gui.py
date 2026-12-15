@@ -169,9 +169,10 @@ def test_watcher_offer_passes_its_course_key_to_the_import():
     t._watch_import()
     wait_until(lambda: not t.import_task.running)
     assert seen == [("Sealed_X", (1, 2))]
-    for b in (t.import_btn, t.strip_import_btn):                 # a click passes Qt's `checked` value, which is no course
-        b.click()
-        wait_until(lambda: not t.import_task.running)
+    t.import_action.trigger()                                    # triggering passes Qt's `checked` value, which is no course
+    wait_until(lambda: not t.import_task.running)
+    t.strip_import_btn.click()
+    wait_until(lambda: not t.import_task.running)
     assert seen[1:] == [None, None]
     t.wait(2000)
 

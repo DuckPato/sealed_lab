@@ -23,8 +23,27 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from sealed_lab import deck_help
+from sealed_lab.types import SetBusy
+
 from .widgets import resizable_columns
-from .widgets import Splitter, bulk_fill, TabHeader, empty_state, muted, primary_button, remember_splitter, short_error
+from .widgets import (
+    RESULT_TONE_ROLE,
+    ResultBadge,
+    ResultBadgeDelegate,
+    Splitter,
+    TabHeader,
+    apply_page_layout,
+    bulk_fill,
+    empty_state,
+    heading_font,
+    muted,
+    primary_button,
+    remember_splitter,
+    result_badge_tone,
+    row_height,
+    short_error,
+)
 from .workers import TaskController
 
 log = logging.getLogger(__name__)
@@ -38,7 +57,7 @@ EMPTY_DETAILED_OFF = ("Arena is not writing detailed logs, so events cannot be r
 EMPTY_NO_EVENTS = "No Sealed or Draft events yet. Play or open one in Arena, then press Refresh."
 PICK_COLUMNS = ["Pick", "Picked", "Value (pp)", "Best in pack", "Rank in pack", "Color fit"]
 MISS_PP = 2.0                                          # a pick this far (pp) below the pack's best is marked
-PICK_TIPS = {3: "The card Live pick's default order puts first for your picks so far: value minus color penalty",
+PICK_TIPS = {3: "The card Live pick's default order puts first for your picks so far: value, mana and curve help, color fit, and land adjustment",
              4: "Where your card stood in that order",
              5: "How the card fitted the colors of your earlier picks"}
 PICKS_LOADING = "Loading the pick-by-pick review..."
@@ -119,11 +138,20 @@ class MyEventsTab(QWidget):
         self._review_busy: str | None = None              # the key the review worker is loading
         self._reviews: dict[str, dict] = {}               # loaded reviews by event key, until the next refresh
         self._review_failed: set[str] = set()
+        self._help_set: str | None = None                 # set whose lazy deck_help background job is running
+        self._help_want: str | None = None
+        self._help_failed: set[str] = set()
+        self._help_busy: set[str] = set()
 
         self.review_task = TaskController(self)
         self.review_task.result.connect(self._on_review_result)
         self.review_task.error.connect(self._on_review_error)
         self.review_task.ended.connect(self._on_review_ended)
+
+        self.help_task = TaskController(self)
+        self.help_task.result.connect(self._on_help_result)
+        self.help_task.error.connect(self._on_help_error)
+        self.help_task.ended.connect(self._on_help_ended)
 
         self.task = TaskController(self)
         self.task.result.connect(self._on_result)
@@ -153,7 +181,9 @@ class MyEventsTab(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        resizable_columns(self.table, "my_events_list", flex=1)
+        self.table.verticalHeader().setDefaultSectionSize(row_height(self.table.font(), 28))
+        self.table.setItemDelegate(ResultBadgeDelegate(self.table))
+        resizable_columns(self.table, "my_events_list", flex=1, pad={3: ResultBadgeDelegate.PAD_H})
         self.table.itemSelectionChanged.connect(self._show_details)
 
         self.deck_title = QLabel("Deck")
@@ -161,7 +191,10 @@ class MyEventsTab(QWidget):
         self.rest_title = QLabel("Rest of the pool")
         self.rest_list = QListWidget()
         self.detail_head = QLabel("")
+        self.detail_head.setFont(heading_font(self.font(), 2))
         self.detail_head.setWordWrap(True)
+        self.detail_badge = ResultBadge("", "neutral")
+        self.detail_badge.hide()
         self.view_deck_btn = QPushButton("Deck")
         self.view_picks_btn = QPushButton("Picks")
         for b in (self.view_deck_btn, self.view_picks_btn):
@@ -174,6 +207,9 @@ class MyEventsTab(QWidget):
         self.picks_values_label.setWordWrap(True)
         self.picks_note_label = muted(QLabel(""))
         self.picks_note_label.setWordWrap(True)
+        self.picks_help_label = muted(QLabel(deck_help.WORKING_NOTE))
+        self.picks_help_label.setWordWrap(True)
+        self.picks_help_label.hide()
         self.picks_label = muted(QLabel(""))                # the reason when there is no review (empty state)
         self.picks_label.setWordWrap(True)
         self.picks_table = QTableWidget(0, len(PICK_COLUMNS))
@@ -213,6 +249,7 @@ class MyEventsTab(QWidget):
         picks_col.setContentsMargins(0, 0, 0, 0)
         picks_col.addWidget(self.picks_values_label)
         picks_col.addWidget(self.picks_note_label)
+        picks_col.addWidget(self.picks_help_label)
         picks_col.addWidget(self.picks_label)
         picks_col.addWidget(self.picks_table, 1)
         picks_page = QWidget()
@@ -236,7 +273,9 @@ class MyEventsTab(QWidget):
         main_w.setMinimumWidth(2 * DECK_MIN_W + 10)
         side_col = QVBoxLayout()
         side_col.setContentsMargins(0, 0, 0, 0)
+        side_col.setSpacing(6)
         side_col.addWidget(self.detail_head)
+        side_col.addWidget(self.detail_badge, 0, Qt.AlignmentFlag.AlignLeft)
         side_col.addWidget(self.warn_label)
         side_col.addStretch(1)
         side_col.addWidget(self.builder_btn)
@@ -265,13 +304,14 @@ class MyEventsTab(QWidget):
         remember_splitter(split, "myevents/v")
         self.split = split
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(8)
+        lay = apply_page_layout(QVBoxLayout(self))
         lay.addWidget(self.header)
         lay.addWidget(self.empty_label, 1)
         lay.addWidget(split, 1)
         self._show_details()
+
+    def _on_theme_changed(self) -> None:
+        self.table.viewport().update()
 
     # ------------------------------------------------------------------ loading
     def showEvent(self, event) -> None:
@@ -298,6 +338,8 @@ class MyEventsTab(QWidget):
         self.events = list(res.get("events") or [])
         self._reviews.clear()                              # a refresh may have stored more picks
         self._review_failed.clear()
+        self._help_busy.clear()
+        self._help_failed.clear()
         for w in self._info.get("warnings") or []:
             self.logMessage.emit(f"My events: {w}")
         i = self._info
@@ -327,12 +369,20 @@ class MyEventsTab(QWidget):
             score = ev.get("model_score")
             cells = [date_text(ev.get("first_seen", "")), ev.get("label") or ev.get("event", ""), FORMAT_NAMES.get(ev.get("fmt"), ev.get("fmt", "")),
                      record_text(ev), "—" if score is None else f"{score:.0f}", str(ev.get("n_cards", len(ev.get("pool") or [])))]
+            tone = result_badge_tone(
+                ev.get("wins"),
+                ev.get("losses"),
+                completed=bool(ev.get("completed")),
+                fmt=str(ev.get("fmt") or ""),
+            )
             for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
                 if c >= 3:
                     it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if c == 3 and ev.get("closed") and not ev.get("completed"):
-                    it.setToolTip(CLOSED_TIP)
+                if c == 3:
+                    it.setData(RESULT_TONE_ROLE, tone)
+                    if ev.get("closed") and not ev.get("completed"):
+                        it.setToolTip(CLOSED_TIP)
                 if c == 4:
                     it.setToolTip(MODEL_TIP)
                 self.table.setItem(r, c, it)
@@ -389,6 +439,7 @@ class MyEventsTab(QWidget):
             self.deck_title.setText("Deck")
             self.rest_title.setText("Rest of the pool")
             self.detail_head.setText("")
+            self.detail_badge.hide()
             self._want_review = None
             self.view_bar.hide()
             self.stack.setCurrentIndex(0)
@@ -399,7 +450,15 @@ class MyEventsTab(QWidget):
         nr = self._fill_list(self.rest_list, ev.get("rest_cards") or [])
         self.deck_title.setText(f"Deck ({nm} cards)" if nm else "Deck")
         self.rest_title.setText(f"Rest of the pool ({nr} cards)" if nr else "Rest of the pool")
-        self.detail_head.setText(f"{ev.get('label', '')}\n{record_text(ev)}")
+        tone = result_badge_tone(
+            ev.get("wins"),
+            ev.get("losses"),
+            completed=bool(ev.get("completed")),
+            fmt=str(ev.get("fmt") or ""),
+        )
+        self.detail_head.setText(str(ev.get("label", "")))
+        self.detail_badge.set_result(record_text(ev), tone)
+        self.detail_badge.show()
         draft = ev.get("kind") == "draft"
         self.view_bar.setVisible(draft)
         if not draft:
@@ -471,6 +530,7 @@ class MyEventsTab(QWidget):
         self.picks_table.hide()
         self.picks_values_label.hide()
         self.picks_note_label.hide()
+        self.picks_help_label.hide()
         self.picks_label.setText(reason)
         self.picks_label.show()
 
@@ -485,6 +545,18 @@ class MyEventsTab(QWidget):
         self.picks_values_label.setVisible(bool(rev.get("values_from")))
         self.picks_note_label.setText(str(rev.get("note") or ""))
         self.picks_note_label.setVisible(bool(rev.get("note")))
+        ev = self.selected_event()
+        sc = str(rev.get("set_code") or (ev.get("set") if ev else "") or "").upper()
+        pending = (
+            bool(rev.get("deck_help_pending"))
+            and bool(sc)
+            and getattr(self.api, "ensure_deck_help", None) is not None
+            and sc not in self._help_failed
+            and sc not in self._help_busy
+        )
+        self.picks_help_label.setVisible(pending)
+        if pending:
+            self._start_deck_help(sc)
         t = self.picks_table
         t.setRowCount(len(rows))
         muted_brush = QBrush(QColor(150, 150, 150))
@@ -497,11 +569,79 @@ class MyEventsTab(QWidget):
                     it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if missed(row):
                     it.setForeground(muted_brush)
-                    it.setToolTip(f"{abs(row['value_diff_pp']):.1f} points below the best card of the pack (color penalty included)")
+                    it.setToolTip(f"{abs(row['value_diff_pp']):.1f} points below the best card of the pack (score includes help, land adjustment, and color penalty)")
                 elif c == 5 and row.get("color_fit_detail"):
                     it.setToolTip(str(row["color_fit_detail"]))
                 t.setItem(r, c, it)
         t.show()
+
+    def _start_deck_help(self, set_code: str) -> None:
+        sc = str(set_code or "").upper()
+        fn = getattr(self.api, "ensure_deck_help", None)
+        if not sc or fn is None or sc in self._help_failed or sc in self._help_busy:
+            return
+        if self.help_task.running:
+            if self._help_set != sc:
+                self._help_want = sc
+            return
+        self._help_set = sc
+        self._help_want = None
+
+        def job(progress=None, cancel=None):
+            try:
+                ok = bool(fn(sc, progress=progress, cancel=cancel))
+                return dict(set_code=sc, done=ok, busy=False)
+            except SetBusy:
+                return dict(set_code=sc, done=False, busy=True)
+
+        self.help_task.run(job, label=f"deck help {sc}")
+
+    def _on_help_result(self, res: Any) -> None:
+        if not isinstance(res, dict):
+            return
+        sc = str(res.get("set_code") or "").upper()
+        if not sc:
+            return
+        ev = self.selected_event()
+        cur_sc = str((ev or {}).get("set") or "").upper()
+        if res.get("busy"):
+            self._help_busy.add(sc)
+            if cur_sc == sc:
+                self.picks_help_label.hide()
+            return
+        if not res.get("done"):
+            self._help_failed.add(sc)
+            if cur_sc == sc:
+                self.picks_help_label.hide()
+            return
+        self._help_failed.discard(sc)
+        self._help_busy.discard(sc)
+        # Drop cached reviews for this set so opening or refreshing Picks gets the new scores with help.
+        ev_by_key = {str(e.get("key")): str(e.get("set") or "").upper() for e in self.events}
+        for k in list(self._reviews):
+            rv_sc = str((self._reviews[k] or {}).get("set_code") or ev_by_key.get(k, "")).upper()
+            if rv_sc == sc:
+                self._reviews.pop(k, None)
+        if cur_sc == sc:
+            self.picks_help_label.hide()
+            if self.stack.currentIndex() == 1 and self._want_review is not None:
+                self._show_review()
+
+    def _on_help_error(self, tb: str) -> None:
+        sc = self._help_set or ""
+        if sc:
+            self._help_failed.add(sc)
+        log.warning("deck help for %s failed: %s", sc, tb)
+        ev = self.selected_event()
+        if str((ev or {}).get("set") or "").upper() == sc:
+            self.picks_help_label.hide()
+
+    def _on_help_ended(self) -> None:
+        self._help_set = None
+        if self._help_want:
+            nxt = self._help_want
+            self._help_want = None
+            self._start_deck_help(nxt)
 
     def open_in_builder(self) -> None:
         ev = self.selected_event()
@@ -517,3 +657,4 @@ class MyEventsTab(QWidget):
     def wait(self, ms: int = 8000) -> None:
         self.task.wait(ms)
         self.review_task.wait(ms)
+        self.help_task.wait(ms)

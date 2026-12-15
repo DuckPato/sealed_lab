@@ -154,14 +154,38 @@ def _delete_written(code: str) -> None:
             (_written_dir() / f"{code}.{ext}").unlink(missing_ok=True)
 
 
+def _bundle_replaces_deck_help(src: Path, sd: Path) -> bool:
+    """True when the bundle carries a `deck_help.parquet` that is missing from or differs from the installed ready-made set."""
+    from sealed_lab import deck_help
+
+    src_pq = src / "model" / deck_help.HELP_FILE
+    if not src_pq.is_file():
+        return False
+    dst_pq = sd / "model" / deck_help.HELP_FILE
+    if not dst_pq.is_file():
+        return True
+    src_st = src / "model" / deck_help.STAMP_FILE
+    dst_st = sd / "model" / deck_help.STAMP_FILE
+    try:
+        if src_st.is_file():
+            if not dst_st.is_file() or src_st.read_bytes() != dst_st.read_bytes():
+                return True
+        return src_pq.read_bytes() != dst_pq.read_bytes()
+    except OSError:
+        return True
+
+
 def _install_one(code: str, src: Path, info: dict, version: str) -> str:
     """Install one bundled set; returns "installed", "current" or "own" (skipped)."""
+    from sealed_lab import deck_help, play_rates
+
     if _is_own(code):
         log.info("ready-made set %s skipped: the set was calculated from your own files", code)
         return "own"
     old = _read_json(marker_path(code)) if marker_path(code).exists() else None
     if old and old.get("complete", True) and old.get("built_at") == info.get("built_at"):
-        return "current"
+        if not _bundle_replaces_deck_help(src, config.set_dir(code)):
+            return "current"
     if not (src / "model" / "meta.json").is_file():
         raise FileNotFoundError(f"the bundled set {code} is incomplete")
     meta = _read_json(src / "model" / "meta.json")
@@ -196,6 +220,8 @@ def _install_one(code: str, src: Path, info: dict, version: str) -> str:
             shutil.move(str(w_js), str(wd / f"{code}.json"))
             written = True
         registry.write_text_atomic(sd / MARKER, json.dumps(dict(base, complete=True, written=written)))
+    deck_help.forget(code)
+    play_rates.forget(code)
     return "installed"
 
 

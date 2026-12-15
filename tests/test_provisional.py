@@ -330,7 +330,7 @@ def test_a_game_file_makes_the_set_stale_and_a_normal_calculation_replaces_it(ca
         return meta
 
     monkeypatch.setattr(pipeline, "calculate", fake_normal)
-    monkeypatch.setattr(api, "_precompute_analysis", lambda sc: None)
+    monkeypatch.setattr(api, "_precompute_analysis", lambda sc, **kw: None)
     monkeypatch.setattr(prov, "calculate", lambda *a, **k: calls.append("provisional"))
     api.calculate_set(SET, fetch_scryfall=False)
     assert calls == ["corpus", "normal"]                                  # the provisional path was NOT taken

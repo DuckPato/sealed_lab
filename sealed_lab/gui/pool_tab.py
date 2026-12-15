@@ -14,8 +14,9 @@ from html import escape
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -40,7 +41,6 @@ from .deck_view import DeckView, fetch_context
 from .deckbuilder import DeckBuilder, ImageStore
 from .set_detector import SetDetector
 from .widgets import (
-    Splitter,
     BusyStrip,
     CardPreview,
     ElidedCombo,
@@ -49,16 +49,20 @@ from .widgets import (
     FlowLayout,
     ModeBadge,
     PasteEdit,
+    SetCombo,
+    SetInfoStore,
+    Splitter,
     TabHeader,
+    UI_CONTROL_GAP,
     WarningBox,
+    apply_page_layout,
     color_tag,
     empty_state,
+    help_button,
+    more_button,
     muted,
     new_settings,
     pct,
-    ModeBadge,
-    TabHeader,
-    empty_state,
     primary_button,
     remember_splitter,
     semantic,
@@ -143,6 +147,7 @@ class _PoolPasteEdit(PasteEdit):
 class PoolTab(QWidget):
     _mode = "sealed"                         # the window's Sealed | Draft switch (set_mode)
     logMessage = Signal(str)
+    statusMessage = Signal(str)
     errorOccurred = Signal(str, str)
     busyChanged = Signal(bool)
     busySetChanged = Signal(str)          # the set being built / scored right now ("" = none)
@@ -160,7 +165,10 @@ class PoolTab(QWidget):
         self.statuses: dict[str, Any] = {}           # sets that have a model
         self.set_code: str | None = None
         self.set_source = ""                         # "detected" | "chosen" | ""
+        self._set_detail = ""
         self.manual_set: str | None = None           # the user's choice when the cards do not tell the set
+        self._set_store = SetInfoStore.for_api(api)
+        self._set_store.updated.connect(self._refresh_set_display)
         self.calculating: set[str] = set()
         self.result: BuildResult | ScoreResult | None = None
         self.result_key: tuple | None = None
@@ -209,9 +217,7 @@ class PoolTab(QWidget):
         self.task.error.connect(self._on_error)
         self.task.cancelled.connect(self._on_cancelled)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(8)
+        root = apply_page_layout(QVBoxLayout(self))
         # the "new sealed pool in Arena" banner: the very top of the tab, so it shows whether or not the pool input is
         self.watch_banner = QFrame()
         self.watch_banner.setObjectName("watchBanner")
@@ -254,7 +260,7 @@ class PoolTab(QWidget):
         self.set_label.setTextFormat(Qt.TextFormat.RichText)
         self.set_label.setWordWrap(True)
         srow.addWidget(self.set_label, 1)
-        self.set_combo = ElidedCombo()
+        self.set_combo = SetCombo(self.api)
         self.set_combo.setToolTip("The cards do not tell which set this is: choose it (only sets with a model are listed)")
         self.set_combo.setVisible(False)
         self.set_combo.activated.connect(self._on_set_chosen)
@@ -267,10 +273,7 @@ class PoolTab(QWidget):
         fl.setSpacing(2)
         frow = QHBoxLayout()
         frow.addWidget(QLabel("<b>Format</b>"))
-        self.format_help = QToolButton()
-        self.format_help.setText("?")
-        self.format_help.setAutoRaise(True)
-        self.format_help.setToolTip(H.FORMAT_HELP)
+        self.format_help = help_button(H.FORMAT_HELP)
         frow.addWidget(self.format_help)
         frow.addStretch(1)
         fl.addLayout(frow)
@@ -321,26 +324,35 @@ class PoolTab(QWidget):
         self.detector.cleared.connect(self._on_cleared)
         self.text.textChanged.connect(self._on_text_changed)
 
-        row = FlowLayout(spacing=6)                     # wraps in a narrow column (wider system fonts) instead of widening it
+        row = FlowLayout(spacing=UI_CONTROL_GAP)        # wraps in a narrow column (wider system fonts) instead of widening it
         self.build_btn = primary_button("Build best decks")
-        self.score_btn = QPushButton("Score only")
-        self.score_btn.setToolTip("Score the pasted deck (the Deck section) without searching for better builds: fast.  The result opens "
-                                  "in the Deck Builder, where you can edit it.")
-        self.import_btn = QPushButton("Import from Arena log")
-        self.import_btn.setToolTip("Read the card pool of your most recent Sealed event from Arena's Player.log "
-                                   "(needs Options > Account > 'Detailed Logs (Plugin Support)' enabled in Arena; on Linux it is searched for "
-                                   "under Steam/Proton, Lutris, Bottles and Wine)")
-        self.trainer_btn = QPushButton("Pool trainer")
-        self.trainer_btn.setToolTip("Practice building a real top-pilot 17Lands Sealed pool blind (model values hidden), then Reveal & grade "
-                                    "your 40-card build against the model's #1 family and the 17Lands pilot's actual deck & record.")
-        self.live_pick_btn = QPushButton("Live pick")
-        self.live_pick_btn.setToolTip("Open the Draft Assistant's Live pick: your current Arena draft pack ranked by card value and color fit")
-        self.live_pick_btn.clicked.connect(self.livePickRequested)
+        self.more_btn, self.more_menu = more_button("More", self)
+        self.more_btn.setToolTip("Score only, Pool trainer, and Live pick")
+        self.score_action = QAction("Score only", self.more_menu)
+        self.score_action.setToolTip("Score the pasted deck (the Deck section) without searching for better builds: fast.  The result opens "
+                                     "in the Deck Builder, where you can edit it.")
+        self.import_action = QAction("Import from Arena log", self.more_menu)
+        self.import_action.setToolTip("Read the card pool of your most recent Sealed event from Arena's Player.log "
+                                      "(needs Options > Account > 'Detailed Logs (Plugin Support)' enabled in Arena; on Linux it is searched for "
+                                      "under Steam/Proton, Lutris, Bottles and Wine)")
+        self.trainer_action = QAction("Pool trainer", self.more_menu)
+        self.trainer_action.setToolTip("Practice building a real top-pilot 17Lands Sealed pool blind (model values hidden), then Reveal & grade "
+                                       "your 40-card build against the model's #1 family and the 17Lands pilot's actual deck & record.")
+        self.live_pick_action = QAction("Live pick", self.more_menu)
+        self.live_pick_action.setToolTip("Open the Draft Assistant's Live pick: your current Arena draft pack ranked by card value and color fit")
+        self.live_pick_action.triggered.connect(lambda _c=False: self.livePickRequested.emit())
+        for act in (self.score_action, self.trainer_action, self.live_pick_action):
+            self.more_menu.addAction(act)
+        self.import_btn = QPushButton(self.import_action.text())      # the quickest way to a pool: beside Build, not under More
+        self.import_btn.setToolTip(self.import_action.toolTip())
+        self.import_btn.clicked.connect(self.import_action.trigger)
         row.addWidget(self.build_btn)
-        row.addWidget(self.score_btn)
         row.addWidget(self.import_btn)
-        row.addWidget(self.trainer_btn)
-        row.addWidget(self.live_pick_btn)
+        self.copy_pool_btn = QPushButton("Copy pool")
+        self.copy_pool_btn.setToolTip("Copy this pool as text, to paste into Arena, a website or a message")
+        self.copy_pool_btn.clicked.connect(self.copy_pool)
+        row.addWidget(self.copy_pool_btn)
+        row.addWidget(self.more_btn)
         ll.addLayout(row)
         self.lock_note = QLabel("")
         self.lock_note.setWordWrap(True)
@@ -441,12 +453,16 @@ class PoolTab(QWidget):
         self.edit_pool_btn.setToolTip("Show the pool input again (the pasted list, the format and the card-name choices)")
         self.edit_pool_btn.clicked.connect(self.show_input)
         self.strip_import_btn = QPushButton("Import from Arena")
-        self.strip_import_btn.setToolTip(self.import_btn.toolTip())
+        self.strip_import_btn.setToolTip(self.import_action.toolTip())
         self.strip_import_btn.clicked.connect(lambda: self.import_from_log())        # (clicked's bool is not a course)
         self.strip_trainer_btn = QPushButton("Pool trainer")
-        self.strip_trainer_btn.setToolTip(self.trainer_btn.toolTip())
+        self.strip_trainer_btn.setToolTip(self.trainer_action.toolTip())
         self.strip_trainer_btn.clicked.connect(lambda: self.start_trainer())
+        self.strip_copy_btn = QPushButton("Copy pool")
+        self.strip_copy_btn.setToolTip(self.copy_pool_btn.toolTip())
+        self.strip_copy_btn.clicked.connect(self.copy_pool)
         sl.addWidget(self.edit_pool_btn)
+        sl.addWidget(self.strip_copy_btn)
         sl.addWidget(self.strip_import_btn)
         sl.addWidget(self.strip_trainer_btn)
         self.pool_strip.setVisible(False)
@@ -491,7 +507,7 @@ class PoolTab(QWidget):
         self.trainer_title.setTextFormat(Qt.TextFormat.RichText)
         self.trainer_title.setWordWrap(True)
         t_top.addWidget(self.trainer_title, 1)
-        self.trainer_set_combo = ElidedCombo()
+        self.trainer_set_combo = SetCombo(self.api)
         self.trainer_set_combo.setToolTip("Set to deal practice pools from")
         self.trainer_set_combo.activated.connect(lambda _i: self.start_trainer(str(self.trainer_set_combo.currentData() or "")))
         t_top.addWidget(self.trainer_set_combo)
@@ -555,9 +571,9 @@ class PoolTab(QWidget):
         self.build_btn.setToolTip("Search for the best decks of this pool (Ctrl+Enter)")
 
         self.build_btn.clicked.connect(self.build)
-        self.score_btn.clicked.connect(self.score_only)
-        self.import_btn.clicked.connect(lambda: self.import_from_log())        # (clicked's bool is not a course)
-        self.trainer_btn.clicked.connect(lambda: self.start_trainer())
+        self.score_action.triggered.connect(lambda _c=False: self.score_only())
+        self.import_action.triggered.connect(lambda _c=False: self.import_from_log())
+        self.trainer_action.triggered.connect(lambda _c=False: self.start_trainer())
         self.watch_import_btn.clicked.connect(self._watch_import)
         self.watch_dismiss_btn.clicked.connect(self._watch_dismiss)
         self.watch_check.toggled.connect(self._on_watch_toggled)
@@ -648,7 +664,7 @@ class PoolTab(QWidget):
             return
         pool = getattr(res, "pool", None)
         n = sum(pool.values()) if pool else 0
-        bits = [str(res.set_code), {"dbo1": "Draft Bo1", "dbo3": "Draft Bo3"}.get(str(res.fmt)) or str(res.fmt).capitalize()]
+        bits = [self._set_store.label(str(res.set_code)), {"dbo1": "Draft Bo1", "dbo3": "Draft Bo3"}.get(str(res.fmt)) or str(res.fmt).capitalize()]
         if n:
             bits.append(f"{n} cards")
         self.pool_strip_label.setText("  ·  ".join(bits))
@@ -682,22 +698,15 @@ class PoolTab(QWidget):
 
     def _fill_set_combo(self, select: str | None) -> None:
         """The inline chooser: a "choose" placeholder, then the sets that have a model."""
-        self.set_combo.blockSignals(True)
-        self.set_combo.clear()
-        self.set_combo.addItem("— choose the set —", "")
-        for code in self.statuses:                             # (the Sets tab's order: newest release first)
-            self.set_combo.addItem(code, code)
-        self.set_combo.setCurrentIndex(max(self.set_combo.findData(select or ""), 0))
-        self.set_combo.blockSignals(False)
-        self.trainer_set_combo.blockSignals(True)
+        self.set_combo.set_codes(
+            list(self.statuses),
+            prepend=[("— choose the set —", "")],
+            keep=select or "",
+            default_index=0,
+        )
         cur_tr = str(self.trainer_set_combo.currentData() or "")
-        self.trainer_set_combo.clear()
-        for code in self.statuses:
-            if not getattr(self.statuses[code], "provisional", False):          # (the trainer deals real pools: it needs game data)
-                self.trainer_set_combo.addItem(code, code)
-        if cur_tr in self.statuses:
-            self.trainer_set_combo.setCurrentIndex(max(self.trainer_set_combo.findData(cur_tr), 0))
-        self.trainer_set_combo.blockSignals(False)
+        tr_codes = [c for c in self.statuses if not getattr(self.statuses[c], "provisional", False)]
+        self.trainer_set_combo.set_codes(tr_codes, keep=cur_tr if cur_tr in tr_codes else "", default_index=0)
 
     def set_calculating(self, sets: set[str]) -> None:
         """Sets being recalculated right now: actions on them wait, everything else stays usable."""
@@ -724,12 +733,16 @@ class PoolTab(QWidget):
         ok = free and bool(self.set_code) and not self._locked_set() and self._fmt_ok()
         has_text = bool(self.text.toPlainText().strip())
         self.build_btn.setEnabled(ok and has_text)
-        self.score_btn.setEnabled(ok and has_text)
-        self.import_btn.setEnabled(free and not self.import_task.running and getattr(self.api, "import_arena_log", None) is not None)
-        self.strip_import_btn.setEnabled(self.import_btn.isEnabled())
+        self.score_action.setEnabled(ok and has_text)
+        self.copy_pool_btn.setEnabled(has_text)
+        self.strip_copy_btn.setEnabled(has_text)
+        import_ok = free and not self.import_task.running and getattr(self.api, "import_arena_log", None) is not None
+        self.import_action.setEnabled(import_ok)
+        self.import_btn.setEnabled(import_ok)
+        self.strip_import_btn.setEnabled(import_ok)
         trainer_ok = (free and any(not getattr(st_, "provisional", False) for st_ in self.statuses.values())
                       and getattr(self.api, "sample_trainer_pool", None) is not None)
-        self.trainer_btn.setEnabled(trainer_ok)
+        self.trainer_action.setEnabled(trainer_ok)
         self.strip_trainer_btn.setEnabled(trainer_ok)
         if self.trainer_state is not None:
             tb = self.trainer_builder
@@ -840,14 +853,23 @@ class PoolTab(QWidget):
         self._set_current(code, "chosen", f"{sc}/{total} cards matched" if total else "")
         self._run_check()
 
+    def _render_set_label(self) -> None:
+        if self.set_code:
+            self._set_store.ensure_codes([self.set_code])
+            tag = "detected" if self.set_source == "detected" else "chosen by you"
+            label = escape(self._set_store.label(self.set_code))
+            self.set_label.setText(f"Set: <b>{label}</b> — {tag}" + (f" ({self._set_detail})" if self._set_detail else ""))
+        else:
+            self.set_label.setText(f"Set: {self._set_detail}" if self._set_detail else "Set: not known yet")
+
+    def _refresh_set_display(self) -> None:
+        self._render_set_label()
+        self._update_strip()
+
     def _set_current(self, code: str | None, source: str, detail: str = "") -> None:
         changed = code != self.set_code
-        self.set_code, self.set_source = code, source
-        if code:
-            tag = "detected" if source == "detected" else "chosen by you"
-            self.set_label.setText(f"Set: <b>{code}</b> — {tag}" + (f" ({detail})" if detail else ""))
-        else:
-            self.set_label.setText(f"Set: {detail}" if detail else "Set: not known yet")
+        self.set_code, self.set_source, self._set_detail = code, source, detail
+        self._render_set_label()
         if changed:
             self._load_set_info()
             self.setChanged.emit(code or "")
@@ -1277,8 +1299,8 @@ class PoolTab(QWidget):
     def score_only(self) -> None:
         self._start("score")
 
-    def load_exported_deck(self, set_code: str, fmt: str, text: str, auto_score: bool = True) -> bool:
-        """Load an Arena Deck/Sideboard export sent from Deck Search, select its set/format, and optionally score it."""
+    def load_exported_deck(self, set_code: str, fmt: str, text: str, auto_score: bool = True, source: str = "opened from Deck Search") -> bool:
+        """Load an Arena Deck/Sideboard export sent from another tab (`source`), select its set/format, and optionally score it."""
         sc = (set_code or "").upper()
         if not text.strip():
             return False
@@ -1289,7 +1311,7 @@ class PoolTab(QWidget):
         self.text.setPlainText(text)
         if sc in self.statuses:
             self.set_combo.setVisible(False)
-            self._set_current(sc, "chosen", "opened from Deck Search")
+            self._set_current(sc, "chosen", source)
             want = fmt if fmt in ("bo1", "bo3") and self._fmt_available(fmt) else None
             if want:
                 self._fmt_user = (sc, want)
@@ -1299,6 +1321,18 @@ class PoolTab(QWidget):
                 self.score_only()
             return True
         return False
+
+    def build_if_ready(self) -> None:
+        """Build the best decks of a pool another tab sent, unless a build runs or the set is being calculated."""
+        if not self.task.running and not self._locked_set() and self._fmt_ok():
+            self.build()
+
+    def copy_pool(self) -> None:
+        """The pool as it stands in the input, to the clipboard."""
+        text = self.text.toPlainText().strip()
+        if text:
+            QApplication.clipboard().setText(text + "\n")
+            self.statusMessage.emit("Copied your pool to the clipboard.")
 
     def _rebuild_clicked(self) -> None:
         self._start("score" if self.result_key and self.result_key[-1] == "score" else "build")

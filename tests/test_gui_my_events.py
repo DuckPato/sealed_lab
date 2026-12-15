@@ -99,7 +99,7 @@ def test_details_and_view_switch(tab):
     assert not tab.view_bar.isHidden() and tab.stack.currentIndex() == 0
     tab.table.selectRow(2)                                    # Sealed: no Deck | Picks switch
     assert tab.view_bar.isHidden() and tab.stack.currentIndex() == 0
-    assert "Sealed" in tab.detail_head.text() and "7\u20132" in tab.detail_head.text()
+    assert "Sealed" in tab.detail_head.text() and "7\u20132" in tab.detail_badge.text() and tab.detail_badge.tone() == "good"
 
 
 def test_pick_review_table(tab):

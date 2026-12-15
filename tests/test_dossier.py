@@ -350,8 +350,8 @@ def test_report_tab_dossier_button_offscreen(tmp_path, monkeypatch):
         app.processEvents()
         time.sleep(0.01)
     assert rt.current is not None
-    assert rt.dossier_btn.text().startswith("Archetype dossier")
-    assert rt.dossier_btn.isEnabled()
+    assert rt.dossier_action.text().startswith("Archetype dossier")
+    assert rt.dossier_action.isEnabled()
 
     target = tmp_path / "out" / "tst_dossier.html"
     target.parent.mkdir()
@@ -361,7 +361,7 @@ def test_report_tab_dossier_button_offscreen(tmp_path, monkeypatch):
     monkeypatch.setattr(export_ui, "open_file", lambda path: opened.append(path) or True)
 
     fmt = rt.fmt()
-    rt.dossier_btn.click()
+    rt.dossier_action.trigger()
     assert asked and Path(asked[0]).name == f"TST_{fmt}_dossier.html"
 
     t_end = time.time() + 5.0
@@ -377,7 +377,7 @@ def test_report_tab_dossier_button_offscreen(tmp_path, monkeypatch):
     # Cancelled dialog writes nothing
     target.unlink()
     monkeypatch.setattr(export_ui, "get_save_file_name", lambda parent, title, start, flt: ("", flt))
-    rt.dossier_btn.click()
+    rt.dossier_action.trigger()
     app.processEvents()
     assert not target.exists() and len(opened) == 1
 
@@ -387,7 +387,7 @@ def test_report_tab_dossier_button_offscreen(tmp_path, monkeypatch):
     while (rt._loaded_key != ("ALL", "") or rt.task.running) and time.time() < t_end:
         app.processEvents()
         time.sleep(0.01)
-    assert not rt.dossier_btn.isEnabled() and "Not available for All sets" in rt.dossier_btn.toolTip()
+    assert not rt.dossier_action.isEnabled() and "Not available for All sets" in rt.dossier_action.toolTip()
 
     rt.wait()
     rt.close()

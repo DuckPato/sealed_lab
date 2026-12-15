@@ -79,9 +79,12 @@ def win(qapp, tmp_path):
 
 
 def _select(win, code):
+    from PySide6.QtCore import Qt
+
     t = win.sets_tab.set_table
     for r in range(t.rowCount()):
-        if t.item(r, 0).text() == code:
+        it = t.item(r, 0)
+        if it is not None and (it.data(Qt.ItemDataRole.UserRole) or it.text()) == code:
             t.selectRow(r)
             return
     raise AssertionError(code)

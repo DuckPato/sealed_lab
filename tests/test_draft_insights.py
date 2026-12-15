@@ -474,7 +474,7 @@ def test_report_tab_draft_sleepers_normal_missing_and_provisional(monkeypatch):
         )
         assert rt.message.text() == prov.UNAVAILABLE
         assert not rt.message.isVisible()                       # (Draft mode: the Sealed-report banner is hidden, see Limited Lab)
-        assert not rt.refresh_btn.isEnabled()
+        assert not rt.refresh_action.isEnabled()
         sec_p = rt._secs["draft_sleepers"]
         txt_p = " ".join(lab.text() for lab in sec_p.findChildren(QLabel))
         assert "Provisional values" in txt_p

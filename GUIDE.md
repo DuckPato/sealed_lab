@@ -20,22 +20,27 @@ The full tour of every tab, setting and number. New here? Start with the [README
 
 ---
 
+**Day or night:** the button at the top right switches between light and dark colors and remembers your choice. **View > Theme > Same as
+the system** follows your computer's own setting; that is how the app starts until you choose.
+
 ## 1. Sets tab
 
 ### Your data folder
 
 The app follows **one data folder**. By default it is where your 17lands downloader saves, with one sub-folder per set code
-(for example `HOB\`). The folder is shown at the top with **Change…**, **Open** and **Rescan**.
+(for example `TST\`). The folder sits on one quiet line at the top with a **Folder…** button: **Change folder…**, **Open folder**
+and **Look for new files**.
 
 - **Files it picks up:** any mix of `game_data_public.<SET>.<EVENT>.csv.gz`, `draft_data_…`, `replay_data_…` and `cards.csv`,
-  for the sets the app tracks.
-- **When it looks:** at start, when the folder changes on disk, when you come back to the window, and on **Rescan**.
+  for the sets added to the app.
+- **When it looks:** at start, when the folder changes on disk, when you come back to the window, and on
+  **Folder… > Look for new files**.
 - **How files are handled:**
   - Files are read in place, never copied.
   - A newer file for the same set and event replaces the old one.
   - A file that disappears is flagged "missing" and stays registered; a model already built is not dropped.
-- **A set's own folder:** a set can use its own folder instead of `<data folder>\<SET>`. Dropping a folder on the window makes
-  it that set's folder; dropping files registers them.
+- **A set's own folder:** under **More > Choose folder for this set…**, a set can use its own folder instead of
+  `<data folder>\<SET>`. Dropping a folder on the window makes it that set's folder; dropping files registers them.
 
 **Useful files per set:**
 
@@ -56,42 +61,53 @@ The app follows **one data folder**. By default it is where your 17lands downloa
 **"New data set aside"** on the set panel means a newly added file could not be read. The set is calculated without it (or with the
 file's earlier version), and the app tries it again after its next update.
 
-### Set status
+### Set status and one-click updates
 
-One row per set, with one status:
+One row per set, with its symbol, full name, code, plain-word state and one button:
 
-| Status | Meaning |
-|---|---|
-| **Ready** | the model is built from exactly the tracked files |
-| **Recalculation pending** | new or changed data, or never used; the tooltip names the files |
-| **Queued** | waiting for its turn |
-| **Calculating 43%** | running |
-| **Failed — see details** | the panel shows the error and traceback; every failure is also in `logs\errors.log` with time, operation and set |
+| State | Meaning | Button |
+|---|---|---|
+| **Ready · Updated Dec 13** | the model fits the files on disk and nothing new is waiting on 17Lands (ready-made sets also show **Ready** until new data arrives) | none |
+| **Update available** | new files on 17Lands, or new or changed files on disk not used yet | **Update** (with the download size if any) |
+| **Not added** | known from your folder or 17Lands' list, hidden behind **Show N more sets** until expanded | **Add** (with the download size if any) |
+| **Waiting** / **Downloading 43%** / **Calculating 43%** | in progress | **Cancel** |
+| **Failed** | a step failed; **Details** opens the error and traceback on the right (also in `logs\errors.log`) | **Try again** and **Details** |
 
-**Greyed rows** are sets that have a folder in the data folder, or are on 17lands' list, but are not tracked. Click one to track
-its folder or download its files.
+- **One click does everything:** **Update** and **Add** download what is missing (skipping brand-new optional draft pick files by
+  default), take the files in and calculate the set until it shows **Ready**. Nothing downloads or calculates without a click, and
+  the download size is shown first.
+- **New 17lands data (top strip):** when new files are waiting on 17Lands, a one-sentence bar appears at the top of the window with
+  **Update** (running the same one-click path), **Not now** and **Details** (the file checklist, including optional draft pick files
+  and **Don't ask again for these**).
+- **Update all** appears only when two or more added sets have updates.
 
 ### The set panel
 
-The right-hand panel shows the selected set:
+The right-hand panel puts what most people want first:
 
-- games, events and dates per format, replay games, number of cards;
-- when the model was built, how long it took, and which optional components are on;
-- the hold-out verdict per format against a model without deck information, calibration and castability;
-- the deployed combination and the draft → Sealed transfer λ;
+- the set badge, status and **Open report**;
+- any warnings or failure details in plain words;
+- games, events and dates per format, replay games and number of cards;
 - the best 5 cards per format;
-- the tracked files (collapsed).
+- whether draft models are also built.
+
+Model statistics (when it was updated, how long it took, log loss, calibration, hold-out verdict, optional components, castability,
+deployed combination, draft → Sealed transfer λ and data signature) and the file list sit unchanged inside the closed
+**Technical details** section.
 
 ---
 
 ## 2. Calculating a set
 
-### Calculate and the queue
+### Updates, the queue and More
 
-- Press **Calculate**, or **Add to queue** while something is running: sets are calculated one after another.
-- The queue strip lists them, each with a ✕ button. **Cancel** stops the running one; **Cancel all** also empties the queue.
+- Click **Update** or **Add** on several sets (or click **Update all**): sets wait in line and run one after another.
+- While a set is running, its row and progress line show the step ("Downloading 2 of 3 files", "Calculating") with a **Cancel**
+  button. Cancelling or hitting an error keeps the set's previous model working and leaves finished downloads on disk, so
+  **Try again** picks up from what is left.
 - A set being calculated is blocked only for that set elsewhere in the app.
-- The settings below are in the collapsed **Advanced** group; the log is behind **Log**.
+- **More** holds **Calculate again** (after changing Advanced settings), **Choose folder for this set…**, **Remove set…** (which
+  asks first and explains what is deleted and what stays), **Advanced** and **Log**.
 
 ### Quick calculation
 
@@ -154,7 +170,7 @@ While the app runs it watches Arena's log (**Watch Arena for new sealed pools**,
 If the paste is an Arena **deck export with Deck and Sideboard sections**, the Deck is treated as your own build:
 
 - a first tab **Your deck** (fully editable, compared with the best family) comes before the families;
-- **Score only** scores it without searching (fast).
+- **More > Score only** scores it without searching (fast).
 
 ### Deck families
 
@@ -176,6 +192,7 @@ Every tab opens in the visual deck builder (MTGO style): card images in columns,
   deck; drag a deck basic onto the strip, or double-click it in the deck, to take it out. The "Basics: − ● n +" buttons above
   the deck add or remove each color. Every change is one Undo step.
 - **Card preview:** the large preview under the pool list follows the mouse over the pasted list and the deck builder.
+- **Set names and symbols** come from Scryfall once and are cached too; without internet a set shows its code in a small frame.
 - **Card images** come from Scryfall once and are cached in `%LOCALAPPDATA%\sealed_lab\images` (on Linux: `~/.sealed_lab/images`).
 
 ### Live scoring
@@ -264,6 +281,8 @@ your best 23 playable cards in its colors. The Deck Builder's **See in Report** 
 
 ### Export and Cheat sheet
 
+Both are under the **More** button at the top right of the tab.
+
 - **Export…** saves the page as one HTML file.
 - **Cheat sheet…** saves one printable page and opens it in the browser: best color pairs, the best commons and uncommons of each
   color, the deck shape to aim for, play or draw, cards to pick up and traps to avoid. It needs no internet and fits one A4 or
@@ -343,7 +362,7 @@ On both pages, rest the mouse on a row to see the card with a small chart of its
 
 Choose the set and **Format** at the top; the three sub-tabs share that choice.
 
-> Live pick is a guide, not a rule: it knows card values and your colors, not your curve or synergies.
+> Live pick is a guide, not a rule: it knows card values, typical mana and curve help, and your colors, not your own curve or synergies.
 
 ### Live pick
 
@@ -373,7 +392,8 @@ Rest the mouse on a card. The panel at the right shows its value, how its score 
 
 - The blue dot is the card's win rate when drawn, the grey dot the win rate of all decks of those colors.
 - The number under each bar is how often it was drawn. Your own colors are in bold. **RG+** is a Red-Green deck with a splash.
-- **Best of 1** uses Premier Draft games, **Best of 3** Traditional Draft games.
+- **Best of 1** uses Premier Draft games, **Best of 3** Traditional Draft games. The app picks the format of the draft it reads from
+  Arena; if you click the other one, it stays for that draft.
 - 17lands.com shows more games than its public files hold, so its numbers differ a little.
 
 A win rate is not the card's value: it is also higher for cards that better players or stronger decks play. The model takes that out
@@ -398,15 +418,16 @@ for the **Value**, and does not use these win rates.
 
 | Order | How it ranks |
 |---|---|
-| **Value minus color penalty** (default) | the **Score**: the value, less a penalty for cards that do not fit your colors |
+| **Score (recommended)** (default) | the **Score**: the value, plus the card's average mana and curve help, plus any land adjustment, less a penalty for cards that do not fit your colors |
 | **Color fit first, then value** | every card in your colors before every other card |
 | **Plain value (color fit tiebreak)** | your colors only break ties |
 | **Win rate when drawn** | the win rate over all decks, without your colors; cards with few games are pulled toward the average. Not tested |
 
+- **Mana and curve help:** measured from decks of the set by replacing one copy of the card with another card from the same deck (a basic land for a nonbasic land), so cards that smooth mana or fill the curve move up and ones that strain them move down. Your two colors still come from the plain card values. Hover a card to see how its score adds up. For a set calculated before this update, it is worked out once in the background; sets with pick data only, or ready-made sets without game data, do not have it.
 - **The penalty grows with your picks.** It starts at 0 and is full after 14 picks: 4 points for an off-color card, 2 for a partly
   matching one. Early on the best card usually wins; later, an off-color card must be much better to come first.
-- In simulated drafts the default built slightly better decks than **Color fit first**. The decks were scored by the model, not by real
-  games.
+- In simulated drafts, adding mana and curve help built better decks than ranking by value and color penalty alone, and real games
+  agreed for decks holding helpful cards. The pick order itself was not tested in real games.
 - Your choice is remembered.
 
 **How lands are ranked**
@@ -446,8 +467,8 @@ Your own Sealed and Draft events, read from Arena's log and kept in a local jour
 
 - **Columns:** date, event, format, record, model score and cards. Arena Direct events count as Sealed.
 - **Deck** shows the deck and the rest of the pool.
-- **Picks** shows a draft's pick-by-pick review: your pick, its value, the card Live pick's default order puts first, your card's rank
-  in that order, and its color fit. A grey row is a pick that scored 2 points or more below the first card.
+- **Picks** shows a draft's pick-by-pick review: your pick, its value, the card Live pick's default order (**Score (recommended)**)
+  puts first, your card's rank in that order, and its color fit. A grey row is a pick that scored 2 points or more below the first card.
 - **Open in Deck Builder** loads the pool.
 
 **Missing results**
@@ -473,7 +494,7 @@ Your own Sealed and Draft events, read from Arena's log and kept in a local jour
 | **Low data** | The card has little play in the target format; its value leans on the Bo1 or draft estimate. |
 
 The report states, out of sample, whether the model beats simple baselines (mean GIH WR of the deck) and how well calibrated it
-is. Read it after every Calculate on a new set.
+is. Read it after updating a new set.
 
 ---
 
@@ -483,4 +504,4 @@ is. Read it after every Calculate on a new set.
 - **Table columns:** drag the border between two column names. Double-click it to fit the column to its text. Right-click the column
   names for **Reset column widths**.
 - Sizes and widths are remembered between sessions.
-- The Sets tab shows the full path and note of the selected file in the pane below the file list.
+- The Sets tab shows the full path and note of each file inside **Technical details > Files**.

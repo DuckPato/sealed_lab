@@ -154,40 +154,39 @@ def main() -> None:
         print(p)
 
     def pick(code: str) -> None:
-        t = st.set_table
-        for row in range(t.rowCount()):
-            if t.item(row, 0).text() == code:
-                t.selectRow(row)
+        st._select_code(code)
         pump(app, 0.6)
 
-    # 1. Sets tab at first start: TST is greyed (17lands has it, you don't yet) -> Download...
+    # 1. Sets tab at first start: TST is not added yet (17lands has it) -> Add
     win.tabs.setCurrentWidget(st)
+    if not st.more_sets_btn.isChecked():
+        st.more_sets_btn.setChecked(True)
+    until(app, lambda: "add" in st.row_action_buttons("TST"), what="the Add button")
     pick("TST")
     shot("01_sets_first_start")
-    # 2. the download panel at the top of the window
-    st.panel.download_btn.click()
-    until(app, lambda: win.datasets.isVisible(), what="download panel")
-    pump(app, 0.4)
-    shot("02_download_panel")
-    win.datasets.download_btn.click()
-    until(app, lambda: "TST" in fake_api._files, 30, "download")
-    pump(app, 1.0)
-    if win.datasets.isVisible():                           # (it may stay up with a "done" line)
-        win.datasets.setVisible(False)
-    st.refresh()
-    until(app, lambda: not st.busy, what="rescan")
-    # 3. TST is tracked: Calculate
-    pick("TST")
-    shot("03_sets_calculate")
+    # 2. one click: it downloads ...
+    os.environ["SEALED_LAB_FAKE_DELAY"] = "0.3"
+    st.row_action_buttons("TST")["add"].click()
+    until(app, lambda: st.downloading == "TST" and st.run_frac > 0.3, what="downloading")
+    shot("02_sets_downloading")
     os.environ["SEALED_LAB_FAKE_DELAY"] = "0.08"
-    st.calc_btn.click()
-    until(app, lambda: st.running is not None and st.run_frac > 0.45, what="calculating")
-    shot("04_sets_calculating")
+    # 3. ... and calculates by itself
+    until(app, lambda: st.running == "TST" and st.run_frac > 0.45, 60, "calculating")
+    shot("03_sets_calculating")
     os.environ["SEALED_LAB_FAKE_DELAY"] = "0.002"
     until(app, lambda: not st.busy, 120, "calculated")
     pick("TST")
     until(app, lambda: "TST" in st.overviews, what="overview")
-    shot("05_sets_ready")
+    shot("04_sets_ready")
+    # newer data on 17lands: the line at the top and the Update button of the set
+    new = [fake_api.make_dataset_item("TST", "game", "TradSealed", "updated", 24_000_000)]
+    win.datasets.populate(new)
+    win.datasets.checkCompleted.emit(new)
+    pump(app, 0.4)
+    shot("05_sets_update")
+    win.datasets.hide_panel()
+    win.datasets.checkCompleted.emit([])
+    pump(app, 0.4)
 
     # 4. Deck builder: paste the pool, the set is detected
     win.tabs.setCurrentWidget(win.pool_tab)

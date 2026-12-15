@@ -452,7 +452,7 @@ def test_draft_tab_and_main_window_gui(tmp_path, monkeypatch):
         assert da.set_code() == "TST"
         assert da.fmt() == "bo1"
         assert not dt.message.isVisibleTo(dt)
-        assert DT.OBSERVED_NOTE in dt.note_label.text()
+        assert DT.OBSERVED_NOTE in dt.note_help.toolTip()
 
         # Verify Value column values in Bo1 vs Bo3
         bo1_vals = {r["name"]: r["value_pp"] for r in dt.model.rows}

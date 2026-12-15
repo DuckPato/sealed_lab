@@ -93,26 +93,38 @@ def win(qapp, data_dir):
     QApplication.processEvents()
 
 
+def _row_code(t, r: int) -> str:
+    it = t.item(r, 0)
+    return str(it.data(Qt.ItemDataRole.UserRole) or it.text()) if it is not None else ""
+
+
 def select_set(win: MainWindow, code: str) -> None:
     t = win.sets_tab.set_table
     for r in range(t.rowCount()):
-        if t.item(r, 0).text() == code:
+        if _row_code(t, r) == code:
             t.selectRow(r)
             return
     raise AssertionError(code)
 
 
 def row_state(win: MainWindow, code: str) -> str:
-    t = win.sets_tab.set_table
-    for r in range(t.rowCount()):
-        if t.item(r, 0).text() == code:
-            return t.item(r, 1).text()
-    raise AssertionError(code)
+    return win.sets_tab.row_state_text(code)
+
+
+def _trigger_calc(win: MainWindow, code: str) -> None:
+    st = win.sets_tab
+    select_set(win, code)
+    btns = st.row_action_buttons(code)
+    if "update" in btns:
+        btns["update"].click()
+    elif "retry" in btns:
+        btns["retry"].click()
+    else:
+        st.recalc_action.trigger()
 
 
 def calculate(win: MainWindow, code: str = "NEO") -> None:
-    select_set(win, code)
-    win.sets_tab.calc_btn.click()
+    _trigger_calc(win, code)
     wait_until(lambda: idle(win), what="calculate")
 
 
@@ -153,21 +165,24 @@ def test_window_structure(win):
     assert st.fetch_cb.isChecked()
     assert not hasattr(st, "file_table") and not hasattr(st, "add_files_btn")                      # no file drop UI any more
     assert win.acceptDrops()
-    assert st.advanced.isHidden() and st.log.isHidden()                                              # compact: Advanced and the log are folded away
-    st.advanced_btn.setChecked(True)
+    assert st.advanced.isHidden() and st.log.isHidden()                                              # compact: Advanced and the log are folded away under More
+    st.advanced_action.setChecked(True)
     assert not st.advanced.isHidden() and st.recency_combo.isVisibleTo(st)
 
 
 def test_sets_listing_and_status_texts(win):
     st = win.sets_tab
     t = st.set_table
-    assert t.rowCount() == 2 and [t.horizontalHeaderItem(c).text() for c in range(4)] == ["Set", "Status", "Games per format", "Built at"]
-    assert "Ready" in row_state(win, "TST") and "Recalculation pending" in row_state(win, "NEO")
-    r_tst = [r for r in range(2) if t.item(r, 0).text() == "TST"][0]
-    assert "bo3 20,310" in t.item(r_tst, 2).text()
+    assert t.rowCount() == 2 and t.columnCount() == 2 and not t.horizontalHeader().isVisible()
+    assert "Ready" in row_state(win, "TST") and "Updated Oct 20" in row_state(win, "TST")
+    assert "Update available" in row_state(win, "NEO")
+    assert st.row_action_buttons("TST") == {}                                      # Ready: no action button
+    assert "update" in st.row_action_buttons("NEO") and st.row_action_buttons("NEO")["update"].text() == "Update"
+    r_tst = [r for r in range(2) if _row_code(t, r) == "TST"][0]
+    assert t.item(r_tst, 0).text() == "Test Set  TST"
     r_neo = 1 - r_tst
-    assert "data never used yet" in t.item(r_neo, 1).toolTip()
-    assert list(win.pool_tab.statuses) == ["TST"]                                 # only sets with a model feed the Pool tab
+    assert "data never used yet" in t.item(r_neo, 0).toolTip()
+    assert list(win.pool_tab.statuses) == ["TST"]                                  # only sets with a model feed the Pool tab
     assert st.report_btn.isEnabled() is False                                      # NEO is selected: no model, no report
     select_set(win, "TST")
     assert st.report_btn.isEnabled()
@@ -177,25 +192,26 @@ def test_pending_reason_names_the_new_files(win, data_dir):
     write_dataset(data_dir / "TST", "game_data_public.TST.TradSealed.csv.gz")
     write_dataset(data_dir / "TST", "game_data_public.TST.Sealed.csv.gz")
     win.sets_tab.rescan(manual=True)
-    wait_until(lambda: idle(win) and "Recalculation pending" in row_state(win, "TST"), what="scan")
+    wait_until(lambda: idle(win) and "Update available" in row_state(win, "TST"), what="scan")
     st = fake_api.set_status("TST")
     assert st.stale and st.pending and st.pending[0].startswith("2 new or changed files: game_data_public.TST.")
     t = win.sets_tab.set_table
-    r = [r for r in range(t.rowCount()) if t.item(r, 0).text() == "TST"][0]
-    assert "2 new or changed files" in t.item(r, 1).toolTip()
+    r = [r for r in range(t.rowCount()) if _row_code(t, r) == "TST"][0]
+    assert "2 new or changed files" in t.item(r, 0).toolTip()
     select_set(win, "TST")
-    wait_until(lambda: win.sets_tab.panel.pending_box.isVisibleTo(win.sets_tab.panel), what="pending box")
+    wait_until(lambda: win.sets_tab.panel.pending_box.isVisibleTo(win.sets_tab.panel), what="update available box")
     assert "2 new or changed files" in win.sets_tab.panel.pending_label.text()
 
 
-# --------------------------------------------------------------------------- tracked data folder
+# --------------------------------------------------------------------------- data folder
 
 def test_folder_row_and_scan_registers_new_files(win, data_dir):
     st = win.sets_tab
-    assert str(data_dir) in st.folder_label.text() and "picked up automatically" in st.folder_note.text()
-    assert {st.change_btn.text(), st.open_btn.text(), st.rescan_btn.text()} == {"Change…", "Open", "Rescan"}
-    assert st.open_btn.isEnabled()
-    # files for a tracked set (a model exists) and for an unknown set (not registered: the set stays untracked)
+    assert str(data_dir) in st.folder_label.text() and "picked up automatically" in st.folder_help.toolTip()
+    assert st.folder_btn.text() == "Folder…"
+    assert {st.change_action.text(), st.open_action.text(), st.scan_action.text()} == {"Change folder…", "Open folder", "Look for new files"}
+    assert st.open_action.isEnabled()
+    # files for an added set (a model exists) and for an unknown set (not registered: the set stays not added)
     write_dataset(data_dir / "TST", "game_data_public.TST.TradSealed.csv.gz")
     write_dataset(data_dir / "TST", "replay_data_public.TST.TradSealed.csv.gz")
     write_dataset(data_dir / "ABC", "game_data_public.ABC.Sealed.csv.gz")
@@ -205,12 +221,14 @@ def test_folder_row_and_scan_registers_new_files(win, data_dir):
     kinds = {(f.kind, f.event) for f in fake_api.set_status("TST").files}
     assert ("game", "TradSealed") in kinds and ("replay", "TradSealed") in kinds                 # replay stays replay
     assert fake_api.set_status("ABC").files == []
-    assert st.scan_label.text().startswith("Last scan")                       # (the folder watcher may have registered them first)
+    assert st.scan_label.text().startswith("Folder checked")
     # a second scan finds nothing new (size and mtime are known)
     st.rescan(manual=True)
     wait_until(lambda: idle(win) and "nothing new" in st.scan_label.text(), what="second scan")
-    # ABC shows up greyed (a folder with 17lands files, not tracked)
-    wait_until(lambda: "ABC" in [st.set_table.item(r, 0).text() for r in range(st.set_table.rowCount())], what="untracked row")
+    # ABC is hidden behind "Show 1 more set" until expanded
+    assert st.more_sets_btn.isVisibleTo(st) and "Show 1 more set" in st.more_sets_btn.text()
+    st.more_sets_btn.setChecked(True)
+    wait_until(lambda: "ABC" in [_row_code(st.set_table, r) for r in range(st.set_table.rowCount())], what="unadded row")
 
 
 def test_watcher_picks_up_files_placed_in_the_folder(win, data_dir):
@@ -229,8 +247,7 @@ def test_scan_leaves_the_calculating_set_alone_and_looks_again_afterwards(win, d
     fake_api._models["TST"]["stale"] = True
     st.refresh()
     wait_until(lambda: idle(win), what="refresh")
-    select_set(win, "TST")
-    st.calc_btn.click()
+    _trigger_calc(win, "TST")
     wait_until(lambda: st.running == "TST", what="running")
     write_dataset(data_dir / "TST", "game_data_public.TST.TradDraft.csv.gz")
     n = len(fake_api.scan_calls)
@@ -242,7 +259,7 @@ def test_scan_leaves_the_calculating_set_alone_and_looks_again_afterwards(win, d
     wait_until(lambda: not st.running, 30, "calculation done")
     wait_until(lambda: len(fake_api.scan_calls) > n and idle(win), what="the deferred scan after the calculation")
     assert any(f.event == "TradDraft" for f in fake_api.set_status("TST").files)
-    assert "Recalculation pending" in row_state(win, "TST")                           # the model is now older than the data
+    assert "Update available" in row_state(win, "TST")                                   # the model is now older than the data
 
 
 def test_window_activation_rescans_at_most_once_a_minute(win):
@@ -260,7 +277,7 @@ def test_window_activation_rescans_at_most_once_a_minute(win):
 def test_missing_files_are_flagged_not_dropped(win, data_dir):
     f = write_dataset(data_dir / "TST", "game_data_public.TST.TradSealed.csv.gz")
     win.sets_tab.rescan(manual=True)
-    wait_until(lambda: idle(win) and "pending" in row_state(win, "TST"), what="registered")
+    wait_until(lambda: idle(win) and "Update available" in row_state(win, "TST"), what="registered")
     n_files = len(fake_api.set_status("TST").files)
     f.unlink()
     win.sets_tab.rescan(manual=True)
@@ -268,9 +285,9 @@ def test_missing_files_are_flagged_not_dropped(win, data_dir):
     assert len(fake_api.set_status("TST").files) == n_files                                       # still registered
     select_set(win, "TST")
     panel = win.sets_tab.panel
-    wait_until(lambda: "TST" in win.sets_tab.overviews and panel.files_table.rowCount() == n_files, what="files in the expander")
+    wait_until(lambda: "TST" in win.sets_tab.overviews and panel.files_table.rowCount() == n_files, what="files in Technical details")
     assert any(panel.files_table.item(r, 5).text() == "MISSING" for r in range(panel.files_table.rowCount()))
-    assert "no longer on disk" in panel.warn_label.text() and "MISSING" in panel.files.toggle.text() or "missing" in panel.files.toggle.text()
+    assert "no longer on disk" in panel.warn_label.text() and ("MISSING" in panel.files.toggle.text() or "missing" in panel.files.toggle.text())
 
 
 def test_untracked_sets_are_greyed_and_can_be_tracked(win, data_dir):
@@ -279,35 +296,35 @@ def test_untracked_sets_are_greyed_and_can_be_tracked(win, data_dir):
     fake_api.untracked_remote.append(dict(set_code="QQQ", events=["PremierDraft", "Sealed"]))
     st = win.sets_tab
     st.refresh()
-    wait_until(lambda: st.set_table.rowCount() == 4 and idle(win), what="untracked rows")
-    codes = [st.set_table.item(r, 0).text() for r in range(st.set_table.rowCount())]
+    wait_until(lambda: st.more_sets_btn.isVisibleTo(st) and idle(win), what="Show more sets toggle")
+    assert st.set_table.rowCount() == 2                                                          # unadded sets start hidden
+    assert st.more_sets_btn.text() == "Show 2 more sets"
+    st.more_sets_btn.setChecked(True)
+    wait_until(lambda: st.set_table.rowCount() == 4 and idle(win), what="unadded rows shown")
+    codes = [_row_code(st.set_table, r) for r in range(st.set_table.rowCount())]
     assert codes == ["NEO", "TST", "QQQ", "XYZ"]
-    assert row_state(win, "XYZ").endswith("Not tracked")
-    it = st.set_table.item(3, 0)
-    assert it.font().italic() and "2 file(s) on disk" in st.set_table.item(3, 2).text()
-    assert "1 on 17lands" not in st.set_table.item(2, 2).text() and "on 17lands" in st.set_table.item(2, 2).text()
-    # greyed rows can be hidden
-    st.show_untracked_cb.setChecked(False)
+    assert st.set_table.item(1, 0).text() == "Test Set  TST"
+    assert row_state(win, "XYZ").endswith("Not added")
+    assert row_state(win, "QQQ").endswith("Not added")
+    assert st.row_action_buttons("XYZ")["add"].text() == "Add"
+    assert st.row_action_buttons("QQQ")["add"].text() == "Add (10 MB)"
+    # unadded rows can be hidden again
+    st.more_sets_btn.setChecked(False)
     assert st.set_table.rowCount() == 2
-    st.show_untracked_cb.setChecked(True)
-    # click on XYZ: the panel offers the folder, and a download is offered only for sets 17lands lists
+    st.more_sets_btn.setChecked(True)
+    # click on XYZ: the panel offers Add + Choose folder for this set
     select_set(win, "XYZ")
     p = st.panel
-    assert p.untracked_box.isVisibleTo(p) and p.use_btn.isVisibleTo(p) and not p.download_btn.isVisibleTo(p)
+    assert p.untracked_box.isVisibleTo(p) and p.add_btn.isVisibleTo(p) and p.choose_btn.isVisibleTo(p)
     assert "XYZ" in p.untracked_label.text() and "2 17lands file" in p.untracked_label.text()
-    assert not st.calc_btn.isEnabled()
+    assert not st.recalc_action.isEnabled()
     select_set(win, "QQQ")
-    assert p.download_btn.isVisibleTo(p) and not p.use_btn.isVisibleTo(p) and p.choose_btn.isVisibleTo(p)
-    p.download_btn.click()                                                                       # the existing download flow lists the files
-    wait_until(lambda: win.datasets.isVisible(), what="datasets panel")
-    assert [i.name for i in win.datasets.items] == ["game_data_public.QQQ.PremierDraft.csv.gz", "game_data_public.QQQ.Sealed.csv.gz"]
-    win.datasets.hide_panel()
-    # track XYZ from its folder: its files are registered at once and the row turns into a normal one
+    assert p.add_btn.isVisibleTo(p) and "10 MB" in p.add_btn.text() and p.choose_btn.isVisibleTo(p)
+    # Add XYZ with one click: registers its local files AND builds its model -> Ready
     select_set(win, "XYZ")
-    p.use_btn.click()
-    wait_until(lambda: idle(win) and "XYZ" in [s.set_code for s in win.sets_tab.statuses], what="tracked")
-    assert "Recalculation pending" in row_state(win, "XYZ") and len(fake_api.set_status("XYZ").files) == 2
-    assert win.sets_tab.selected_set() == "XYZ" and win.sets_tab.calc_btn.isEnabled()
+    p.add_btn.click()
+    wait_until(lambda: idle(win) and "XYZ" in [s.set_code for s in win.sets_tab.statuses] and "Ready" in row_state(win, "XYZ"), what="added to Ready")
+    assert len(fake_api.set_status("XYZ").files) == 2 and fake_api.set_status("XYZ").has_model
 
 
 def test_set_can_have_its_own_folder(win, tmp_path):
@@ -342,8 +359,6 @@ def test_drop_a_folder_tracks_it_a_file_registers_it(win, tmp_path, data_dir):
 
 
 def test_set_statistics_panel(win):
-    from PySide6.QtCore import QCoreApplication  # noqa: F401
-
     st = win.sets_tab
     select_set(win, "TST")
     p = st.panel
@@ -351,16 +366,21 @@ def test_set_statistics_panel(win):
     d = p.data_label.text()
     assert "Draft" in d and "Bo1 Sealed" in d and "Bo3 Traditional Sealed" in d and "49,977" in d and "20,310" in d
     assert "83,410" in d and "2026-09-03" in d and "Replay games" in d and "57,000" in d
-    m = p.model_label.text()
-    assert "Built" in m and "7 min 49 s" in m and "matches the tracked files" in m
-    assert "✔&nbsp;Opponent&nbsp;matchups" in m and "✘&nbsp;Recency&nbsp;weighting" in m and "✔&nbsp;Castability" in m             # components on / off
-    assert "beats the no-deck-information baseline" in m and "calibration slope 1.08" in m
-    assert "Deployed combination" in m and "matchups, castability" in m
-    assert "λ = 0.80 ± 0.05" in m and "Draft → Bo1" in m
     top = p.top_label.text()
     assert top.count("Iron Knight") == 2 or top.count("pp</b>") == 10                          # 5 cards per format, two formats
     assert "Bo3 Traditional Sealed" in top and "Bo1 Sealed" in top
-    # the file list is a collapsed expander, still reachable
+    assert p.report_btn.isVisibleTo(p) and p.report_btn.isEnabled()
+    # Technical details (all model stats + files) starts collapsed and keeps everything unchanged
+    assert not p.tech_details.toggle.isChecked() and not p.model_box.isVisibleTo(p)
+    p.tech_details.set_expanded(True)
+    assert p.model_box.isVisibleTo(p)
+    m = p.model_label.text()
+    assert "Updated" in m and "7 min 49 s" in m and "matches the current files" in m
+    assert "✔&nbsp;Opponent&nbsp;matchups" in m and "✘&nbsp;Recency&nbsp;weighting" in m and "✔&nbsp;Castability" in m
+    assert "beats the no-deck-information baseline" in m and "calibration slope 1.08" in m
+    assert "Deployed combination" in m and "matchups, castability" in m
+    assert "λ = 0.80 ± 0.05" in m and "Draft → Bo1" in m
+    # the file list is a collapsed expander inside Technical details, still reachable
     assert not p.files.toggle.isChecked() and p.files_table.isHidden()
     assert p.files.toggle.text() == "Files (4)"
     p.files.set_expanded(True)
@@ -391,26 +411,25 @@ def test_calculate_progress_and_refresh(win):
     seen = []
     win.sets_tab.task.progress.connect(lambda f, m: seen.append((f, m)))
     select_set(win, "NEO")
-    assert win.sets_tab.calc_btn.text() == "Calculate"
-    win.sets_tab.calc_btn.click()
+    upd = win.sets_tab.row_action_buttons("NEO")["update"]
+    assert upd.text() == "Update"
+    upd.click()
     wait_until(lambda: win.sets_tab.running == "NEO", what="start")
-    assert win.sets_tab.cancel_btn.isEnabled()
-    assert win.sets_tab.calc_btn.text() == "Add to queue" and not win.sets_tab.calc_btn.isEnabled()      # NEO is already running
+    assert win.sets_tab.cancel_btn.isEnabled() and "cancel" in win.sets_tab.row_action_buttons("NEO")
     assert "Calculating" in row_state(win, "NEO")
     wait_until(lambda: idle(win), what="calculate")
     assert seen and seen[-1][0] == pytest.approx(1.0)
-    assert win.sets_tab.progress.value() == 1000 and "Done: NEO model built" in win.sets_tab.progress_label.text()
-    assert "Ready" in row_state(win, "NEO") and win.sets_tab.calc_btn.text() == "Calculate"
+    assert win.sets_tab.progress.value() == 1000 and "NEO is ready" in win.sets_tab.progress_label.text()
+    assert "Ready" in row_state(win, "NEO") and win.sets_tab.row_action_buttons("NEO") == {}
     assert "NEO" in win.pool_tab.statuses
     assert "Ingesting" in win.sets_tab.log.toPlainText()
 
 
 def test_calculate_cancel(win, monkeypatch):
     monkeypatch.setenv("SEALED_LAB_FAKE_DELAY", "0.03")
-    select_set(win, "NEO")
-    win.sets_tab.calc_btn.click()
+    _trigger_calc(win, "NEO")
     wait_until(lambda: win.sets_tab.progress.value() > 0, what="some progress")
-    win.sets_tab.cancel_btn.click()
+    win.sets_tab.row_action_buttons("NEO")["cancel"].click()
     wait_until(lambda: idle(win), what="cancel")
     assert "cancelled" in win.sets_tab.progress_label.text()
     assert fake_api.set_status("NEO").has_model is False and "NEO" not in win.sets_tab.failed
@@ -422,26 +441,24 @@ def test_queue_runs_sets_one_after_another(win, monkeypatch):
     st = win.sets_tab
     st.refresh()
     wait_until(lambda: st.set_table.rowCount() == 4 and idle(win), what="four sets")
+    assert st.update_all_btn.isVisibleTo(st)                                               # 3 sets have updates
     order = []
     st.calcSetChanged.connect(lambda c: order.append(c))
     for code in ("NEO", "AAA", "BBB"):
-        select_set(win, code)
-        st.calc_btn.click()
+        _trigger_calc(win, code)
     assert st.running == "NEO" and st.queued() == ["AAA", "BBB"]
-    assert st.calc_btn.text() == "Add to queue"
-    assert "Queued (#1)" in row_state(win, "AAA") and "Queued (#2)" in row_state(win, "BBB")
+    assert "Waiting" in row_state(win, "AAA") and "Waiting" in row_state(win, "BBB")
     assert list(st.queue_strip.chips) == ["NEO", "AAA", "BBB"] and set(st.queue_strip.remove_buttons) == {"AAA", "BBB"}
     assert st.cancel_all_btn.isVisibleTo(st)
     # removing a waiting set takes it out of the queue
     st.queue_strip.remove_buttons["BBB"].click()
-    assert st.queued() == ["AAA"] and "BBB" not in st.queue_strip.chips and "pending" in row_state(win, "BBB")
+    assert st.queued() == ["AAA"] and "BBB" not in st.queue_strip.chips and "Update available" in row_state(win, "BBB")
     # the same set cannot be queued twice
-    select_set(win, "AAA")
-    assert not st.calc_btn.isEnabled()
+    assert st.enqueue("AAA") is False
     wait_until(lambda: idle(win), 30, "queue")
     assert [c for c in order if c] == ["NEO", "AAA"] and order[-1] == ""                  # one after the other, none at the end
-    assert "Ready" in row_state(win, "NEO") and "Ready" in row_state(win, "AAA") and "pending" in row_state(win, "BBB")
-    assert st.queue_strip.empty.isVisibleTo(st)
+    assert "Ready" in row_state(win, "NEO") and "Ready" in row_state(win, "AAA") and "Update available" in row_state(win, "BBB")
+    assert not st.queue_strip.isVisibleTo(st)
 
 
 def _mk(win, name: str) -> Path:
@@ -456,15 +473,13 @@ def test_cancel_cancels_the_running_set_and_the_queue_continues(win, monkeypatch
     st.refresh()
     wait_until(lambda: st.set_table.rowCount() == 3 and idle(win), what="three sets")
     for code in ("NEO", "AAA"):
-        select_set(win, code)
-        st.calc_btn.click()
+        _trigger_calc(win, code)
     wait_until(lambda: st.progress.value() > 50, what="NEO running")
     st.cancel_btn.click()                                                              # "Cancel": the running set only
     wait_until(lambda: st.running == "AAA", what="the queue goes on")
     assert not fake_api.set_status("NEO").has_model
     # "Cancel all" empties the queue and cancels the running set
-    select_set(win, "NEO")
-    st.calc_btn.click()
+    _trigger_calc(win, "NEO")
     assert st.queued() == ["NEO"]
     st.cancel_all_btn.click()
     assert st.queued() == [] and not st.cancel_all_btn.isVisibleTo(st)
@@ -477,22 +492,23 @@ def test_failed_calculation_shows_the_failed_state_and_logs(win):
 
     fake_api.calc_fail["NEO"] = "scryfall exploded"
     st = win.sets_tab
-    select_set(win, "NEO")
-    st.calc_btn.click()
+    _trigger_calc(win, "NEO")
     wait_until(lambda: idle(win) and win.last_error is not None, what="failure")
     assert "scryfall exploded" in win.last_error[0] and "Traceback" in win.last_error[1]
-    assert "Failed — see details" in row_state(win, "NEO")
+    assert "Failed" in row_state(win, "NEO")
+    btns = st.row_action_buttons("NEO")
+    assert set(btns) == {"retry", "details"} and btns["retry"].text() == "Try again" and btns["details"].text() == "Details"
     t = st.set_table
-    assert "scryfall exploded" in t.item([r for r in range(2) if t.item(r, 0).text() == "NEO"][0], 1).toolTip()
+    assert "scryfall exploded" in t.item([r for r in range(2) if _row_code(t, r) == "NEO"][0], 0).toolTip()
     assert st.failed["NEO"][0].endswith("scryfall exploded")
     p = st.panel
     assert p.failed_box.isVisibleTo(p) and "scryfall exploded" in p.failed_label.text() and "Traceback" in p.trace.toPlainText()
     # one line per failed operation in errors.log: timestamp, operation (with the set), traceback
     log = workers.error_log_path().read_text(encoding="utf-8")
     assert "calculate NEO" in log and "scryfall exploded" in log and "Traceback" in log
-    # the failed state lasts for the session; a new calculation clears it
+    # the failed state lasts for the session; Try again clears it
     fake_api.calc_fail.clear()
-    st.calc_btn.click()
+    btns["retry"].click()
     wait_until(lambda: idle(win), what="second try")
     assert "NEO" not in st.failed and "Ready" in row_state(win, "NEO")
 
@@ -535,7 +551,7 @@ def test_inline_set_chooser_only_when_the_cards_do_not_tell(win):
     pt.text.setPlainText(fake_api.sample_pool_text())
     wait_until(lambda: pt.detector.idle() and not pt.set_combo.isHidden(), what="chooser")
     assert pt.set_code is None and not pt.build_btn.isEnabled()
-    assert "choose" in pt.set_label.text() and [pt.set_combo.itemText(i) for i in range(pt.set_combo.count())] == ["— choose the set —", "NEO", "TST"]
+    assert "choose" in pt.set_label.text() and [pt.set_combo.itemText(i) for i in range(pt.set_combo.count())] == ["— choose the set —", "NEO", "Test Set  TST"]
     i = pt.set_combo.findData("NEO")
     pt.set_combo.setCurrentIndex(i)
     pt.set_combo.activated.emit(i)
@@ -880,7 +896,7 @@ def test_score_only_is_the_fast_path(win):
         return real(*a, **k)
     fake_api.score_deck = spy
     try:
-        pt.score_btn.click()
+        pt.score_action.trigger()
         wait_until(lambda: pt.result is not None and idle(win), what="score")
     finally:
         fake_api.score_deck = real
@@ -898,10 +914,10 @@ def test_score_only_is_the_fast_path(win):
 
 def test_score_only_buttons_follow_the_set(win):
     pt = win.pool_tab
-    assert not pt.score_btn.isEnabled() and not pt.build_btn.isEnabled()
+    assert not pt.score_action.isEnabled() and not pt.build_btn.isEnabled()
     paste(win, own_deck_text())
-    assert pt.score_btn.isEnabled() and pt.build_btn.isEnabled()
-    assert "without searching" in pt.score_btn.toolTip()
+    assert pt.score_action.isEnabled() and pt.build_btn.isEnabled()
+    assert "without searching" in pt.score_action.toolTip()
 
 
 # --------------------------------------------------------------------------- per-set locking
@@ -918,8 +934,7 @@ def test_calculating_a_set_blocks_only_that_set(win, monkeypatch):
     win.sets_tab.refresh()
     wait_until(lambda: idle(win), what="refresh")
     monkeypatch.setenv("SEALED_LAB_FAKE_DELAY", "0.25")
-    select_set(win, "NEO")
-    win.sets_tab.calc_btn.click()
+    _trigger_calc(win, "NEO")
     wait_until(lambda: win.sets_tab.running == "NEO", what="NEO running")
     # TST is untouched: its pool builds, the Sets tab itself and the dataset panel stay usable
     paste(win, tst_text, "TST")
@@ -934,7 +949,7 @@ def test_calculating_a_set_blocks_only_that_set(win, monkeypatch):
     assert not b.frozen and b.current is not None
     # NEO is blocked with a note, and a result of NEO that is open is frozen
     paste(win, neo_text, "NEO")
-    assert not pt.build_btn.isEnabled() and not pt.score_btn.isEnabled()
+    assert not pt.build_btn.isEnabled() and not pt.score_action.isEnabled()
     assert pt.lock_note.isVisibleTo(pt) and "NEO</b> is being recalculated — available when it finishes" in pt.lock_note.text()
     win.sets_tab.cancel_all_btn.click() if win.sets_tab.queued() else win.sets_tab.cancel_btn.click()
     wait_until(lambda: idle(win), 30, "NEO done")
@@ -952,8 +967,7 @@ def test_open_builders_of_a_calculating_set_are_frozen_and_resume(win, monkeypat
     fake_api._models["TST"]["stale"] = True
     win.sets_tab.refresh()
     wait_until(lambda: idle(win), what="refresh")
-    select_set(win, "TST")
-    win.sets_tab.calc_btn.click()
+    _trigger_calc(win, "TST")
     wait_until(lambda: win.sets_tab.running == "TST", what="running")
     assert b.frozen and "TST is being recalculated" in b.status.text()
     cid = next(c for c in b.deck if not b._is_basic(c))
@@ -981,8 +995,7 @@ def test_pool_build_holds_back_the_same_sets_calculation(win, monkeypatch):
     pt.build_btn.click()
     wait_until(lambda: pt.task.running, what="build running")
     assert pt.busy_set() == "TST" and win.sets_tab.pool_busy_set == "TST"
-    select_set(win, "TST")
-    win.sets_tab.calc_btn.click()
+    _trigger_calc(win, "TST")
     assert win.sets_tab.running is None and win.sets_tab.queued() == ["TST"]            # waits for the deck builder
     assert "Waiting for the Deck Builder" in win.sets_tab.progress_label.text()
     wait_until(lambda: win.sets_tab.running == "TST", 30, "calculation starts after the build")
@@ -1074,7 +1087,7 @@ def test_pool_input_hides_when_the_result_arrives_and_edit_pool_brings_it_back(w
     assert not pt.input_visible()                                                    # the result gets the room
     assert pt.pool_strip.isVisibleTo(pt) and pt.toggle_input.isHidden()
     n = sum(pt.result.pool.values())
-    assert pt.pool_strip_label.text() == f"TST  ·  Bo3  ·  {n} cards"
+    assert pt.pool_strip_label.text() == f"Test Set  TST  ·  Bo3  ·  {n} cards"
     assert pt.edit_pool_btn.text() == "Edit pool" and pt.strip_import_btn.text() == "Import from Arena"
     pt.edit_pool_btn.click()                                                         # the input again; it stays while the user works on it
     assert pt.input_visible() and pt.pool_strip.isHidden() and "Hide" in pt.toggle_input.text()
@@ -1090,7 +1103,7 @@ def test_pool_input_hides_when_the_result_arrives_and_edit_pool_brings_it_back(w
     wait_until(lambda: idle(win) and pt.import_msg.text().startswith("Imported"), what="import")
     # a score-only result does the same
     pt.edit_pool_btn.click()
-    pt.score_btn.click()
+    pt.score_action.trigger()
     wait_until(lambda: idle(win) and not pt.input_visible(), what="score")
     assert pt.pool_strip.isVisibleTo(pt)
 
@@ -1327,7 +1340,7 @@ def test_settings_remembered(win):
     win.sets_tab.workers_spin.setValue(1)
     win.sets_tab.boot_spin.setValue(32)
     win.sets_tab.fetch_cb.setChecked(False)
-    win.sets_tab.advanced_btn.setChecked(True)
+    win.sets_tab.advanced_action.setChecked(True)
     s = new_settings()
     assert int(s.value("workers")) == 1
     assert int(s.value("n_boot")) == 32
@@ -1338,7 +1351,7 @@ def test_settings_remembered(win):
     win.sets_tab.workers_spin.setValue(os.cpu_count() or 1)
     win.sets_tab.boot_spin.setValue(16)
     win.sets_tab.fetch_cb.setChecked(True)
-    win.sets_tab.advanced_btn.setChecked(False)
+    win.sets_tab.advanced_action.setChecked(False)
 
 
 def test_quick_calculation_checkbox(win):
@@ -1824,12 +1837,12 @@ def test_pool_import_from_arena_log(win):
                          ("unknown_cards", "card ids")):
         fake_api.arena_log_mode = mode
         try:
-            pt.import_btn.click()
+            pt.import_action.trigger()
             wait_until(lambda: not pt.import_task.running and needle in pt.import_msg.text(), what=mode)
         finally:
             fake_api.arena_log_mode = "ok"
         assert pt.text.toPlainText() == "keep me"                   # failures never touch the paste box
-    pt.import_btn.click()
+    pt.import_action.trigger()
     wait_until(lambda: not pt.import_task.running and pt.text.toPlainText() != "keep me", what="import")
     assert pt.text.toPlainText() == fake_api.sample_pool_text()
     assert "Sealed_TST_20261024" in pt.import_msg.text() and "2026-10-24 11:03:43" in pt.import_msg.text()
@@ -2000,33 +2013,36 @@ def test_dataset_panel_lists_selects_and_downloads(win, fresh_datasets):
     win.check_datasets(manual=False)
     wait_until(lambda: win.datasets.isVisible(), what="panel")
     dp = win.datasets
-    assert "3 new, 1 updated" in dp.title.text()
+    assert dp.summary_label.text() == "New data for NEO and TST (51 MB)"
+    assert not dp.details_btn.isChecked() and dp.details_box.isHidden()
+    dp.details_btn.setChecked(True)
+    assert dp.details_box.isVisibleTo(dp)
     tree = dp.tree
-    assert [tree.topLevelItem(i).text(0).split(" ")[0] for i in range(tree.topLevelItemCount())] == ["NEO", "TST"]
-    assert "has a model" in tree.topLevelItem(1).text(0)
+    assert [tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole)[0] for i in range(tree.topLevelItemCount())] == ["NEO", "TST"]
+    assert tree.topLevelItem(1).text(0).startswith("Test Set  TST") and "in the app" in tree.topLevelItem(1).text(0)
     tst = tree.topLevelItem(1)
     assert [tst.child(i).text(1) for i in range(3)] == ["Updated", "New", "New"]
     assert tst.child(0).text(2) == "684 KB" and tst.child(0).text(3) == "2026-10-20"
     # draft data (optional) starts unticked
     checked = [it.name for it in dp.selected()]
     assert len(checked) == 3 and not any("draft_data" in n for n in checked)
-    assert "3 files" in dp.download_btn.text()
-    tst.child(1).setCheckState(0, Qt.CheckState.Unchecked)         # drop the replay file
-    assert "2 files" in dp.download_btn.text()
-    # download into a chosen folder
+    assert dp.update_btn.text() == "Update"
+    tst.child(1).setCheckState(0, Qt.CheckState.Unchecked)         # drop the replay file -> size shrinks
+    assert dp.summary_label.text() == "New data for NEO and TST (12 MB)"
+    # Update from the top strip runs the unified path: downloads, registers, AND calculates both sets
     new_settings().setValue("datasets/data_dir", str(fresh_datasets / "mine"))
     fake_api._models["TST"]["stale"] = False
-    dp.download_btn.click()
-    wait_until(lambda: not dp.dl_task.running and "Downloaded" in dp.result_label.text(), what="download")
+    dp.update_btn.click()
+    wait_until(lambda: idle(win) and "Ready" in row_state(win, "NEO") and not fake_api.set_status("TST").stale, 30, "unified update")
     assert (fresh_datasets / "mine" / "TST" / "game_data_public.TST.TradSealed.csv.gz").exists()
     assert (fresh_datasets / "mine" / "NEO" / "game_data_public.NEO.Sealed.csv.gz").exists()
     assert not list((fresh_datasets / "mine").rglob("*.part"))
-    assert "Calculate" in dp.result_label.text() and "TST" in dp.result_label.text()
-    assert fake_api._models["TST"]["stale"]                          # registered -> stale
-    # what was not downloaded is still offered
-    left = [dp.tree.topLevelItem(0).child(i).text(0) for i in range(dp.tree.topLevelItem(0).childCount())]
-    assert len(left) == 2 and "replay_data_public.TST.TradSealed.csv.gz" in left
+    assert fake_api.set_status("TST").has_model and not fake_api.set_status("TST").stale
+    assert fake_api.set_status("NEO").has_model and not fake_api.set_status("NEO").stale
+    assert "Calculate" not in dp.result_label.text()
     assert all(i.name != "game_data_public.TST.TradSealed.csv.gz" for i in fake_api.datasets_items)
+    # the unticked replay file for TST is still offered as a remaining update
+    assert "Update available" in row_state(win, "TST") and "39 MB" in win.sets_tab.row_action_buttons("TST")["update"].text()
 
 
 def test_dataset_download_failure_cancel_and_not_now(win, fresh_datasets, monkeypatch):
@@ -2035,22 +2051,24 @@ def test_dataset_download_failure_cancel_and_not_now(win, fresh_datasets, monkey
     win.check_datasets(manual=False)
     wait_until(lambda: win.datasets.isVisible(), what="panel")
     dp = win.datasets
-    dp.download_btn.click()
-    wait_until(lambda: not dp.dl_task.running and dp.result_label.text(), what="download")
-    assert "1 failed" in dp.result_label.text() and "simulated failure" in dp.result_label.text()
-    assert dp.tree.topLevelItemCount() == 1 and dp.tree.topLevelItem(0).childCount() == 1   # the failed one stays
-    # cancel in the middle
-    wait_until(lambda: idle(win) and not dp.dl_task.running, what="sets refreshed after the registration")
+    dp.update_btn.click()
+    wait_until(lambda: idle(win) and "TST" in win.sets_tab.failed, what="failed download")
+    assert "simulated failure" in win.sets_tab.failed["TST"][0]
+    assert "Failed" in row_state(win, "TST")
+    assert fake_api.set_status("TST").has_model                                          # old model kept working
+    assert any(i.name == "replay_data_public.TST.TradSealed.csv.gz" for i in win.sets_tab.remote_items.get("TST", []))
+    # cancel in the middle of a download
     fake_api.datasets_fail.clear()
     monkeypatch.setenv("SEALED_LAB_FAKE_DELAY", "0.05")
     dp.populate(_two_sets_of_items()[:2])
-    dp.download_btn.click()
-    wait_until(lambda: dp.dl_task.running, what="running")
-    assert not dp.download_btn.isEnabled()
-    assert win.pool_tab.import_btn.isEnabled()                       # downloading does not lock the Pool tab any more
-    dp.strip.cancel_btn.click()
-    wait_until(lambda: not dp.dl_task.running, what="cancelled")
-    # not now
+    dp.update_btn.click()
+    wait_until(lambda: win.sets_tab.downloading == "TST", what="downloading")
+    assert win.pool_tab.import_action.isEnabled()                                        # downloading does not lock Deck Builder
+    win.sets_tab.row_action_buttons("TST")["cancel"].click()
+    wait_until(lambda: idle(win), what="cancelled")
+    assert win.sets_tab.downloading is None and "TST" not in win.sets_tab.failed
+    # not now hides the strip
+    dp.populate(_two_sets_of_items()[:2])
     dp.later_btn.click()
     assert dp.isHidden()
 
@@ -2061,18 +2079,21 @@ def test_dataset_download_of_a_set_being_calculated_waits(win, fresh_datasets, m
     win.check_datasets(manual=False)
     wait_until(lambda: win.datasets.isVisible(), what="panel")
     dp = win.datasets
-    assert dp.download_btn.isEnabled()
+    assert dp.update_btn.isEnabled()
     fake_api._models["NEO"] = dict(fake_api._models["TST"])
-    select_set(win, "NEO")
-    win.sets_tab.calc_btn.click()
+    fake_api._models["NEO"]["stale"] = True
+    win.sets_tab.refresh()
+    wait_until(lambda: idle(win), what="refresh")
+    win.sets_tab.enqueue("NEO")
     wait_until(lambda: win.sets_tab.running == "NEO", what="NEO running")
-    assert dp.locked_sets == {"NEO"} and not dp.download_btn.isEnabled() and "NEO is being recalculated" in dp.download_btn.toolTip()
+    assert dp.locked_sets == {"NEO"} and not dp.update_btn.isEnabled() and "NEO is being updated" in dp.update_btn.toolTip()
+    dp.details_btn.setChecked(True)
     for k in range(dp.tree.topLevelItemCount()):                       # only TST files selected: nothing blocks
         top = dp.tree.topLevelItem(k)
         for j in range(top.childCount()):
             if top.text(0).startswith("NEO"):
                 top.child(j).setCheckState(0, Qt.CheckState.Unchecked)
-    assert dp.download_btn.isEnabled()
+    assert dp.update_btn.isEnabled()
     wait_until(lambda: idle(win), 30, "calculation")
     assert dp.locked_sets == set()
 
@@ -2136,7 +2157,7 @@ def test_open_folder_button(win, monkeypatch):
     from sealed_lab.gui import sets_tab as module
 
     monkeypatch.setattr(module.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
-    win.sets_tab.open_btn.click()
+    win.sets_tab.open_action.trigger()
     assert opened == [fake_api.fake_data_dir] or os.path.normpath(opened[0]) == os.path.normpath(fake_api.fake_data_dir)
 
 
@@ -2315,7 +2336,7 @@ def test_a_deck_outside_real_decks_is_flagged_when_scored(win):
     text = fake_api.sample_deck_text(with_side=True).replace("9 Plains\n8 Island\n", "5 Plains\n5 Island\n")
     paste(win, text)
     pt.fmt_bo3.click()
-    pt.score_btn.click()
+    pt.score_action.trigger()
     wait_until(lambda: pt.result is not None and idle(win), what="score")
     ub = pt.user_builder
     ub.wait_idle()
@@ -2346,18 +2367,20 @@ def test_stop_tracking_a_set(win, data_dir, monkeypatch):
     write_dataset(data_dir / "XYZ", "game_data_public.XYZ.TradSealed.csv.gz")
     st = win.sets_tab
     st.track_set("XYZ")
-    wait_until(lambda: idle(win) and "XYZ" in [s.set_code for s in st.statuses], what="tracked")
+    wait_until(lambda: idle(win) and "XYZ" in [s.set_code for s in st.statuses], what="added")
     select_set(win, "XYZ")
-    assert st.untrack_btn.isEnabled()
-    monkeypatch.setattr(st, "_confirm_untrack", lambda code, status: False)          # Cancel: nothing changes
-    st.untrack_btn.click()
+    assert st.remove_action.isEnabled() and st.remove_action.text() == "Remove set…"
+    monkeypatch.setattr(st, "_confirm_remove", lambda code, status: False)          # Cancel: nothing changes
+    st.remove_action.trigger()
     assert "XYZ" in [s.set_code for s in st.statuses] and not st._io_jobs
-    monkeypatch.setattr(st, "_confirm_untrack", lambda code, status: True)
-    st.untrack_btn.click()
-    wait_until(lambda: idle(win) and "XYZ" not in [s.set_code for s in st.statuses], what="untracked")
-    assert row_state(win, "XYZ").endswith("Not tracked") and (data_dir / "XYZ" / "game_data_public.XYZ.TradSealed.csv.gz").exists()
+    monkeypatch.setattr(st, "_confirm_remove", lambda code, status: True)
+    st.remove_action.trigger()
+    wait_until(lambda: idle(win) and "XYZ" not in [s.set_code for s in st.statuses], what="removed")
+    assert (data_dir / "XYZ" / "game_data_public.XYZ.TradSealed.csv.gz").exists()
+    st.more_sets_btn.setChecked(True)
+    wait_until(lambda: row_state(win, "XYZ").endswith("Not added"), what="not added row")
     select_set(win, "XYZ")
-    assert not st.untrack_btn.isEnabled()
+    assert not st.remove_action.isEnabled()
 
 
 
@@ -2432,7 +2455,7 @@ def test_one_report_tab_with_the_summary_as_first_section(win):
     assert "White-Blue is the best pair" in v.toPlainText() and "<!--" not in v.toPlainText()
     assert v.maximumWidth() <= 820 and v.font().pointSizeF() > rt.font().pointSizeF()      # a readable column, a little larger text
     assert v.height() > 150 and v.verticalScrollBar().maximum() == 0                         # as high as its text: the page scrolls, not the view
-    assert rt.export_btn.isEnabled() and rt.export_btn.parent().parent() is rt               # the export button sits in the header (its wrapping row)
+    assert rt.export_action.isEnabled() and rt.export_action in rt.more_menu.actions() and rt.more_btn.parent() is rt   # export sits in the header's More menu
     pos = v.document().find("White-Blue is the best pair").selectionStart() + 1
     from PySide6.QtGui import QTextCursor
 
@@ -2701,7 +2724,7 @@ def test_all_sets_summary_and_a_click_jumps_to_the_lesson(win):
     cur = QTextCursor(v.document())
     cur.setPosition(v.document().find("playing first did better").selectionStart() + 1)
     assert "clear in 3 of 3 sets" in cur.charFormat().toolTip()
-    assert not rt.export_btn.isEnabled() and "not available for all sets" in rt.export_btn.toolTip().lower()
+    assert not rt.export_action.isEnabled() and "not available for all sets" in rt.export_action.toolTip().lower()
     # a click on a sentence goes to the lesson that holds it (L1: playing first; L3: splash)
     for text, lesson in (("playing first did better", "cross_L1"), ("Splashing gave mixed results", "cross_L3")):
         rt.scroll.verticalScrollBar().setValue(0)
@@ -2726,7 +2749,7 @@ def test_all_sets_summary_and_a_click_jumps_to_the_lesson(win):
     rt.set_combo.setCurrentIndex(j)
     rt.set_combo.activated.emit(j)
     wait_until(lambda: rt._loaded_key == ("TST", rt.fmt()) and rt.current is not None, what="back to TST")
-    assert rt.export_btn.isEnabled()
+    assert rt.export_action.isEnabled()
 
 
 # --------------------------------------------------------------------------- "new 17lands data" popup
@@ -2774,11 +2797,11 @@ def test_announce_popup_download_later_and_once(win, fresh_datasets, monkeypatch
     win.check_datasets(manual=False)                                  # asked only once ever
     wait_until(lambda: not dp.check_task.running, what="second check")
     assert len(asked) == 1
-    new_settings().setValue("datasets/announced", [])                 # forget -> ask again, this time "Download"
+    new_settings().setValue("datasets/announced", [])                 # forget -> ask again, this time confirm
     answer["v"] = True
     win.check_datasets(manual=False)
     wait_until(lambda: len(asked) == 2, what="second popup")
-    wait_until(lambda: not dp.dl_task.running and "Downloaded" in dp.result_label.text(), what="download")
+    wait_until(lambda: idle(win) and "NEWX" in [s.set_code for s in win.sets_tab.statuses] and "Ready" in row_state(win, "NEWX"), 30, "unified add to Ready")
     got = sorted(p.name for p in (Path(dp.data_dir()) / "NEWX").glob("*"))
     assert got == ["game_data_public.NEWX.PremierDraft.csv.gz", "game_data_public.NEWX.Sealed.csv.gz"]       # not the optional draft file
 
@@ -2795,8 +2818,8 @@ def test_export_button_writes_html_without_blocking(win, tmp_path, monkeypatch):
     monkeypatch.setattr(export_ui, "get_save_file_name", lambda parent, title, start, flt: (asked.append(start) or str(target), flt))
     monkeypatch.setattr(export_ui, "ask_open", lambda parent, path: True)
     monkeypatch.setattr(export_ui, "open_file", lambda path: opened.append(path) or True)
-    assert tab.export_btn.isEnabled()
-    tab.export_btn.click()
+    assert tab.export_action.isEnabled()
+    tab.export_action.trigger()
     assert asked and asked[0].endswith("TST_sealed_report.html")
     html = target.read_text(encoding="utf-8")
     assert "TST Sealed report" in html and "Analysis: Best of 1" in html and "Analysis: Best of 3" in html
@@ -2805,7 +2828,7 @@ def test_export_button_writes_html_without_blocking(win, tmp_path, monkeypatch):
     # the folder is remembered for the next time; a cancelled dialog writes nothing
     assert new_settings().value("export/folder") == str(target.parent)
     monkeypatch.setattr(export_ui, "get_save_file_name", lambda parent, title, start, flt: (asked.append(start) or "", flt))
-    tab.export_btn.click()
+    tab.export_action.trigger()
     assert asked[-1] == str(target.parent / "TST_sealed_report.html")
 
 
@@ -2825,8 +2848,8 @@ def test_all_sets_report_tab_shows_the_lessons(win):
     rt.set_combo.setCurrentIndex(i)
     rt.set_combo.activated.emit(i)
     wait_until(lambda: rt.cross is not None and rt._loaded_key == ("ALL", ""), what="cross-set lessons")
-    assert not rt.fmt_bo1.isEnabled() and not rt.fmt_bo3.isEnabled() and not rt.export_btn.isEnabled() and not rt.refresh_btn.isEnabled()
-    assert "not available for all sets" in rt.export_btn.toolTip().lower()
+    assert not rt.fmt_bo1.isEnabled() and not rt.fmt_bo3.isEnabled() and not rt.export_action.isEnabled() and not rt.refresh_action.isEnabled()
+    assert "not available for all sets" in rt.export_action.toolTip().lower()
     names = {f.objectName() for f in rt.body.findChildren(QFrame) if f.objectName().startswith("cross_")}
     assert names == {"cross_intro"} | {f"cross_L{n}" for n in range(1, 10)}
     assert list(rt._secs) == ["summary", "cross_intro"] + [f"cross_L{n}" for n in range(1, 10)] and rt.nav.count() == 11      # the summary is first here too
@@ -2841,7 +2864,7 @@ def test_all_sets_report_tab_shows_the_lessons(win):
     rt.set_combo.setCurrentIndex(j)
     rt.set_combo.activated.emit(j)
     wait_until(lambda: rt.current is not None and rt._loaded_key == ("TST", rt.fmt()), what="report of TST")
-    assert rt.fmt_bo3.isEnabled() and rt.export_btn.isEnabled() and not rt.body.findChildren(QFrame, "cross_L1")
+    assert rt.fmt_bo3.isEnabled() and rt.export_action.isEnabled() and not rt.body.findChildren(QFrame, "cross_L1")
 
 
 def test_sample_hand_dialog(win):
@@ -3110,15 +3133,15 @@ def test_cheat_sheet_button_saves_and_opens_the_page(win, tmp_path, monkeypatch)
     from sealed_lab.gui import export_ui
 
     rt = report_ready(win)
-    assert rt.cheat_btn.text().startswith("Cheat sheet") and rt.cheat_btn.isEnabled() and "one sheet of paper" in rt.cheat_btn.toolTip()
-    assert rt.cheat_btn.parent().parent() is rt and rt.cheat_btn.toolTip() != rt.export_btn.toolTip()
+    assert rt.cheat_action.text().startswith("Cheat sheet") and rt.cheat_action.isEnabled() and "one sheet of paper" in rt.cheat_action.toolTip()
+    assert rt.cheat_action in rt.more_menu.actions() and rt.more_btn.parent() is rt and rt.cheat_action.toolTip() != rt.export_action.toolTip()
     target = tmp_path / "sheet" / "mine.html"
     target.parent.mkdir()
     asked, opened = [], []
     monkeypatch.setattr(export_ui, "get_save_file_name", lambda parent, title, start, flt: (asked.append(start) or str(target), flt))
     monkeypatch.setattr(export_ui, "open_file", lambda path: opened.append(path) or True)
     fmt = rt.fmt()
-    rt.cheat_btn.click()
+    rt.cheat_action.trigger()
     assert asked and Path(asked[0]).name == f"TST_{fmt}_cheatsheet.html"
     wait_until(lambda: opened and not rt.cheat_task.running, what="cheat sheet saved and opened")
     html = target.read_text(encoding="utf-8")
@@ -3128,28 +3151,28 @@ def test_cheat_sheet_button_saves_and_opens_the_page(win, tmp_path, monkeypatch)
     # a cancelled dialog writes nothing and opens nothing
     monkeypatch.setattr(export_ui, "get_save_file_name", lambda parent, title, start, flt: (asked.append(start) or "", flt))
     target.unlink()
-    rt.cheat_btn.click()
+    rt.cheat_action.trigger()
     QApplication.processEvents()
     assert not target.exists() and len(opened) == 1 and asked[-1] == str(target.parent / f"TST_{fmt}_cheatsheet.html")
     # the other format gets its own name and page
     other = "bo1" if fmt == "bo3" else "bo3"
     set_format(rt, other)
     monkeypatch.setattr(export_ui, "get_save_file_name", lambda parent, title, start, flt: (asked.append(start) or str(target), flt))
-    rt.cheat_btn.click()
+    rt.cheat_action.trigger()
     wait_until(lambda: len(opened) == 2 and not rt.cheat_task.running, what="second page")
     assert Path(asked[-1]).name == f"TST_{other}_cheatsheet.html" and f"Best of {other[-1]}" in target.read_text(encoding="utf-8")
 
 
 def test_cheat_sheet_button_needs_a_report_of_one_set(win):
     rt = report_ready(win)
-    assert rt.cheat_btn.isEnabled()
+    assert rt.cheat_action.isEnabled()
     rt.select_set("ALL")
     wait_until(lambda: rt._loaded_key == ("ALL", "") and not rt.task.running, what="All sets")
-    assert not rt.cheat_btn.isEnabled() and "Not available for All sets" in rt.cheat_btn.toolTip()
+    assert not rt.cheat_action.isEnabled() and "Not available for All sets" in rt.cheat_action.toolTip()
     rt.select_set("TST")
-    wait_until(lambda: rt._loaded_key == ("TST", rt.fmt()) and rt.cheat_btn.isEnabled(), what="a set again")
+    wait_until(lambda: rt._loaded_key == ("TST", rt.fmt()) and rt.cheat_action.isEnabled(), what="a set again")
     rt._show_message("The report could not be computed (see the error message).")                # no report on screen
-    assert not rt.cheat_btn.isEnabled() and "once the report is shown" in rt.cheat_btn.toolTip()
+    assert not rt.cheat_action.isEnabled() and "once the report is shown" in rt.cheat_action.toolTip()
 
 
 # --------------------------------------------------------------------------- draft mode (draft formats of the Deck builder)
@@ -3163,7 +3186,7 @@ def enable_draft(win: MainWindow, code: str = "TST", calc: bool = True, draft_mo
     cb.setChecked(True)
     wait_until(lambda: fake_api.get_option(code, "draft_formats") is True and idle(win), what="the option saved")
     if calc:
-        win.sets_tab.calc_btn.click()
+        _trigger_calc(win, code)
         wait_until(lambda: idle(win) and "dbo1" in fake_api.set_status(code).formats, what="calculate with draft models")
         wait_until(lambda: "dbo1" in win.pool_tab.statuses[code].formats, what="pool tab status")
     if draft_mode:
@@ -3177,21 +3200,21 @@ def test_draft_option_in_the_set_panel_roundtrips_marks_the_set_pending_and_reac
     assert not sp.draft_cb.isChecked() and sp.draft_cb.text() == "Also build draft models"
     assert "Fits extra models on the 17Lands Premier Draft and Traditional Draft games" in sp.draft_cb.toolTip()
     assert "Sealed results do not change" in sp.draft_cb.toolTip() and "takes longer" in sp.draft_cb.toolTip()
-    assert row_state(win, "TST").endswith("Ready")
+    assert "Ready" in row_state(win, "TST")
     sp.draft_cb.setChecked(True)
     wait_until(lambda: fake_api.get_option("TST", "draft_formats") is True and idle(win), what="option saved")
-    wait_until(lambda: "Recalculation pending" in row_state(win, "TST"), what="pending hint")
+    wait_until(lambda: "Update available" in row_state(win, "TST"), what="update available hint")
     assert any("draft models" in p for p in fake_api.set_status("TST").pending)
     select_set(win, "NEO")
     select_set(win, "TST")
     assert sp.draft_cb.isChecked()                                                     # remembered per set
-    win.sets_tab.calc_btn.click()
-    wait_until(lambda: idle(win) and row_state(win, "TST").endswith("Ready"), what="calculate")
+    _trigger_calc(win, "TST")
+    wait_until(lambda: idle(win) and "Ready" in row_state(win, "TST"), what="calculate")
     assert fake_api.calc_options[-1]["draft_formats"] is True
     assert fake_api.set_status("TST").formats == ["bo3", "bo1", "dbo3", "dbo1"]
     sp.draft_cb.setChecked(False)
     wait_until(lambda: fake_api.get_option("TST", "draft_formats") is False and idle(win), what="option off")
-    win.sets_tab.calc_btn.click()
+    _trigger_calc(win, "TST")
     wait_until(lambda: idle(win), what="calculate off")
     assert fake_api.calc_options[-1]["draft_formats"] is False and fake_api.set_status("TST").formats == ["bo3", "bo1"]
 
@@ -3279,18 +3302,18 @@ def test_arena_import_of_a_draft_course_preselects_the_draft_format(win):
     wait_until(lambda: "TST" in pt.statuses, what="set known")
     try:
         fake_api.arena_log_mode = "draft"                                                # no draft models yet: the format is kept
-        pt.import_btn.click()
+        pt.import_action.trigger()
         wait_until(lambda: not pt.import_task.running and pt.text.toPlainText() != "", what="import")
         assert "draft models are not built for TST" in pt.import_msg.text()
         assert pt.fmt() in ("bo1", "bo3")
         pt.text.clear()
         enable_draft(win, draft_mode=False)                                              # (the import of a draft pool switches the window to Draft)
-        pt.import_btn.click()
+        pt.import_action.trigger()
         wait_until(lambda: not pt.import_task.running and pt.text.toPlainText() != "", what="import")
         wait_until(lambda: pt.set_code == "TST" and pt.fmt() == "dbo1", what="Draft (Bo1) preselected")
         assert "Draft (Bo1) selected" in pt.import_msg.text() and win.mode() == "draft"
         fake_api.arena_log_mode = "draft_trad"
-        pt.import_btn.click()
+        pt.import_action.trigger()
         wait_until(lambda: not pt.import_task.running and pt.fmt() == "dbo3", what="Draft (Bo3) preselected")
     finally:
         fake_api.arena_log_mode = "ok"
@@ -3317,22 +3340,22 @@ def test_every_set_dropdown_lists_the_newest_release_first(win):
 
 
 def test_calculate_tooltip_says_game_data_is_missing(win, monkeypatch):
-    """A tracked set with pick (draft) files that are not a Premier Draft one: Calculate stays disabled and its tooltip says a game data file
-    is needed (a Premier Draft pick file alone gives a provisional model: tests/test_gui_provisional.py)."""
+    """An added set with pick (draft) files that are not a Premier Draft one: Calculate again stays disabled and its tooltip says a game
+    data file is needed (a Premier Draft pick file alone gives a provisional model: tests/test_gui_provisional.py)."""
     import dataclasses
 
     st = win.sets_tab
-    code = st.selected_set() or st.set_table.item(0, 0).text()
+    code = st.selected_set() or _row_code(st.set_table, 0)
     real = fake_api.set_status(code)
     drafts_only = dataclasses.replace(real, files=[dataclasses.replace(f, kind="draft", event="TradDraft") for f in real.files])
     monkeypatch.setattr(st, "status_for", lambda sc: drafts_only)
     monkeypatch.setattr(st, "selected_set", lambda: code)
     st._update_buttons()
-    assert not st.calc_btn.isEnabled()
-    assert "no 17Lands game data file" in st.calc_btn.toolTip()
+    assert not st.recalc_action.isEnabled()
+    assert "no 17Lands game data file" in st.recalc_action.toolTip()
     monkeypatch.setattr(st, "status_for", lambda sc: real)
     st._update_buttons()
-    assert "Fit the model" in st.calc_btn.toolTip()
+    assert "Refit the selected set" in st.recalc_action.toolTip()
 
 
 def test_window_can_shrink_below_the_long_header_rows(win):

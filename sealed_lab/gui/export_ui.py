@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QStandardPaths, QUrl
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton, QWidget
+from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
 from .widgets import new_settings
 
@@ -27,7 +27,7 @@ EXPORT_TIP = "Save the written report and the analysis of this set (both formats
 NOT_FOR_ALL = "Not available for All sets"
 
 
-def set_enabled(btn: QPushButton, has_set: bool, available: bool = True) -> None:
+def set_enabled(btn: QAction, has_set: bool, available: bool = True) -> None:
     """Enable the button for a chosen set; "All sets" (available False) keeps it disabled with an explaining tooltip."""
     btn.setEnabled(bool(has_set) and available)
     btn.setToolTip(EXPORT_TIP if available else NOT_FOR_ALL)
@@ -39,39 +39,39 @@ DOSSIER_TIP = ("Save a standalone, printable per-archetype HTML dossier for this
                "overview, how it wins, core and avoid cards, winning vs losing builds, and Bo3 Game 1 -> Game 2+ shifts) and open it in your browser")
 
 
-def set_cheat_enabled(btn: QPushButton, enabled: bool, every: bool = False, shown: bool = True) -> None:
+def set_cheat_enabled(btn: QAction, enabled: bool, every: bool = False, shown: bool = True) -> None:
     """The cheat sheet needs a report on screen; "All sets" and a report that is not there yet keep it disabled with the reason as tooltip."""
     btn.setEnabled(bool(enabled))
     btn.setToolTip(NOT_FOR_ALL if every else CHEAT_TIP if shown else CHEAT_TIP + ".  Available once the report is shown")
 
 
-def set_dossier_enabled(btn: QPushButton, enabled: bool, every: bool = False, shown: bool = True) -> None:
+def set_dossier_enabled(btn: QAction, enabled: bool, every: bool = False, shown: bool = True) -> None:
     """The archetype dossier needs a report on screen; "All sets" and a report that is not there yet keep it disabled with the reason as tooltip."""
     btn.setEnabled(bool(enabled))
     btn.setToolTip(NOT_FOR_ALL if every else DOSSIER_TIP if shown else DOSSIER_TIP + ".  Available once the report is shown")
 
 
-def make_cheat_button(tab: Any) -> QPushButton:
-    b = QPushButton("Cheat sheet\u2026")
-    b.setToolTip(CHEAT_TIP)
-    b.setEnabled(False)
-    b.clicked.connect(lambda: cheat_sheet(tab))
-    return b
+def make_cheat_action(tab: Any, parent: QWidget | None = None) -> QAction:
+    a = QAction("Cheat sheet\u2026", parent)
+    a.setToolTip(CHEAT_TIP)
+    a.setEnabled(False)
+    a.triggered.connect(lambda _c=False: cheat_sheet(tab))
+    return a
 
 
-def make_dossier_button(tab: Any) -> QPushButton:
-    b = QPushButton("Archetype dossier\u2026")
-    b.setToolTip(DOSSIER_TIP)
-    b.setEnabled(False)
-    b.clicked.connect(lambda: archetype_dossier(tab))
-    return b
+def make_dossier_action(tab: Any, parent: QWidget | None = None) -> QAction:
+    a = QAction("Archetype dossier\u2026", parent)
+    a.setToolTip(DOSSIER_TIP)
+    a.setEnabled(False)
+    a.triggered.connect(lambda _c=False: archetype_dossier(tab))
+    return a
 
 
-def make_button(tab: Any) -> QPushButton:
-    b = QPushButton("Export…")
-    b.setToolTip(EXPORT_TIP)
-    b.clicked.connect(lambda: export_set(tab))
-    return b
+def make_export_action(tab: Any, parent: QWidget | None = None) -> QAction:
+    a = QAction("Export…", parent)
+    a.setToolTip(EXPORT_TIP)
+    a.triggered.connect(lambda _c=False: export_set(tab))
+    return a
 
 
 def default_folder() -> str:

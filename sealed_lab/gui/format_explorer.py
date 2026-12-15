@@ -21,8 +21,9 @@ from . import helptext as H
 from .deckbuilder import ImageStore
 from .hover_card import CompareHoverCard, RowHover, SpecialistHoverCard
 from .widgets import resizable_columns
-from .widgets import (COLOR_NAMES, MTG_COLORS, Collapsible, ElidedCombo, FlowLayout, Splitter, bulk_fill, empty_state, is_dark, muted,
-                      new_settings, remember_splitter, semantic, short_error)
+from .widgets import (COLOR_NAMES, MTG_COLORS, Collapsible, ElidedCombo, FlowLayout, SetBadge, SetCombo, Splitter,
+                      apply_page_layout, bulk_fill, empty_state, is_dark, muted, new_settings, remember_splitter,
+                      semantic, short_error)
 from .workers import TaskController
 
 log = logging.getLogger(__name__)
@@ -576,13 +577,11 @@ class PairCardsPage(QWidget):
         self.task.error.connect(self._on_error)
         self.task.ended.connect(self._pump)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 12)
-        root.setSpacing(8)
+        root = apply_page_layout(QVBoxLayout(self))
 
         # ---- controls (wrap in a narrow window)
         flow = FlowLayout(spacing=14)
-        self.set_combo = ElidedCombo()
+        self.set_combo = SetCombo(self.api)
         self.set_combo.setToolTip("Sets with game data")
         self.set_combo.activated.connect(lambda _i: self._on_choice())
         self.fmt_combo = QComboBox()
@@ -994,13 +993,7 @@ class PairCardsPage(QWidget):
                          if (getattr(st, "has_corpus", False) and not getattr(st, "provisional", False))
                          or (getattr(st, "provisional", False) and getattr(st, "has_model", False))}
         prev = self.set_code() or str(new_settings().value("formatexplorer/set", "") or "")
-        self.set_combo.blockSignals(True)
-        self.set_combo.clear()
-        for code in self.statuses:                    # (the Sets tab gives them newest release first)
-            self.set_combo.addItem(code, code)
-        ix = self.set_combo.findData(prev)
-        self.set_combo.setCurrentIndex(ix if ix >= 0 else (0 if self.statuses else -1))
-        self.set_combo.blockSignals(False)
+        self.set_combo.set_codes(list(self.statuses), keep=prev, default_index=0 if self.statuses else None)
         for code, st in self.statuses.items():
             built = str(getattr(st, "built_at", "") or "")
             if self._built.get(code) not in (None, built):
@@ -1485,11 +1478,9 @@ class FormatComparePage(QWidget):
         self.task.error.connect(self._on_error)
         self.task.ended.connect(self._pump)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 12)
-        root.setSpacing(8)
+        root = apply_page_layout(QVBoxLayout(self))
         flow = FlowLayout(spacing=14)
-        self.set_label = QLabel("")
+        self.set_label = SetBadge(self.api)
         self.set_label.setToolTip("The set chosen on the Cards by color pair page")
         self.pair_combo = QComboBox()
         for k, label in COMPARE_PAIRS:
@@ -1549,7 +1540,7 @@ class FormatComparePage(QWidget):
     def sync(self) -> None:
         """The set or the pair changed (or the page appeared): show the answer for them, asking for it when needed."""
         sc = self.set_code()
-        self.set_label.setText(f"<b>{sc}</b>" if sc else "-")
+        self.set_label.set_code(sc)
         gone = dict(getattr(self.source.statuses.get(sc), "no_sealed", None) or {}) if sc else {}
         self.pair_combo.setToolTip("Which formats to compare" + "".join("\n\n" + r for r in gone.values()))
         if sc and sc != self._last_set:                 # a new set: start with a pair that has Sealed games (a themed Sealed event left out says why)
@@ -1745,11 +1736,9 @@ class PairSpecialistsPage(QWidget):
         self.task.error.connect(self._on_error)
         self.task.ended.connect(self._pump)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 12)
-        root.setSpacing(8)
+        root = apply_page_layout(QVBoxLayout(self))
         flow = FlowLayout(spacing=14)
-        self.set_label = QLabel("")
+        self.set_label = SetBadge(self.api)
         self.set_label.setToolTip("The set chosen on the Cards by color pair page")
         self.fmt_combo = QComboBox()
         for label, k in SPECIALIST_FORMATS:
@@ -1829,7 +1818,7 @@ class PairSpecialistsPage(QWidget):
     def sync(self) -> None:
         """The set or the format changed (or the page appeared): show the answer for them, asking for it when needed."""
         sc = self.set_code()
-        self.set_label.setText(f"<b>{sc}</b>" if sc else "-")
+        self.set_label.set_code(sc)
         if sc:
             self._sync_formats(sc)
         if not sc:

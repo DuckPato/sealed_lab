@@ -545,16 +545,32 @@ GUESS_HELP = tip(
 
 
 def set_status_tip(state: str, detail: str = "") -> str:
-    """Tooltip of a status in the set list (state: ready | pending | queued | running | failed | untracked)."""
-    texts = {
-        "ready": "The model exists and was computed from exactly the files that are tracked now.",
-        "pending": "New or changed data since the model was built (or the data were never used).  Press Calculate to refit.",
-        "queued": "Waiting in the calculation queue: sets are calculated one after another.",
-        "running": "Being calculated right now.",
-        "failed": "The last calculation of this set failed; click the row for the error.  The full traceback is in logs/errors.log.",
-        "untracked": "The app does not track this set yet: pick a folder with its 17lands files, or download them.",
+    """Tooltip of a status in the set list (state: ready | update | waiting | downloading | running | failed | unadded)."""
+    titles = {
+        "ready": "Ready",
+        "update": "Update available",
+        "pending": "Update available",
+        "waiting": "Waiting",
+        "queued": "Waiting",
+        "downloading": "Downloading",
+        "running": "Calculating",
+        "failed": "Failed",
+        "unadded": "Not added",
+        "untracked": "Not added",
     }
-    return tip(state.capitalize() if state != "pending" else "Recalculation pending", texts.get(state, ""), detail)
+    texts = {
+        "ready": "The model is up to date with all current files.",
+        "update": "New or changed files are available (on 17lands or on disk). Press Update to apply them.",
+        "pending": "New or changed files are available (on 17lands or on disk). Press Update to apply them.",
+        "waiting": "Waiting in line: sets update one after another.",
+        "queued": "Waiting in line: sets update one after another.",
+        "downloading": "Downloading 17lands files for this set.",
+        "running": "Calculating the model right now.",
+        "failed": "The last update failed. Press Details to see the error, or Try again to resume.",
+        "unadded": "This set is not in the app yet. Press Add to download or read its files and build its model.",
+        "untracked": "This set is not in the app yet. Press Add to download or read its files and build its model.",
+    }
+    return tip(titles.get(state, state.capitalize()), texts.get(state, ""), detail)
 
 
 # Format Explorer > Cards by color pair

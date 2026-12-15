@@ -3,6 +3,48 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.14 (2026-12-15)
+
+- **Sets tab with one button:**
+  - One row per set with its symbol, full name, code, plain-word status (**Ready**, **Update available**, **Not added**, **Waiting**,
+    **Downloading**, **Calculating**, **Failed**) and one button (**Update**, **Add**, **Cancel**, or **Try again** and **Details**).
+    Ready-made sets show **Ready** until new data is available, and sets not yet added stay folded under **Show N more sets**.
+  - **Update** and **Add** download what is missing (showing the size first, skipping brand-new optional draft pick files by default),
+    take the files in and calculate the set in one click. **Cancel** works at every step, keeping the previous model working and
+    finished downloads on disk so **Try again** picks up where it left off. **Update all** appears only when two or more added sets
+    have updates.
+  - The top **New 17lands data** strip is now one sentence with **Update** (running the same one-click path), **Not now** and
+    **Details** (the file checklist and **Don't ask again for these**).
+  - The right-hand set panel puts games, dates, best cards, warnings and **Open report** first; model statistics and the file list
+    move unchanged into a closed **Technical details** section.
+  - The data folder sits on one quiet line with **Folder…** (**Change folder…**, **Open folder**, **Look for new files**);
+    **Calculate again**, **Choose folder for this set…**, **Remove set…**, **Advanced** and **Log** sit under **More**.
+- **Cleaner shared look across tabs:**
+  - Set lists, dropdowns and headings show each set's symbol, full name and code. The names and symbols come from Scryfall once and
+    are kept on your computer; without internet a set shows its code in a small frame.
+  - Progress bars and Cancel buttons appear only while something is running.
+  - Less used buttons moved under a **More** button. Report: **Recalculate report**, **Cheat sheet…**, **Archetype dossier…** and
+    **Export…**. Deck Builder: **Score only**, **Pool trainer** and **Live pick**.
+  - My Events shows each record as a colored badge: green for more wins than losses, red for more losses, grey for even or unfinished.
+- **Live pick now counts each card's mana and curve help** in its default order, now called **Score (recommended)** (was "Value minus
+  color penalty"): a card's score adds its value, its average mana and curve help from decks of the set (spells and nonbasic lands),
+  any land adjustment, and subtracts the growing color penalty. Your two colors still come from the plain values, and the plain value
+  shown on every card stays unchanged; hover a card to see how its score adds up.
+  - Adding mana and curve help built better decks in simulated drafts, and real games agreed for decks holding helpful cards (the pick
+    order itself was not tested in real games).
+  - My Events' pick-by-pick review uses the same default order. Sets calculated before this update work out the help once in the
+    background the first time you open Live pick or My Events; ready-made sets include it.
+- **The Draft Assistant follows the format of your draft.** When it reads your draft from Arena it switches to Best of 3 for a
+  Traditional Draft and to Best of 1 for the others; before, it kept the last format you had chosen for the set. Click the other
+  format to use it for the rest of that draft. On SOS, TDM and ECL, which have no Best of 1 card values, a Best of 1 draft now shows
+  Best of 1 win rates.
+- **From your draft to the Deck Builder in one click.** The Draft Assistant has a new button, **Open in Deck Builder**: it reads your
+  picks from Arena and, after a full draft, starts building the best decks at once.
+- **Copy pool:** a new button in the Draft Assistant and the Deck Builder copies your pool as text.
+- **Day and night theme.** A Day / Night button at the top right changes the colors of the whole app at once; the choice is remembered.
+  **View > Theme > Same as the system** follows Windows, as before.
+- Fixed: the report's heading "Splashes & fixed 3-color decks" was missing its "&".
+
 ## 0.2.13 (2026-12-14)
 
 The first release after 0.2.11; version 0.2.12 was never published, and its changes are included here.

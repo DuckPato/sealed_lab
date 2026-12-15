@@ -4,8 +4,11 @@ from __future__ import annotations
 import functools
 import json
 import os
+import queue
+import threading
 import weakref
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -15,7 +18,9 @@ from PySide6.QtGui import (
     QFont,
     QFontDatabase,
     QFontMetrics,
+    QIcon,
     QPainter,
+    QPainterPath,
     QPalette,
     QPen,
     QPixmap,
@@ -40,17 +45,32 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyleOptionComboBox,
     QStyleOptionToolButton,
+    QStyleOptionViewItem,
     QStatusBar,
     QStyledItemDelegate,
     QStylePainter,
     QTableWidget,
     QToolButton,
     QToolTip,
+    QTreeWidget,
     QVBoxLayout,
     QWidget,
 )
 
 # --------------------------------------------------------------------------- constants
+
+# Shared spacing, padding and heading sizes (single source of truth across tabs)
+UI_PAGE_MARGIN = 12          # outer page margin of every tab (px)
+UI_SECTION_GAP = 8           # vertical gap between major sections/rows (px)
+UI_CONTROL_GAP = 8           # horizontal gap between controls/buttons (px)
+UI_HEADER_GAP = 10           # horizontal gap in tab headers (px)
+UI_CARD_PAD_H = 10           # card frame horizontal padding (px)
+UI_CARD_PAD_V = 8            # card frame vertical padding (px)
+UI_TITLE_PT_DELTA = 3.0      # tab heading font size delta (+3 pt, bold)
+UI_SUBHEAD_PT_DELTA = 1.0    # card / section heading font size delta (+1 pt, bold)
+UI_SMALL_PT_DELTA = -1.0     # small note / badge font size delta (-1 pt)
+SET_ICON_W = 24              # logical px width of every set symbol / fallback badge (fixed so nothing jumps)
+SET_ICON_H = 18              # logical px height of every set symbol / fallback badge
 
 RUN_RULES = {"bo1": (7, 3), "bo3": (4, 2), "dbo1": (7, 3), "dbo3": (4, 2)}  # mirrors config.RUN_RULES (wins, losses to end a run)
 BASIC_NAMES = {"Plains", "Island", "Swamp", "Mountain", "Forest", "Wastes",
@@ -425,6 +445,7 @@ QWidget#modeSwitch QToolButton[segment="right"] {{ border-top-left-radius: 0; bo
 QWidget#modeSwitch QToolButton:checked {{ background-color: {t['accent']}; color: white; border-color: {t['accent_press']}; }}
 QLabel#modeBadge {{ background-color: {t['accent_tint']}; color: {t['accent_text']}; border: 1px solid {t['accent']}; border-radius: 0.6em;
     padding: 0.1em 0.7em; font-weight: 600; }}
+QToolButton#themeSwitch {{ border-color: transparent; padding: 0.15em 0.8em; margin-right: 6px; }}
 QToolButton#foldWeak:checked,QToolButton#foldWeak:pressed {{ background-color: transparent; }}        /* a text link that folds rows, not a pressed button */
 
 /* ---- tabs: the main ones large, the nested ones lighter; the selected one carries the accent */
@@ -487,31 +508,212 @@ QSplitter::handle:vertical {{ height: 9px; background: transparent; }}
 """
 
 
-def apply_theme(app: QApplication, mode: str | None = None) -> None:
-    """Fusion style; palette and style sheet follow the OS color scheme (or mode 'dark'/'light'/'auto')."""
-    mode = (mode or os.environ.get("SEALED_LAB_THEME") or "auto").lower()
-    app.setStyle("Fusion")
+THEMES = ("auto", "light", "dark")                       # follow the system, day, night
+KEY_THEME = "theme"
+_theme: dict = dict(mode="auto", connected=False, busy=False)
 
-    def refresh(*_args) -> None:
-        scheme = app.styleHints().colorScheme()
-        want_dark = mode == "dark" or (mode == "auto" and scheme == Qt.ColorScheme.Dark)
-        pal = _dark_palette() if want_dark else app.style().standardPalette()
-        if not want_dark and is_dark(pal):
-            pal = app.style().standardPalette()
+
+def _light_palette(app: QApplication) -> QPalette:
+    """The style's light palette. A system in dark mode can hand out a dark one: the neutral colors are then set here."""
+    pal = app.style().standardPalette()
+    if not is_dark(pal):
+        return pal
+    p = QPalette(QColor(239, 239, 239), QColor(239, 239, 239))
+    for role, c in ((QPalette.WindowText, "#000000"), (QPalette.Text, "#000000"), (QPalette.ButtonText, "#000000"), (QPalette.Base, "#ffffff"),
+                    (QPalette.AlternateBase, "#f7f7f7"), (QPalette.ToolTipBase, "#ffffdc"), (QPalette.ToolTipText, "#000000"),
+                    (QPalette.Light, "#ffffff"), (QPalette.Midlight, "#cacaca"), (QPalette.Mid, "#b8b8b8"), (QPalette.Dark, "#9f9f9f")):
+        p.setColor(role, QColor(c))
+    p.setColor(QPalette.PlaceholderText, QColor(0, 0, 0, 128))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        p.setColor(QPalette.Disabled, role, QColor("#bebebe"))
+    return p
+
+
+def saved_theme() -> str:
+    """The look chosen in the View menu: "auto" (follow the system), "light" (day) or "dark" (night)."""
+    m = str(new_settings().value(KEY_THEME, "auto") or "auto").lower()
+    return m if m in THEMES else "auto"
+
+
+def theme_mode() -> str:
+    return _theme["mode"]
+
+
+def apply_theme(app: QApplication, mode: str | None = None) -> None:
+    """Fusion style with the light or the dark look: `mode` "light" / "dark" / "auto" (follow the system), else the environment
+    variable SEALED_LAB_THEME, else the saved choice. May be called again at any time: open windows change with it."""
+    mode = (mode or os.environ.get("SEALED_LAB_THEME") or saved_theme()).lower()
+    _theme["mode"] = mode if mode in THEMES else "auto"
+    if not app.property("labStyled"):                      # (once: setting a style again re-polishes every widget)
+        app.setStyle("Fusion")
+        app.setProperty("labStyled", True)
+    hints = app.styleHints()
+    if not _theme["connected"]:
+        _theme["connected"] = True
+        try:
+            hints.colorSchemeChanged.connect(lambda *_a: _theme["mode"] == "auto" and _refresh_theme(app))
+        except Exception:  # noqa: BLE001  # pragma: no cover - old Qt
+            pass
+    try:                                                   # the window frames and the system's own dialogs too
+        hints.setColorScheme({"dark": Qt.ColorScheme.Dark, "light": Qt.ColorScheme.Light}.get(_theme["mode"], Qt.ColorScheme.Unknown))
+    except Exception:  # noqa: BLE001  # pragma: no cover - Qt before 6.8
+        pass
+    _refresh_theme(app)
+
+
+def _refresh_theme(app: QApplication) -> None:
+    if _theme["busy"]:
+        return
+    _theme["busy"] = True
+    try:
+        mode = _theme["mode"]
+        dark = mode == "dark" or (mode == "auto" and app.styleHints().colorScheme() == Qt.ColorScheme.Dark)
+        before = _look_colors()
+        pal = _dark_palette() if dark else _light_palette(app)
         pal.setColor(QPalette.ColorRole.Highlight, QColor(ACCENT))          # selection = the accent color, in both looks
         pal.setColor(QPalette.ColorRole.HighlightedText, QColor("white"))
-        link = QColor("#7fb2ff") if want_dark else QColor(ACCENT)          # rich-text links (the 17Lands credit) readable in both looks
+        link = QColor("#7fb2ff") if dark else QColor(ACCENT)          # rich-text links (the 17Lands credit) readable in both looks
         pal.setColor(QPalette.ColorRole.Link, link)
         pal.setColor(QPalette.ColorRole.LinkVisited, link)
         app.setPalette(pal)
-        app.setStyleSheet(app_qss(want_dark))
+        app.setStyleSheet(app_qss(dark))
+        retint(app.allWidgets(), before, _look_colors())
+        _refresh_theme_aware_widgets(app)
+    finally:
+        _theme["busy"] = False
 
-    refresh()
-    if mode == "auto":
+
+def _refresh_theme_aware_widgets(app: QApplication) -> None:
+    """Re-tint set symbols/badges and result pills whenever the Day/Night look changes."""
+    for st in list(SetInfoStore._instances.values()):
         try:
-            app.styleHints().colorSchemeChanged.connect(refresh)
-        except Exception:  # pragma: no cover - old Qt
+            st.clear_pixmap_cache()
+        except Exception:  # noqa: BLE001
             pass
+    for w in app.allWidgets():
+        try:
+            fn = getattr(w, "_on_theme_changed", None)
+            if callable(fn):
+                fn()
+        except RuntimeError:
+            continue
+
+
+def _look_colors() -> list[QColor]:
+    """The colors of the present look that texts, style sheets and table cells are given when they are filled."""
+    pal = QApplication.palette()
+    return [*semantic().values(), *(pal.color(r) for r in (QPalette.ColorRole.WindowText, QPalette.ColorRole.PlaceholderText, QPalette.ColorRole.Mid))]
+
+
+def retint(widgets, old: list[QColor], new: list[QColor]) -> int:
+    """Swap the colors of one look (`old`) for those of the other (`new`) wherever a widget keeps them: rich text, tool tips, style
+    sheets, own palettes, table and tree cells. Everything painted from the palette follows by itself. Returns the changes made."""
+    import re
+
+    by_name: dict[str, str] = {}
+    by_rgb: dict[tuple, QColor] = {}
+    exact: dict[tuple, QColor] = {}
+    for a, b in zip(old, new):
+        by_name.setdefault(a.name().lower(), b.name())
+        by_rgb.setdefault(a.getRgb()[:3], b)
+        exact.setdefault(a.getRgb(), b)                    # (text and muted text can differ only in their opacity)
+    if all(k == v for k, v in by_name.items()):
+        return 0
+    pat = re.compile("|".join([re.escape(k) for k in by_name]
+                              + [rf"(?<=\(){r}\s*,\s*{g}\s*,\s*{b}(?=\s*[,)])" for r, g, b in by_rgb]), re.IGNORECASE)
+
+    def one(m) -> str:
+        t = m.group(0)
+        if t.startswith("#"):
+            return by_name[t.lower()]
+        c = by_rgb[tuple(int(x) for x in t.split(","))]
+        return f"{c.red()},{c.green()},{c.blue()}"
+
+    n = 0
+
+    def swap(text: str, put) -> None:
+        nonlocal n
+        t = pat.sub(one, text) if text else text
+        if t != text:
+            put(t)
+            n += 1
+
+    def brush(get, put) -> None:
+        nonlocal n
+        b = get()
+        if b.style() != Qt.BrushStyle.NoBrush and b.color().getRgb()[:3] in by_rgb:
+            c = exact.get(b.color().getRgb())
+            if c is None:
+                c = QColor(by_rgb[b.color().getRgb()[:3]])
+                c.setAlpha(b.color().alpha())
+            put(QBrush(c, b.style()))
+            n += 1
+
+    roles = (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText)
+    for w in widgets:
+        try:
+            swap(w.styleSheet(), w.setStyleSheet)
+            swap(w.toolTip(), w.setToolTip)
+            if isinstance(w, QLabel):
+                t = w.text()
+                swap(t, w.setText)
+                if "<a " in t and w.text() == t:           # links take the palette's color when the text is set
+                    w.setText("")
+                    w.setText(t)
+            if w.testAttribute(Qt.WidgetAttribute.WA_SetPalette):
+                pal = w.palette()
+                hit = False
+                for r in roles:
+                    c = pal.color(r)
+                    if pal.isBrushSet(QPalette.ColorGroup.Active, r) and c.getRgb()[:3] in by_rgb:
+                        pal.setColor(r, exact.get(c.getRgb()) or by_rgb[c.getRgb()[:3]])
+                        hit = True
+                if hit:
+                    w.setPalette(pal)
+                    n += 1
+            if isinstance(w, QTableWidget):
+                for r in range(w.rowCount()):
+                    for c in range(w.columnCount()):
+                        it = w.item(r, c)
+                        if it is not None:
+                            brush(it.foreground, it.setForeground)
+                            swap(it.toolTip(), it.setToolTip)
+            elif isinstance(w, QTreeWidget):
+                stack = [w.topLevelItem(i) for i in range(w.topLevelItemCount())]
+                while stack:
+                    it = stack.pop()
+                    stack += [it.child(i) for i in range(it.childCount())]
+                    for c in range(w.columnCount()):
+                        brush(lambda it=it, c=c: it.foreground(c), lambda b, it=it, c=c: it.setForeground(c, b))
+                        swap(it.toolTip(c), lambda t, it=it, c=c: it.setToolTip(c, t))
+        except RuntimeError:                               # the widget is being deleted
+            continue
+    return n
+
+
+def theme_icon(sun: bool, color: QColor) -> QIcon:
+    """A small sun or moon in `color`, for the day / night button."""
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if sun:
+        pen = QPen(color, 5.0)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.translate(32, 32)
+        for _ in range(8):
+            p.drawLine(QPointF(0, -21), QPointF(0, -28))
+            p.rotate(45)
+        p.setBrush(QBrush(color))
+        p.drawEllipse(QPointF(0, 0), 10, 10)
+    else:
+        moon, bite = QPainterPath(), QPainterPath()
+        moon.addEllipse(QPointF(30, 34), 24, 24)
+        bite.addEllipse(QPointF(42, 25), 21, 21)
+        p.fillPath(moon.subtracted(bite), QBrush(color))
+    p.end()
+    return QIcon(pm)
 
 
 def mono_font(delta: float = 0.0) -> QFont:
@@ -593,6 +795,42 @@ def primary_button(text: str) -> QPushButton:
     return b
 
 
+def apply_page_layout(lay: QVBoxLayout, *, margins: int = UI_PAGE_MARGIN, spacing: int = UI_SECTION_GAP) -> QVBoxLayout:
+    """Apply the shared outer margin and vertical section spacing to a tab's root layout."""
+    lay.setContentsMargins(margins, margins, margins, margins)
+    lay.setSpacing(spacing)
+    return lay
+
+
+def heading_font(base: QFont, level: int = 1) -> QFont:
+    """Shared heading typography: level 1 = tab title (+3 pt bold), level 2 = card/section heading (+1 pt bold)."""
+    delta = UI_TITLE_PT_DELTA if level <= 1 else UI_SUBHEAD_PT_DELTA
+    return sized_font(base, delta, bold=True)
+
+
+def more_button(text: str = "More", parent: QWidget | None = None) -> tuple[QPushButton, QMenu]:
+    """Secondary menu button for rare page actions (keyboard reachable, tooltips shown on every menu action)."""
+    b = QPushButton(text, parent)
+    b.setObjectName("moreButton")
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    menu = QMenu(b)
+    menu.setToolTipsVisible(True)
+    b.setMenu(menu)
+    return b, menu
+
+
+def help_button(tip: str, parent: QWidget | None = None) -> QToolButton:
+    """Compact '?' button beside a heading for explanations moved out of inline grey notes."""
+    b = QToolButton(parent)
+    b.setObjectName("helpBtn")
+    b.setText("?")
+    b.setAutoRaise(True)
+    b.setCursor(Qt.CursorShape.WhatsThisCursor)
+    b.setToolTip(tip)
+    b.clicked.connect(lambda: QToolTip.showText(b.mapToGlobal(QPoint(0, b.height())), b.toolTip(), b))
+    return b
+
+
 def empty_state(text: str = "", align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter) -> QLabel:
     """The one look of "nothing to show here" (no sets yet, no model, no events, no results): a muted, word-wrapped label, centred
     unless `align` says otherwise, with the object name "emptyState"."""
@@ -609,7 +847,7 @@ class TabHeader(QWidget):
     (`add`), a stretch, a muted right-aligned status line (`set_status`, hidden while empty) and, last, widgets that belong at the right
     edge (`add_right`).  No margins of its own: the tab's layout (12 px) provides them."""
 
-    SPACING = 10
+    SPACING = UI_HEADER_GAP
 
     def __init__(self, title: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -619,7 +857,7 @@ class TabHeader(QWidget):
         self.lay.setSpacing(self.SPACING)
         self.title = QLabel(title)
         self.title.setObjectName("tabTitle")
-        self.title.setFont(sized_font(self.font(), 3, bold=True))
+        self.title.setFont(heading_font(self.font(), 1))
         self.lay.addWidget(self.title)
         self.lay.addSpacing(4)
         self.lay.addStretch(1)
@@ -1030,6 +1268,522 @@ class ElidedCombo(QComboBox):
         icon_w = (opt.iconSize.width() + 4) if not opt.currentIcon.isNull() else 0
         opt.currentText = self.fontMetrics().elidedText(opt.currentText, Qt.TextElideMode.ElideRight, max(r.width() - 4 - icon_w, 8))
         p.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, opt)
+
+
+# --------------------------------------------------------------------------- set symbols, full names & codes
+
+def format_set_text(code: str, name: str = "") -> str:
+    """Display text for a set: full name + code ('The Hobbit  HOB'), or just code when offline/unknown."""
+    sc = str(code or "").strip().upper()
+    nm = str(name or "").strip()
+    if nm and nm.upper() != sc:
+        return f"{nm}  {sc}"
+    return sc
+
+
+def render_set_pixmap(code: str, svg_bytes: bytes | None, color: QColor,
+                      size: QSize | None = None, dpr: float = 1.0) -> QPixmap:
+    """Render a set's SVG symbol tinted in `color`, or a plain rounded badge with `code` when offline/unknown.
+
+    Always returns a pixmap of the exact same logical `size` (default `SET_ICON_W x SET_ICON_H`), so nothing jumps
+    when a symbol arrives asynchronously.
+    """
+    sz = size if size is not None else QSize(SET_ICON_W, SET_ICON_H)
+    w, h = max(int(sz.width()), 8), max(int(sz.height()), 8)
+    scale = max(float(dpr or 1.0), 1.0)
+    pm = QPixmap(max(1, int(round(w * scale))), max(1, int(round(h * scale))))
+    pm.setDevicePixelRatio(scale)
+    pm.fill(Qt.GlobalColor.transparent)
+    sc = str(code or "").strip().upper()
+
+    # 1) Try Scryfall SVG symbol tinted to the current text color (visible in both Day and Night themes).
+    if svg_bytes:
+        try:
+            from PySide6.QtSvg import QSvgRenderer
+
+            renderer = QSvgRenderer(svg_bytes)
+            if renderer.isValid():
+                def_sz = renderer.defaultSize()
+                pad = 1.0
+                avail_w, avail_h = max(w - 2 * pad, 4.0), max(h - 2 * pad, 4.0)
+                if def_sz.width() > 0 and def_sz.height() > 0:
+                    ar = def_sz.width() / def_sz.height()
+                    if avail_w / avail_h > ar:
+                        rw, rh = avail_h * ar, avail_h
+                    else:
+                        rw, rh = avail_w, avail_w / ar
+                else:
+                    rw = rh = min(avail_w, avail_h)
+                rx, ry = (w - rw) / 2.0, (h - rh) / 2.0
+                p = QPainter(pm)
+                p.setRenderHint(QPainter.RenderHint.Antialiasing)
+                renderer.render(p, QRectF(rx, ry, rw, rh))
+                p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+                p.fillRect(QRectF(0, 0, w, h), color)
+                p.end()
+                return pm
+        except Exception:  # noqa: BLE001 - fall back to rounded code badge
+            pass
+
+    # 2) Offline / unknown fallback: plain rounded badge carrying the set code in theme text color.
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    border = QColor(color)
+    border.setAlpha(135)
+    fill = QColor(color)
+    fill.setAlpha(20)
+    p.setPen(QPen(border, 1.0))
+    p.setBrush(QBrush(fill))
+    p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 4.0, 4.0)
+    p.setPen(color)
+    f = QFont(p.font())
+    f.setBold(True)
+    tag = sc[:4] if sc else "?"
+    px_size = max(7, min(int(h * 0.50), int((w - 4) / max(len(tag), 1) * 1.45)))
+    f.setPixelSize(px_size)
+    p.setFont(f)
+    p.drawText(QRectF(1.0, 0.0, w - 2.0, h), Qt.AlignmentFlag.AlignCenter, tag)
+    p.end()
+    return pm
+
+
+class SetInfoStore(QObject):
+    """Runtime Scryfall set names & symbol SVGs per API, fetched off the GUI thread and cached in APP_HOME.
+
+    - One all-sets request (`api.set_metadata(fetch=True)`), never per-set metadata requests.
+    - Symbol SVGs (`api.set_icon_svg`) fetched lazily on a background thread for shown sets and cached on disk.
+    - Never touches the network when `api.IS_FAKE` is true (or when the API omits `set_metadata`).
+    """
+
+    updated = Signal()
+    _meta_ready = Signal(object)
+    _icon_ready = Signal(str, object)
+    _instances: dict[int, "SetInfoStore"] = {}
+
+    @classmethod
+    def for_api(cls, api: Any) -> "SetInfoStore":
+        key = id(api)
+        inst = cls._instances.get(key)
+        if inst is not None:
+            try:
+                _ = inst.objectName()
+                return inst
+            except RuntimeError:
+                cls._instances.pop(key, None)
+        inst = cls(api)
+        cls._instances[key] = inst
+        return inst
+
+    def __init__(self, api: Any, parent: QObject | None = None):
+        super().__init__(parent)
+        self.api = api
+        self._meta: dict[str, dict] = {}
+        self._svgs: dict[str, bytes | None] = {}
+        self._pix_cache: dict[tuple[str, str, int, int, int], QPixmap] = {}
+        self._meta_started = False
+        self._meta_done = False
+        self._wanted: set[str] = set()
+        self._icon_queued: set[str] = set()
+        self._icon_q: queue.Queue[tuple[str, str]] = queue.Queue()
+        self._icon_worker: threading.Thread | None = None
+        self._meta_ready.connect(self._on_meta_ready)
+        self._icon_ready.connect(self._on_icon_ready)
+        self._load_local_cache()
+
+    def _load_local_cache(self) -> None:
+        """Read any already-cached metadata from disk (no network on GUI thread)."""
+        fn = getattr(self.api, "set_metadata", None)
+        if fn is None:
+            return
+        try:
+            got = fn(None, fetch=False) or {}
+            for k, v in got.items():
+                if isinstance(v, dict):
+                    self._meta[str(k).upper()] = dict(v)
+        except Exception:  # noqa: BLE001
+            pass
+        if getattr(self.api, "IS_FAKE", False):
+            self._meta_done = True
+
+    def clear_pixmap_cache(self) -> None:
+        self._pix_cache.clear()
+
+    def set_meta_local(self, meta: dict[str, dict]) -> None:
+        """Inject metadata directly (used in tests without network)."""
+        changed = False
+        for k, v in (meta or {}).items():
+            sc = str(k).upper()
+            if isinstance(v, dict) and self._meta.get(sc) != v:
+                self._meta[sc] = dict(v)
+                changed = True
+        if changed:
+            self._pix_cache.clear()
+            self.updated.emit()
+
+    def set_svg_local(self, code: str, svg_bytes: bytes | None) -> None:
+        """Inject SVG bytes directly (used in tests without network)."""
+        sc = str(code or "").upper()
+        if not sc:
+            return
+        self._svgs[sc] = svg_bytes
+        self._pix_cache.clear()
+        self.updated.emit()
+
+    def ensure_codes(self, codes) -> None:
+        """Ensure metadata and symbols for `codes` are loaded (or scheduled off the GUI thread)."""
+        want = [str(c).strip().upper() for c in (codes or ()) if c and str(c).strip().upper() != "ALL"]
+        if not want:
+            return
+        self._wanted.update(want)
+        is_fake = bool(getattr(self.api, "IS_FAKE", False))
+        # Read any already-cached disk SVGs cheaply (no network).
+        svg_fn = getattr(self.api, "set_icon_svg", None)
+        for sc in want:
+            if sc not in self._svgs and svg_fn is not None:
+                try:
+                    data = svg_fn(sc, "", fetch=False)
+                except Exception:  # noqa: BLE001
+                    data = None
+                if data is not None:
+                    self._svgs[sc] = data
+        if is_fake:
+            # Refresh fake metadata on demand (tests may mutate fake_api.fake_set_meta / fake_set_icons).
+            fn = getattr(self.api, "set_metadata", None)
+            if fn is not None:
+                try:
+                    got = fn(want, fetch=False) or {}
+                    for k, v in got.items():
+                        if isinstance(v, dict):
+                            self._meta[str(k).upper()] = dict(v)
+                except Exception:  # noqa: BLE001
+                    pass
+            return
+        # Schedule ONE single background all-sets fetch if any requested code is missing metadata.
+        missing_meta = [sc for sc in want if sc not in self._meta]
+        if missing_meta and not self._meta_started and getattr(self.api, "set_metadata", None) is not None:
+            self._meta_started = True
+            t = threading.Thread(target=self._fetch_meta_bg, args=(list(missing_meta),), daemon=True, name="setinfo-meta")
+            t.start()
+        # Schedule background SVG downloads for codes whose icon_svg_uri is known.
+        for sc in want:
+            self._queue_icon(sc)
+
+    def _fetch_meta_bg(self, codes: list[str]) -> None:
+        try:
+            fn = getattr(self.api, "set_metadata", None)
+            if fn is not None:
+                fn(codes, fetch=True)                  # (naming the codes refreshes an older list that lacks a new set; still one request)
+            got = fn(None, fetch=False) if fn is not None else {}
+        except Exception:  # noqa: BLE001
+            got = {}
+        try:
+            self._meta_ready.emit(got or {})
+        except RuntimeError:
+            pass
+
+    def _on_meta_ready(self, got: object) -> None:
+        self._meta_done = True
+        changed = False
+        if isinstance(got, dict):
+            for k, v in got.items():
+                sc = str(k).upper()
+                if isinstance(v, dict) and self._meta.get(sc) != v:
+                    self._meta[sc] = dict(v)
+                    changed = True
+        for sc in list(self._wanted):
+            self._queue_icon(sc)
+        if changed:
+            self._pix_cache.clear()
+            self.updated.emit()
+
+    def _queue_icon(self, sc: str) -> None:
+        if sc in self._svgs or sc in self._icon_queued:
+            return
+        if getattr(self.api, "IS_FAKE", False) or getattr(self.api, "set_icon_svg", None) is None:
+            return
+        uri = str((self._meta.get(sc) or {}).get("icon_svg_uri") or "").strip()
+        if not uri.startswith("https://"):
+            return
+        self._icon_queued.add(sc)
+        self._icon_q.put((sc, uri))
+        if self._icon_worker is None or not self._icon_worker.is_alive():
+            self._icon_worker = threading.Thread(target=self._icon_loop, daemon=True, name="setinfo-icons")
+            self._icon_worker.start()
+
+    def _icon_loop(self) -> None:
+        fn = getattr(self.api, "set_icon_svg", None)
+        while True:
+            try:
+                sc, uri = self._icon_q.get(timeout=2.0)
+            except queue.Empty:
+                return
+            try:
+                data = fn(sc, uri, fetch=True) if fn is not None else None
+            except Exception:  # noqa: BLE001
+                data = None
+            try:
+                self._icon_ready.emit(sc, data)
+            except RuntimeError:
+                return
+
+    def _on_icon_ready(self, sc: str, data: object) -> None:
+        self._svgs[sc] = data if isinstance(data, (bytes, bytearray)) else None
+        if self._svgs[sc]:
+            self._pix_cache.clear()
+            self.updated.emit()
+
+    def name(self, code: str) -> str:
+        sc = str(code or "").strip().upper()
+        if not sc:
+            return ""
+        if getattr(self.api, "IS_FAKE", False) and sc not in self._meta:
+            fn = getattr(self.api, "set_metadata", None)
+            if fn is not None:
+                try:
+                    got = fn([sc], fetch=False) or {}
+                    if sc in got and isinstance(got[sc], dict):
+                        self._meta[sc] = dict(got[sc])
+                except Exception:  # noqa: BLE001
+                    pass
+        return str((self._meta.get(sc) or {}).get("name") or "")
+
+    def label(self, code: str) -> str:
+        return format_set_text(code, self.name(code))
+
+    def has_svg(self, code: str) -> bool:
+        sc = str(code or "").strip().upper()
+        return bool(self._svgs.get(sc))
+
+    def pixmap(self, code: str, color: QColor | None = None, size: QSize | None = None, dpr: float = 1.0) -> QPixmap:
+        sc = str(code or "").strip().upper()
+        if sc and sc not in self._svgs:
+            self._queue_icon(sc)
+        col = color if color is not None else QApplication.palette().color(QPalette.ColorRole.WindowText)
+        sz = size if size is not None else QSize(SET_ICON_W, SET_ICON_H)
+        key = (sc, col.name(QColor.NameFormat.HexArgb), sz.width(), sz.height(), int(round(max(dpr, 1.0) * 100)))
+        hit = self._pix_cache.get(key)
+        if hit is not None:
+            return hit
+        svg = self._svgs.get(sc)
+        if svg is None and getattr(self.api, "IS_FAKE", False):
+            fn = getattr(self.api, "set_icon_svg", None)
+            if fn is not None:
+                try:
+                    svg = fn(sc, "", fetch=False)
+                except Exception:  # noqa: BLE001
+                    svg = None
+        pm = render_set_pixmap(sc, svg, col, sz, dpr)
+        self._pix_cache[key] = pm
+        return pm
+
+    def icon(self, code: str, color: QColor | None = None, size: QSize | None = None) -> QIcon:
+        sc = str(code or "").strip().upper()
+        if not sc:
+            return QIcon()
+        dpr = QApplication.primaryScreen().devicePixelRatio() if QApplication.primaryScreen() else 1.0
+        return QIcon(self.pixmap(sc, color=color, size=size, dpr=dpr))
+
+
+class SetCombo(ElidedCombo):
+    """Shared set dropdown: `[symbol] Full Name  CODE`, newest-first order preserved, code always visible even when elided.
+
+    Icon size is fixed (`SET_ICON_W x SET_ICON_H`), so nothing jumps when Scryfall symbols arrive or when Day/Night switches.
+    """
+
+    def __init__(self, api: Any | None = None, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._store: SetInfoStore | None = None
+        self.setIconSize(QSize(SET_ICON_W, SET_ICON_H))
+        self.setMinimumContentsLength(10)
+        self.setMaximumWidth(300)
+        if api is not None:
+            self.bind_api(api)
+
+    def bind_api(self, api: Any) -> None:
+        store = SetInfoStore.for_api(api)
+        if self._store is store:
+            return
+        if self._store is not None:
+            try:
+                self._store.updated.disconnect(self.refresh_set_items)
+            except (RuntimeError, TypeError):
+                pass
+        self._store = store
+        store.updated.connect(self.refresh_set_items)
+
+    def add_set_item(self, code: str) -> None:
+        sc = str(code or "").strip().upper()
+        if not sc:
+            return
+        if self._store is not None:
+            self._store.ensure_codes([sc])
+            self.addItem(self._store.icon(sc), self._store.label(sc), sc)
+        else:
+            self.addItem(QIcon(render_set_pixmap(sc, None, QApplication.palette().color(QPalette.ColorRole.WindowText))), sc, sc)
+
+    def set_codes(self, codes, *, prepend: list[tuple[str, Any]] | None = None, keep: Any = None,
+                  default_index: int | None = None) -> None:
+        """Replace items with `prepend` + `codes` (preserving order), keeping `keep` selected when still present."""
+        codes_list = [str(c).strip().upper() for c in (codes or ()) if c]
+        if self._store is not None and codes_list:
+            self._store.ensure_codes(codes_list)
+        self.blockSignals(True)
+        self.clear()
+        for label, data in (prepend or ()):
+            self.addItem(label, data)
+        for sc in codes_list:
+            self.add_set_item(sc)
+        idx = self.findData(keep) if keep not in (None, "") else -1
+        if idx < 0:
+            if default_index is not None and 0 <= default_index < self.count():
+                idx = default_index
+            elif self.count() > 0:
+                idx = 0
+        if idx >= 0:
+            self.setCurrentIndex(idx)
+        self.blockSignals(False)
+        self._sync()
+        self.updateGeometry()
+
+    def refresh_set_items(self) -> None:
+        """Refresh names and theme-tinted icons in place without changing selection or firing signals."""
+        if self._store is None:
+            return
+        col = QApplication.palette().color(QPalette.ColorRole.Text)
+        self.blockSignals(True)
+        for i in range(self.count()):
+            data = self.itemData(i)
+            sc = str(data or "").strip().upper()
+            if not sc or sc == "ALL" or data is None:
+                continue
+            self.setItemIcon(i, self._store.icon(sc, color=col))
+            self.setItemText(i, self._store.label(sc))
+        self.blockSignals(False)
+        self._sync()
+        self.update()
+
+    def _field_width(self) -> int:
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        r = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt, QStyle.SubControl.SC_ComboBoxEditField, self)
+        icon_w = (self.iconSize().width() + 4) if self.currentIndex() >= 0 and not self.itemIcon(self.currentIndex()).isNull() else 0
+        return max(r.width() - 4 - icon_w, 8)
+
+    def _on_theme_changed(self) -> None:
+        self.refresh_set_items()
+
+    def sizeHint(self) -> QSize:
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        fm = self.fontMetrics()
+        icon_pad = self.iconSize().width() + 6
+        longest = max([fm.horizontalAdvance(self.itemText(i)) + (icon_pad if not self.itemIcon(i).isNull() else 0)
+                       for i in range(self.count())] + [0])
+        full = self.style().sizeFromContents(QStyle.ContentsType.CT_ComboBox, opt, QSize(longest, fm.height()), self)
+        sh = super(ElidedCombo, self).sizeHint()
+        return QSize(min(max(sh.width(), full.width()), self.maximumWidth()), sh.height())
+
+    def paintEvent(self, event) -> None:
+        p = QStylePainter(self)
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        p.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, opt)
+        r = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt, QStyle.SubControl.SC_ComboBoxEditField, self)
+        icon_w = (opt.iconSize.width() + 4) if not opt.currentIcon.isNull() else 0
+        room = max(r.width() - 4 - icon_w, 8)
+        fm = self.fontMetrics()
+        txt = opt.currentText
+        if fm.horizontalAdvance(txt) > room:
+            # Keep the trailing set code always visible when eliding a long full name ("Adventures in…  AFR").
+            data = self.currentData()
+            sc = str(data or "").strip().upper()
+            suffix = f"  {sc}"
+            if sc and sc != "ALL" and txt.endswith(suffix):
+                head = txt[: -len(suffix)]
+                sw = fm.horizontalAdvance(suffix)
+                if room > sw + fm.horizontalAdvance("…"):
+                    opt.currentText = fm.elidedText(head, Qt.TextElideMode.ElideRight, room - sw) + suffix
+                else:
+                    opt.currentText = fm.elidedText(sc, Qt.TextElideMode.ElideRight, room)
+            else:
+                opt.currentText = fm.elidedText(txt, Qt.TextElideMode.ElideRight, room)
+        p.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, opt)
+
+
+class SetBadge(QWidget):
+    """Shared set heading / inline label: `[symbol] Full Name  CODE` with fixed symbol box (zero jump) and code always visible."""
+
+    def __init__(self, api: Any | None = None, *, heading: bool = False, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._store: SetInfoStore | None = SetInfoStore.for_api(api) if api is not None else None
+        self._code = ""
+        self._heading = bool(heading)
+        self._icon_sz = QSize(SET_ICON_W + (6 if heading else 0), SET_ICON_H + (4 if heading else 0))
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        self.icon_label = QLabel()
+        self.icon_label.setFixedSize(self._icon_sz)
+        self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.name_label = ElidedLabel("", min_chars=6)
+        self.code_label = QLabel("")
+        self.code_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        if heading:
+            self.name_label.setFont(heading_font(self.font(), 1))
+            self.code_label.setFont(sized_font(self.font(), 1, bold=True))
+            muted(self.code_label)
+        else:
+            self.name_label.setFont(sized_font(self.font(), 0, bold=True))
+            self.code_label.setFont(sized_font(self.font(), 0, bold=True))
+        lay.addWidget(self.icon_label)
+        lay.addWidget(self.name_label)
+        lay.addWidget(self.code_label)
+        if self._store is not None:
+            self._store.updated.connect(self._sync)
+        self._sync()
+
+    def set_code(self, code: str) -> None:
+        self._code = str(code or "").strip().upper()
+        if self._store is not None and self._code:
+            self._store.ensure_codes([self._code])
+        self._sync()
+
+    def code(self) -> str:
+        return self._code
+
+    def text(self) -> str:
+        return format_set_text(self._code, self._store.name(self._code) if self._store else "")
+
+    def _sync(self) -> None:
+        sc = self._code
+        if not sc:
+            self.icon_label.clear()
+            self.icon_label.setVisible(False)
+            self.name_label.setText("")
+            self.name_label.setVisible(False)
+            self.code_label.setText("—")
+            return
+        self.icon_label.setVisible(True)
+        col = QApplication.palette().color(QPalette.ColorRole.WindowText)
+        dpr = self.devicePixelRatioF() or 1.0
+        if self._store is not None:
+            pm = self._store.pixmap(sc, color=col, size=self._icon_sz, dpr=dpr)
+            nm = self._store.name(sc)
+        else:
+            pm = render_set_pixmap(sc, None, col, self._icon_sz, dpr)
+            nm = ""
+        self.icon_label.setPixmap(pm)
+        has_name = bool(nm and nm.upper() != sc)
+        self.name_label.setText(nm if has_name else "")
+        self.name_label.setVisible(has_name)
+        self.code_label.setText(sc)
+        if self._heading:
+            self.code_label.setFont(sized_font(self.font(), 1 if has_name else 3, bold=True))
+            self.code_label.setForegroundRole(QPalette.ColorRole.PlaceholderText if has_name else QPalette.ColorRole.WindowText)
+
+    def _on_theme_changed(self) -> None:
+        self._sync()
 
 
 # --------------------------------------------------------------------------- formatting
@@ -1525,6 +2279,7 @@ class MetricCard(QFrame):
         self.sub = muted(QLabel(""))
         self.sub.setFont(sized_font(self.font(), -1))
         self.sub.setWordWrap(True)
+        self._roles: tuple[str | None, str | None] = (None, None)
         lay.addWidget(self.caption)
         lay.addWidget(self.value)
         lay.addWidget(self.sub)
@@ -1539,6 +2294,16 @@ class MetricCard(QFrame):
         self.value.setText(value)
         self.sub.setText(sub)
         self.sub.setVisible(bool(sub))
+        self._roles = (role, sub_role)
+        self._color()
+        if tip is not None:
+            self.set_tip(tip)
+
+    def _on_theme_changed(self) -> None:
+        self._color()
+
+    def _color(self) -> None:
+        role, sub_role = self._roles
         pal = self.value.palette()
         col = semantic().get(role) if role else None
         pal.setColor(QPalette.ColorRole.WindowText, col or QApplication.palette().color(QPalette.ColorRole.WindowText))
@@ -1548,8 +2313,6 @@ class MetricCard(QFrame):
         sp.setColor(QPalette.ColorRole.PlaceholderText,
                     scol or QApplication.palette().color(QPalette.ColorRole.PlaceholderText))
         self.sub.setPalette(sp)
-        if tip is not None:
-            self.set_tip(tip)
 
 
 class TipLabel(QLabel):
@@ -1873,12 +2636,17 @@ class Collapsible(QWidget):
 
 
 class BusyStrip(QWidget):
-    """Status/progress indicator for tabs: bar + message + optional Cancel."""
+    """Status/progress indicator for tabs: bar + message + optional Cancel, shown ONLY while something runs.
+
+    Reserves a constant slim height while idle so content below never jumps when a bar appears or disappears.
+    """
 
     cancelRequested = Signal()
 
     def __init__(self, cancellable: bool = True, parent: QWidget | None = None):
         super().__init__(parent)
+        self._cancellable = bool(cancellable)
+        self._running = False
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.bar = QProgressBar()
@@ -1887,36 +2655,208 @@ class BusyStrip(QWidget):
         self.bar.setFixedHeight(max(10, round(self.fontMetrics().height() * 0.6)))      # a graphic: scales with the font
         self.bar.setRange(0, 1)
         self.bar.setValue(0)
-        self.label = muted(ElidedLabel("Ready"))                # a long message is elided (full text in the tooltip), never cut
+        self.label = muted(ElidedLabel(""))                       # empty while idle (no "Idle" / "Ready" clutter)
         self.cancel_btn = QPushButton("Cancel")
-        self.cancel_btn.setVisible(cancellable)
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.clicked.connect(self.cancelRequested)
         self.bar.setMinimumWidth(40)
-        self.bar.setMaximumWidth(360)                           # a bar, not a rail: message and Cancel sit right beside it
-        lay.setSpacing(10)
+        self.bar.setMaximumWidth(360)                             # a bar, not a rail: message and Cancel sit right beside it
+        lay.setSpacing(UI_HEADER_GAP)
         lay.addWidget(self.bar, 1)
         lay.addWidget(self.label)
         lay.addWidget(self.cancel_btn)
         lay.addStretch(1)
+        row_h = max(self.cancel_btn.sizeHint().height(), self.bar.height() + 4)
+        self.setFixedHeight(row_h)
+        self.bar.setVisible(False)
+        self.cancel_btn.setVisible(False)
+
+    def is_running(self) -> bool:
+        return self._running
 
     def begin(self, message: str = "Working…") -> None:
+        self._running = True
         self.bar.setRange(0, 0)  # indeterminate until first progress
+        self.bar.setVisible(True)
         self.label.setText(message)
         self.cancel_btn.setEnabled(True)
+        self.cancel_btn.setVisible(self._cancellable)
 
     def update_progress(self, frac: float, msg: str) -> None:
+        if not self._running:
+            self._running = True
+            self.bar.setVisible(True)
+            self.cancel_btn.setEnabled(True)
+            self.cancel_btn.setVisible(self._cancellable)
         if self.bar.maximum() == 0:
             self.bar.setRange(0, 1000)
         self.bar.setValue(int(max(0.0, min(1.0, frac)) * 1000))
         if msg:
             self.label.setText(msg)
 
-    def end(self, message: str = "Ready") -> None:
+    def end(self, message: str = "") -> None:
+        self._running = False
         self.bar.setRange(0, 1)
         self.bar.setValue(0)
-        self.label.setText(message)
+        self.bar.setVisible(False)
         self.cancel_btn.setEnabled(False)
+        self.cancel_btn.setVisible(False)
+        clean = "" if (message or "").strip() in ("", "Ready", "Idle") else str(message)
+        self.label.setText(clean)
+
+
+# --------------------------------------------------------------------------- result badges (My Events)
+
+def result_badge_tone(wins: int | None, losses: int | None, *, completed: bool = True,
+                      fmt: str = "", trophy: bool = False) -> str:
+    """Tone for a run's result badge: 'good' (trophy or wins > losses), 'bad' (losses > wins), 'neutral' (even or unfinished)."""
+    if wins is None or losses is None:
+        return "neutral"
+    trophy_wins = 3 if fmt == "dbo3" else (4 if fmt == "bo3" else 7)
+    is_trophy = bool(trophy) or int(wins) >= trophy_wins
+    if is_trophy:
+        return "good"
+    if not completed:
+        return "neutral"
+    if int(wins) > int(losses):
+        return "good"
+    if int(losses) > int(wins):
+        return "bad"
+    return "neutral"
+
+
+def result_badge_colors(tone: str, pal: QPalette | None = None) -> tuple[QColor, QColor, QColor]:
+    """(background, border, text) colors for a result badge in the active theme."""
+    pal = pal or QApplication.palette()
+    dark = is_dark(pal)
+    sem = semantic()
+    if tone in ("good", "bad"):
+        fg = QColor(sem[tone])
+        bg = QColor(fg)
+        bg.setAlpha(48 if dark else 30)
+        bd = QColor(fg)
+        bd.setAlpha(155 if dark else 130)
+        return bg, bd, fg
+    fg = QColor(pal.color(QPalette.ColorRole.PlaceholderText))
+    bg = QColor(pal.color(QPalette.ColorRole.Mid))
+    bg.setAlpha(55 if dark else 38)
+    bd = QColor(pal.color(QPalette.ColorRole.Mid))
+    bd.setAlpha(150)
+    return bg, bd, fg
+
+
+class ResultBadge(QLabel):
+    """Small rounded pill for an event record ('7–2', '2–3', 'In progress'); color is never the only sign."""
+
+    def __init__(self, text: str = "", tone: str = "neutral", parent: QWidget | None = None):
+        super().__init__(text, parent)
+        self._tone = tone
+        self.setObjectName("resultBadge")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._apply_style()
+
+    def tone(self) -> str:
+        return self._tone
+
+    def set_result(self, text: str, tone: str) -> None:
+        self._tone = tone
+        self.setText(text)
+        self._apply_style()
+
+    def _apply_style(self) -> None:
+        bg, bd, fg = result_badge_colors(self._tone, QApplication.palette())
+        self.setStyleSheet(
+            f"QLabel#resultBadge {{ background-color: rgba({bg.red()},{bg.green()},{bg.blue()},{bg.alpha()}); "
+            f"border: 1px solid rgba({bd.red()},{bd.green()},{bd.blue()},{bd.alpha()}); "
+            f"color: {fg.name()}; border-radius: 8px; padding: 1px 8px; font-weight: 600; }}"
+        )
+
+    def _on_theme_changed(self) -> None:
+        self._apply_style()
+
+
+RESULT_TONE_ROLE = Qt.ItemDataRole.UserRole + 37
+
+
+class ResultBadgeDelegate(FullTextTipDelegate):
+    """Table item delegate that draws cells carrying `RESULT_TONE_ROLE` as theme-aware rounded result pills."""
+
+    PAD_H = 16
+
+    def sizeHint(self, option, index) -> QSize:
+        sh = super().sizeHint(option, index)
+        if index.data(RESULT_TONE_ROLE):
+            return QSize(sh.width() + self.PAD_H, max(sh.height(), option.fontMetrics.lineSpacing() + 8))
+        return sh
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        tone = index.data(RESULT_TONE_ROLE)
+        if not tone:
+            super().paint(painter, option, index)
+            return
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        painter.save()
+        if option.state & QStyle.StateFlag.State_Selected:
+            painter.fillRect(option.rect, option.palette.highlight())
+        elif option.features & QStyleOptionViewItem.ViewItemFeature.Alternate:         # (striped only when the table is)
+            painter.fillRect(option.rect, option.palette.alternateBase())
+        bg, bd, fg = result_badge_colors(str(tone), option.palette)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        if selected:
+            fg = option.palette.highlightedText().color()
+            bg = QColor(fg)
+            bg.setAlpha(45)
+            bd = QColor(fg)
+            bd.setAlpha(180)
+        f = QFont(option.font)
+        f.setBold(True)
+        painter.setFont(f)
+        fm = QFontMetrics(f)
+        max_w = max(option.rect.width() - 8, 12)
+        shown = fm.elidedText(text, Qt.TextElideMode.ElideRight, max(max_w - 14, 8))
+        pill_w = min(max_w, fm.horizontalAdvance(shown) + 14)
+        pill_h = min(option.rect.height() - 4, fm.height() + 4)
+        rx = option.rect.center().x() - pill_w / 2.0
+        ry = option.rect.center().y() - pill_h / 2.0
+        pill = QRectF(rx, ry, pill_w, pill_h)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(bd, 1.0))
+        painter.setBrush(QBrush(bg))
+        painter.drawRoundedRect(pill, pill_h / 2.0, pill_h / 2.0)
+        painter.setPen(fg)
+        painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, shown)
+        painter.restore()
+
+
+SET_CODE_ROLE = Qt.ItemDataRole.UserRole + 38
+
+
+class SetCellDelegate(FullTextTipDelegate):
+    """Table item delegate for set cells (`SET_CODE_ROLE`): draws `[icon] [elided name]  [CODE]` so the code stays visible."""
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        code = str(index.data(SET_CODE_ROLE) or "").strip().upper()
+        if not code:
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text = str(opt.text or "")
+        suffix = f"  {code}"
+        if text.endswith(suffix):
+            fm = QFontMetrics(opt.font)
+            icon_w = (opt.decorationSize.width() + 8) if not opt.icon.isNull() else 0
+            room = max(opt.rect.width() - 10 - icon_w, 8)
+            if fm.horizontalAdvance(text) > room:
+                head = text[: -len(suffix)]
+                sw = fm.horizontalAdvance(suffix)
+                if room > sw + fm.horizontalAdvance("…"):
+                    opt.text = fm.elidedText(head, Qt.TextElideMode.ElideRight, room - sw) + suffix
+                else:
+                    opt.text = fm.elidedText(code, Qt.TextElideMode.ElideRight, room)
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
 
 
 def temp_flash(label: QLabel, text: str, ms: int = 2500) -> None:

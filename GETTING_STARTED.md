@@ -46,7 +46,7 @@ At the top left of the window sits the **Sealed | Draft** switch. The app rememb
 
 | Tab | What it is for |
 |---|---|
-| **Sets** | Download 17Lands data for a set and calculate its model. Done once per set. |
+| **Sets** | Add a set or update it: one button downloads its 17Lands data and calculates its model. |
 | **Report** | Plain-language breakdown of what wins in the set, plus a table of every card. Follows Sealed \| Draft. |
 | **Deck Builder** | Paste or import a pool, get the best decks, edit them live, test opening hands, or practice in Pool trainer. Follows Sealed \| Draft. |
 | **Draft Assistant** | While you draft: **Live pick** pack ranker, full set **Pick list**, and **Colors so far**. |
@@ -65,12 +65,12 @@ At the top left of the window sits the **Sealed | Draft** switch. The app rememb
 ## Your first 15 minutes
 
 1. **Install** the app using the steps in [README.md](README.md) (`run_windows.bat` on Windows, `bash run_linux.sh` on Ubuntu).
-2. **Check Ready-made sets first.** The newest sets ship already calculated and show **Ready (ready-made)** on the **Sets** tab.
+2. **Check Ready-made sets first.** The newest sets ship already calculated and show **Ready** on the **Sets** tab.
    For those sets you have nothing to download or calculate — jump straight to **Report** or **Deck Builder**.
 3. **Data folder.** When you do download a set yourself, the app stores 17Lands files in the data folder shown at the top of the
    **Sets** tab. Leave the default folder unless you want to store large files on another drive.
-4. **First calculation.** Pick a greyed-out set on **Sets**, click **Download…**, then click **Calculate**. While it runs you can
-   keep using any set that is already ready.
+4. **Your first set.** On **Sets**, open **Show N more sets**, find the set and click **Add**. The app downloads it and calculates it
+   by itself. Meanwhile you can keep using any set that is already ready.
 
 ---
 
@@ -78,49 +78,48 @@ At the top left of the window sits the **Sealed | Draft** switch. The app rememb
 
 **What it is for:** managing which sets are on your computer, downloading 17Lands files, and building models from them.
 
-**Typical use:** download a set that is not ready-made (or get newer data for one), then click **Calculate**.
+**Typical use:** click **Add** for a set that is not ready-made, or **Update** when a set has newer data. One click does everything.
 
-**1.1 Pick a set.** Sets that 17Lands publishes but you do not have yet appear greyed out, like *TST* below. Click one, then click
-**Download…**.
+**1.1 Pick a set.** Each set has one row with its name, its state in plain words and at most one action. Sets that 17Lands publishes but
+you do not have yet are under **Show N more sets**, marked *Not added*, like *TST* below. Click **Add**; when the download size is
+known, the button shows it.
 
-![Sets tab at first start: the Sealed | Draft switch at top left, TST greyed out, and the Download button](guide_images/01_sets_first_start.png)
+![Sets tab at first start: TST is not added yet and has an Add button](guide_images/01_sets_first_start.png)
 
-**1.2 Download.** A panel opens at the top of the window listing the set's 17Lands files. Keep them ticked and click **Download
-selected**. Files are often a few hundred MB, so downloading can take a few minutes.
+**1.2 It downloads, then calculates.** The row shows the step it is on. Files are often a few hundred MB, and the calculation takes
+several minutes, depending on the set and your computer. You can click **Add** or **Update** on more sets: they wait in line.
 
-![Download panel listing the set's 17Lands files and the data folder](guide_images/02_download_panel.png)
+![TST being downloaded, with the step in its row and a Cancel button](guide_images/02_sets_downloading.png)
 
-**1.3 Calculate.** Once downloaded, the set shows *Recalculation pending*. Click **Calculate** at the bottom left.
+**Cancel** works at any step. Files already downloaded are kept, and a set that was ready stays usable as it was.
 
-![Set after download, waiting for Calculate, with the optional Draft models box on the right](guide_images/03_sets_calculate.png)
+![TST being calculated, with its progress](guide_images/03_sets_calculating.png)
 
-A progress bar tracks the run. It takes several minutes depending on set size and your computer. You can queue several sets and
-keep using ready sets in the other tabs.
+**1.3 Ready.** When the state turns green (*Ready*), the set works across the whole app. The right-hand panel shows its game counts,
+dates and best cards; the hold-out checks and the file list are under **Technical details**.
 
-![Set being calculated with the progress bar at 62%](guide_images/04_sets_calculating.png)
+![TST ready: game counts per format, best cards, and the Draft models option](guide_images/04_sets_ready.png)
 
-**1.4 Ready.** When the status turns green (*Ready*), the set works across the whole app. The right-hand panel shows game counts,
-hold-out checks, and top cards.
+**1.4 Newer data.** When 17Lands publishes fresher data, a line appears at the top of the window and the set's row says *Update
+available*. Click **Update** in either place. You can also look for it with **Data > Check for new 17lands data**.
 
-![Set ready: game counts per format, Sealed model checks, and the Draft models option](guide_images/05_sets_ready.png)
+![New data for TST: the line at the top and the Update button of the set](guide_images/05_sets_update.png)
 
 **Also build draft models (optional).** On the right panel there is a tick box, **Also build draft models** (off by default):
-- **Off:** Calculate builds only the Sealed model. Draft mode in the Deck Builder still works — it tells you there are no draft
+- **Off:** only the Sealed model is built. Draft mode in the Deck Builder still works — it tells you there are no draft
   models yet and scores your draft pool with the Sealed model.
-- **On:** Calculate also fits models on Premier Draft and Traditional Draft games. Calculation takes about **18% longer**, and
+- **On:** models are also fitted on Premier Draft and Traditional Draft games. Calculation takes about **18% longer**, and
   Sealed results do not change.
 - **What to expect:** in tests on five sets (`docs/draft_mode2/RESULT.md`), the draft model improved deck choices in **Traditional
   Draft** by about **+0.22 points** of game win rate, while in **Premier Draft** the difference was **about zero**.
 
 **Brand-new sets with pick data only.** 17Lands often releases a new set's draft pick file a few days before its game files. When
-only pick data is available, **Calculate** builds a **Provisional (pick data)** model in about a minute. The Deck Builder, Deck
+only pick data is available, **Add** or **Update** builds a **Provisional (pick data)** model in about a minute. The Deck Builder, Deck
 Search (over rebuilt draft decks), and Draft pick statistics work right away with clear provisional banners. Once game files arrive,
-the next **Calculate** replaces the provisional model completely.
+the next **Update** replaces the provisional model completely.
 
 **Themed Sealed events are left out.** Some Best of 1 Sealed events did not use normal packs (SOS, TDM and ECL had one). Their games are
 not used, and the Sets tab says so. Those sets have Sealed Best of 3 and Draft only.
-
-When 17Lands publishes fresher data later, the download panel appears at startup (or open **Data > Check for new 17lands data**).
 
 ---
 
@@ -141,7 +140,7 @@ changes*, *Bo1 vs Bo3*, and *About the numbers*.
 
 - Switch between **Best of 1** and **Best of 3** at the top.
 - Hover any sentence in the Summary to inspect the numbers behind it, or click it to jump to that section.
-- Use **Cheat sheet…** for a one-page summary, or **Archetype dossier…** to export a printable page per color pair.
+- Open **More** at the top right: **Cheat sheet…** for a one-page summary, **Archetype dossier…** for a printable page per color pair.
 
 ![Report tab in Sealed mode showing the written Summary, left navigation list, and For your pool](guide_images/09_report.png)
 
@@ -199,7 +198,7 @@ mulligan rates, and the breakdown of win rate into cards, curve/structure, and m
 ![Details tab showing per-card values, castability, mana simulation, and win-rate breakdown](guide_images/08_builder_details.png)
 
 **Already built your own deck?** Paste an Arena export that includes both *Deck* and *Sideboard*. Your build opens in its own tab
-next to the model's best deck, or click **Score only** to rate it without searching.
+next to the model's best deck, or click **More > Score only** to rate it without searching.
 
 ### Draft mode
 
@@ -218,7 +217,7 @@ Flip the switch to **Draft** to build from a drafted pool.
 
 ### Pool trainer and Opening hands
 
-- **Pool trainer:** click **Pool trainer** to get a real Sealed pool opened by a strong 17Lands player. You build blind (all values
+- **Pool trainer:** click **More > Pool trainer** to get a real Sealed pool opened by a strong 17Lands player. You build blind (all values
   hidden), then click **Reveal & grade** to compare your build against the model's best deck and the original player's deck. Turn
   on **Tricky** for pools where the best colors differ from what the player built.
 - **Opening hands (`Sample hand…`, or `Ctrl+H`):** inside any built deck tab, click **Sample hand…** in the right-hand mana panel
@@ -230,7 +229,8 @@ Flip the switch to **Draft** to build from a drafted pool.
 ## 4. Draft Assistant tab — Live pick, Pick list, and Colors so far
 
 **What it is for:** helping you weigh cards during a draft without leaving the app. Choose a set and **Best of 1 / Best of 3** at
-the top; all three sub-tabs share that choice.
+the top; all three sub-tabs share that choice. When the app reads your draft from Arena it picks the format for you: Best of 3 for a
+Traditional Draft, Best of 1 for the others. You can still click the other one.
 
 **Typical use:** read your active pack from Arena (or paste a pack to test), glance at **Colors so far** to track your pool, and
 check **Pick list** to see what wheels.
@@ -257,6 +257,9 @@ check **Pick list** to see what wheels.
 
 ![Draft Assistant Colors so far sub-tab showing color counts, pips, values, and picks made so far](guide_images/16_draft_colors_so_far.png)
 
+- **When the draft is over**, click **Open in Deck Builder** at the top: it takes your picks and starts building the best decks.
+  **Copy pool**, beside it, copies your picks as text. Both also work in the middle of a draft (the Deck Builder then waits for you to
+  press **Build best decks**).
 - **Pick list:** every card in the set in one searchable, filterable table — model value, average pick (**ATA**), taken-when-seen
   in early, mid, and late picks (**P1–5**, **P6–9**, **P10–14**), **Wheel %**, and whether players draft it later or earlier than
   its value suggests.
@@ -363,9 +366,9 @@ draft review.
 > - **Descriptive, not causal:** Report sections — color pair win rates, splash fixers, opening hands, color commitment, and
 >   Diamond+ picking — and the Format Explorer pages describe what happened in 17Lands games and drafts. They do not prove cause and
 >   effect, and the Deck Builder does not use those descriptive tables.
-> - **Live pick and Pick review are a guide, not a rule:** both rank cards by value minus a color penalty. That order built slightly
->   better decks in simulated drafts, scored by the model; it was not tested in real games. A lower-ranked pick can easily be the right
->   call for curve or synergy.
+> - **Live pick and Pick review are a guide, not a rule:** both rank cards by one score: value, plus the card's usual help with
+>   mana and curve, less a penalty for cards outside your colors. That order built better decks in simulated drafts, scored by the model;
+>   the order itself was not tested in real games. A lower-ranked pick can easily be the right call for your own curve or synergy.
 
 ---
 

@@ -320,7 +320,7 @@ def test_calculate_set_clears_the_marker(tmp_path, home, monkeypatch):
 
     monkeypatch.setattr(corpus, "build_corpus", lambda *a, **k: None)
     monkeypatch.setattr(pipeline, "calculate", lambda *a, **k: None)
-    monkeypatch.setattr(api, "_precompute_analysis", lambda sc: None)
+    monkeypatch.setattr(api, "_precompute_analysis", lambda sc, **kw: None)
     assert bundled.read_marker("AAA") is not None
     api.calculate_set("AAA")
     assert bundled.read_marker("AAA") is None and not (home / "sets" / "AAA" / "bundled.json").exists()

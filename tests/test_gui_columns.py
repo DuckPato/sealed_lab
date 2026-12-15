@@ -463,7 +463,7 @@ def test_tree_widget_works_too(qapp):
 EXPECTED_KEYS = [
     "datasets_files", "deck_cards", "deck_search_decks", "draft_assistant_colors", "draft_assistant_picks", "draft_pool",
     "format_pair_specialists", "format_panel", "format_sealed_vs_draft", "my_events_list",
-    "my_events_picks", "provisional_draft", "report_cards", "set_panel_files", "sets_list",
+    "my_events_picks", "provisional_draft", "report_cards", "set_panel_files",
 ]
 
 

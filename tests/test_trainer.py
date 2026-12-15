@@ -390,8 +390,8 @@ def test_gui_pool_trainer_blind_then_reveal_and_grade(qapp, tmp_path, monkeypatc
 
         pt = win.pool_tab
         win.tabs.setCurrentWidget(pt)
-        assert pt.trainer_btn.isEnabled()
-        pt.trainer_btn.click()
+        assert pt.trainer_action.isEnabled()
+        pt.trainer_action.trigger()
 
         t0 = time.monotonic()
         while time.monotonic() - t0 < 10.0:

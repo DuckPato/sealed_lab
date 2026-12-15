@@ -1,7 +1,7 @@
 """The "Draft Assistant" tab for Limited Lab: Live pick, Pick list, and Colors so far.
 
 Combines three draft tools under one shared set picker (newest first) and Bo1 / Bo3 switch:
-  1. Live pick     — embedded `LivePickPanel` (card value minus a color penalty, or one of the two older orders).
+  1. Live pick     — embedded `LivePickPanel` (value, mana and curve help and color fit in one score, or another order).
   2. Pick list     — shared `PickListPanel` from `draft_tab.py` (value, ATA, TWS by band, wheel %, flags).
   3. Colors so far — live color-fit breakdown of the user's picks so far (card counts, colored pips,
                      and plain model card values per color in the selected format).
@@ -17,6 +17,7 @@ from typing import Any
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QBrush
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QHBoxLayout,
     QHeaderView,
@@ -30,13 +31,21 @@ from PySide6.QtWidgets import (
 )
 
 from sealed_lab import live_pick
+from sealed_lab.deck.arena import arena_name
+from sealed_lab.deck.arenalog import MIN_DRAFT_POOL, pool_to_text
 
 from .draft_tab import PickListPanel
-from .live_pick_panel import LivePickPanel, PickedColorBar
+from .live_pick_panel import LivePickPanel, PickedColorBar, draft_state_format, draft_state_key
 from .widgets import resizable_columns
 from .widgets import (
     bulk_fill,
     ElidedCombo,
+    SetCombo,
+    SetInfoStore,
+    UI_HEADER_GAP,
+    apply_page_layout,
+    heading_font,
+    help_button,
     make_table,
     muted,
     new_settings,
@@ -65,22 +74,34 @@ COLORS_TABLE_H = 240                # default height of the color table (it used
 class ColorsSoFarPanel(QWidget):
     """Displays the user's live picked-color commitment: per-color card counts, pips, and card values."""
 
-    def __init__(self, parent: QWidget | None = None):
+    _STATIC_NOTE = (
+        "Shows card values and color counts for your current picks only. Your top colors are the ones Live pick ranks "
+        "the pack with."
+    )
+
+    def __init__(self, parent: QWidget | None = None, api: Any = None):
         super().__init__(parent)
         self._set_code: str = ""
         self._fmt: str = "bo1"
         self._rank_result: dict[str, Any] | None = None
         self._draft_state: dict[str, Any] | None = None
         self._modelled_sets: set[str] = set()
+        self._set_store = SetInfoStore.for_api(api) if api is not None else None
+        if self._set_store is not None:
+            self._set_store.updated.connect(self._render)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 10)
-        root.setSpacing(8)
+        root = apply_page_layout(QVBoxLayout(self))
 
+        hdr_row = QHBoxLayout()
+        hdr_row.setContentsMargins(0, 0, 0, 0)
+        hdr_row.setSpacing(6)
         self.header_label = QLabel("")
-        self.header_label.setFont(sized_font(self.font(), 1, bold=True))
+        self.header_label.setFont(heading_font(self.font(), 2))
         self.header_label.setWordWrap(True)
-        root.addWidget(self.header_label)
+        hdr_row.addWidget(self.header_label, 1)
+        self.note_help = help_button(self._STATIC_NOTE)
+        hdr_row.addWidget(self.note_help)
+        root.addLayout(hdr_row)
 
         self.empty_label = muted(QLabel(_EMPTY_DRAFT_MSG))
         self.empty_label.setWordWrap(True)
@@ -121,14 +142,10 @@ class ColorsSoFarPanel(QWidget):
         remember_splitter(self.colors_split, "draft/colors_v", fixed={0: COLORS_TABLE_H})
         cl.addWidget(self.colors_split, 1)
 
-        self.note_label = muted(
-            QLabel(
-                "Shows card values and color counts for your current picks only. Your top colors are the ones Live pick ranks "
-                "the pack with."
-            )
-        )
+        self.note_label = muted(QLabel(""))
         self.note_label.setWordWrap(True)
         self.note_label.setFont(sized_font(self.font(), -1))
+        self.note_label.setVisible(False)
         cl.addWidget(self.note_label)
 
         root.addWidget(self.content, 1)
@@ -236,9 +253,10 @@ class ColorsSoFarPanel(QWidget):
         fmt_lbl = "Best of 3" if self._fmt == "bo3" else "Best of 1"
         state_sc = str((self._draft_state or {}).get("set_code") or "").upper()
         sc_lbl = (state_sc if is_fallback and state_sc else self._set_code) or "—"
+        sc_disp = self._set_store.label(sc_lbl) if (self._set_store is not None and sc_lbl != "—") else sc_lbl
 
         if not pool or n_picked == 0:
-            self.header_label.setText(f"Colors so far · {sc_lbl} ({fmt_lbl})")
+            self.header_label.setText(f"Colors so far · {sc_disp} ({fmt_lbl})")
             if self._draft_state and self._draft_state.get("available"):
                 pnum = self._draft_state.get("pack_number") or 0
                 knum = self._draft_state.get("pick_number") or 0
@@ -259,7 +277,7 @@ class ColorsSoFarPanel(QWidget):
         self.content.setVisible(True)
         tot_v = pool.get("total_value_pp")
         tot_s = f" · total {_signed_pp(tot_v)} pp" if tot_v is not None else ""
-        ctx_lbl = f"{sc_lbl} (no model yet)" if is_fallback else f"{sc_lbl} ({fmt_lbl})"
+        ctx_lbl = f"{sc_disp} (no model yet)" if is_fallback else f"{sc_disp} ({fmt_lbl})"
         self.header_label.setText(
             f"Colors so far · {ctx_lbl} · {n_picked} pick{'s' if n_picked != 1 else ''}{tot_s}"
         )
@@ -267,13 +285,12 @@ class ColorsSoFarPanel(QWidget):
         self.color_table.setVisible(not is_fallback)
         if is_fallback:
             self.note_label.setText(
-                f"No model is calculated for {sc_lbl} yet — showing picked card names without model values or color counts."
+                f"No model is calculated for {sc_disp} yet — showing picked card names without model values or color counts."
             )
+            self.note_label.setVisible(True)
         else:
-            self.note_label.setText(
-                "Shows card values and color counts for your current picks only. Your top colors are the ones Live pick ranks "
-                "the pack with."
-            )
+            self.note_label.setText("")
+            self.note_label.setVisible(False)
 
         counts = pool.get("counts") or {}
         pips = pool.get("pips") or {}
@@ -364,6 +381,7 @@ class DraftAssistantTab(QWidget):
     logMessage = Signal(str)
     statusMessage = Signal(str)
     errorOccurred = Signal(str, str)
+    openInBuilderRequested = Signal(str, str, str, bool)   # set, format ("dbo1" / "dbo3"), pool text, build at once (a full draft)
 
     def __init__(self, api: Any, parent: QWidget | None = None, log_path: str | Path | None = None):
         super().__init__(parent)
@@ -372,20 +390,20 @@ class DraftAssistantTab(QWidget):
         self.calculating: set[str] = set()
         self._built: dict[str, tuple[str | None, tuple[str, ...]]] = {}
         self._fmt_user: dict[str, str] = {}
+        self._draft_key = ""                 # the draft in progress read from Arena, and the format in use for it: the draft's own,
+        self._draft_fmt = ""                 # or the one clicked during that draft ("" when no draft is in progress)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(8)
+        root = apply_page_layout(QVBoxLayout(self))
 
         # ---- Shared top header bar (one set & format for the whole tab)
         head = QHBoxLayout()
-        head.setSpacing(10)
+        head.setSpacing(UI_HEADER_GAP)
         title = QLabel("Draft Assistant")
-        title.setFont(sized_font(self.font(), 3, bold=True))
+        title.setFont(heading_font(self.font(), 1))
         head.addWidget(title)
         head.addSpacing(4)
         head.addWidget(QLabel("Set"))
-        self.set_combo = ElidedCombo()
+        self.set_combo = SetCombo(self.api)
         self.set_combo.setToolTip("Choose a set for Live pick, Pick list, and Colors so far (newest first)")
         self.set_combo.activated.connect(self._on_set_chosen)
         head.addWidget(self.set_combo)
@@ -404,6 +422,15 @@ class DraftAssistantTab(QWidget):
         self.fmt_bo3.clicked.connect(lambda: self._on_format_clicked("bo3"))
 
         head.addStretch(1)
+        self._picks_action = ""                # "open" / "copy": waits for Arena's log to be read again
+        self.copy_pool_btn = QPushButton("Copy pool")
+        self.copy_pool_btn.setToolTip("Copy the cards you have picked as text, to paste into Arena, a website or a message")
+        self.copy_pool_btn.clicked.connect(lambda: self._use_picks("copy"))
+        head.addWidget(self.copy_pool_btn)
+        self.open_builder_btn = QPushButton("Open in Deck Builder")
+        self.open_builder_btn.setToolTip("Open the Deck Builder with the cards you have picked. After a full draft it starts building at once.")
+        self.open_builder_btn.clicked.connect(lambda: self._use_picks("open"))
+        head.addWidget(self.open_builder_btn)
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.setToolTip("Refresh pick statistics for the selected set")
         self.refresh_btn.clicked.connect(lambda: self._sync_selection(refresh=True))
@@ -414,7 +441,7 @@ class DraftAssistantTab(QWidget):
         self.tabs = QTabWidget()
         self.live_panel = LivePickPanel(api, self, log_path=log_path, embedded=True)
         self.pick_list_panel = PickListPanel(api, self)
-        self.colors_panel = ColorsSoFarPanel(self)
+        self.colors_panel = ColorsSoFarPanel(self, api=api)
 
         self.tabs.addTab(self.live_panel, "Live pick")
         self.tabs.addTab(self.pick_list_panel, "Pick list")
@@ -429,6 +456,7 @@ class DraftAssistantTab(QWidget):
         self.live_panel.statusMessage.connect(self.statusMessage)
         self.live_panel.packUpdated.connect(self.colors_panel.set_rank_result)
         self.live_panel.draftStateChanged.connect(self._on_live_draft_state)
+        self.live_panel.log_task.ended.connect(self._finish_picks_action)
 
         self.pick_list_panel.errorOccurred.connect(self.errorOccurred)
         self.pick_list_panel.statusMessage.connect(self.statusMessage)
@@ -484,15 +512,7 @@ class DraftAssistantTab(QWidget):
         )
 
         prev = self.set_code() or str(new_settings().value("draft_assistant/set", "") or "")
-        self.set_combo.blockSignals(True)
-        self.set_combo.clear()
-        for code in self.statuses:  # preserve Sets-tab newest-first order
-            self.set_combo.addItem(code, code)
-        idx = self.set_combo.findData(prev)
-        if idx < 0 and self.statuses:
-            idx = 0
-        self.set_combo.setCurrentIndex(idx)
-        self.set_combo.blockSignals(False)
+        self.set_combo.set_codes(list(self.statuses), keep=prev, default_index=0 if self.statuses else None)
         self._pick_format()
         self._sync_selection(refresh=False, load_pick_list=self.isVisible())
         self._update_controls()
@@ -506,7 +526,7 @@ class DraftAssistantTab(QWidget):
         sc = self.set_code()
         st = self.statuses.get(sc)
         have = list(getattr(st, "formats", []) or []) if st is not None else []
-        want = self._fmt_user.get(sc) or str(new_settings().value(f"draft_assistant/fmt/{sc}", "") or "") or "bo1"
+        want = self._draft_fmt or self._fmt_user.get(sc) or str(new_settings().value(f"draft_assistant/fmt/{sc}", "") or "") or "bo1"
         if have and want not in have:
             want = "bo1" if "bo1" in have else have[0]
         self.fmt_bo1.blockSignals(True)
@@ -548,10 +568,67 @@ class DraftAssistantTab(QWidget):
         if sc:
             self._fmt_user[sc] = f
             new_settings().setValue(f"draft_assistant/fmt/{sc}", f)
+        if self._draft_key:
+            self._draft_fmt = f
         self._sync_selection(refresh=False, load_pick_list=True)
 
     def _on_live_draft_state(self, state: dict) -> None:
         self.colors_panel.set_draft_state(state)
+        self._follow_draft_format(state)
+
+    # ------------------------------------------------------------------ the picked cards: to the Deck Builder or the clipboard
+    def _use_picks(self, action: str) -> None:
+        """Arena's log is read again first, so the last picks are in (a pasted pack is used as it is)."""
+        self._picks_action = action
+        if not self.live_panel.picks_from_arena():
+            self._finish_picks_action()
+        elif not self.live_panel.log_task.running:
+            self.live_panel.read_arena_log(quiet=True)
+
+    def _finish_picks_action(self) -> None:
+        action, self._picks_action = self._picks_action, ""
+        if not action:
+            return
+        panel = self.live_panel
+        picks = panel.current_picks()
+        state = panel.draft_state or {}
+        arena = panel.picks_from_arena()
+        if not picks:
+            why = str(state.get("reason") or "") if arena else ""
+            self.statusMessage.emit(why or "No picks yet: draft in Arena, or paste your picks on the Live pick tab.")
+            return
+        counts: dict[str, int] = {}
+        for name in picks:
+            counts[arena_name(name)] = counts.get(arena_name(name), 0) + 1
+        text = pool_to_text(counts)
+        left_out = len(state.get("picked_cards") or []) - len(picks) if arena else 0
+        note = f" {left_out} could not be named and {'is' if left_out == 1 else 'are'} missing." if left_out > 0 else ""
+        cards = f"{len(picks)} card{'' if len(picks) == 1 else 's'}"
+        if action == "copy":
+            QApplication.clipboard().setText(text)
+            self.statusMessage.emit(f"Copied your pool ({cards}) to the clipboard.{note}")
+            return
+        code = str((state.get("set_code") if arena else "") or self.set_code() or "").upper()
+        fmt = (draft_state_format(state) if arena else "") or self.fmt()
+        full = len(picks) >= MIN_DRAFT_POOL or (arena and bool(state.get("completed")))
+        self.statusMessage.emit(f"Opened your pool ({cards}) in the Deck Builder.{note}")
+        self.openInBuilderRequested.emit(code, "d" + fmt, text, full)
+
+    def _follow_draft_format(self, state: dict) -> None:
+        """Choose the format of the draft being played, once per draft: a later click on the other format is kept for that draft.
+        When no draft is in progress the format remembered for the set comes back with the next set change."""
+        key = draft_state_key(state)
+        if key == self._draft_key:
+            return
+        self._draft_key = key
+        self._draft_fmt = draft_state_format(state) if key else ""
+        if not key:
+            return
+        before = self.fmt()
+        self._pick_format()
+        if self.fmt() != before:
+            self._sync_selection(load_pick_list=self.isVisible())
+            self.statusMessage.emit(f"Your draft is Best of {self.fmt()[-1]}: the Draft Assistant now uses Best of {self.fmt()[-1]}.")
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

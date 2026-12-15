@@ -89,7 +89,8 @@ def make_win(qapp, tmp_path, monkeypatch):
 def select_set(win: MainWindow, code: str) -> None:
     t = win.sets_tab.set_table
     for r in range(t.rowCount()):
-        if t.item(r, 0).text() == code:
+        it = t.item(r, 0)
+        if it is not None and (it.data(Qt.ItemDataRole.UserRole) or it.text()) == code:
             t.selectRow(r)
             return
     raise AssertionError(code)
@@ -101,7 +102,7 @@ def enable_draft_models(win: MainWindow, code: str = "TST") -> None:
     wait_until(lambda: win.sets_tab.panel.draft_box.isVisibleTo(win.sets_tab.panel) and idle(win), what="draft option")
     cb.setChecked(True)
     wait_until(lambda: fake_api.get_option(code, "draft_formats") is True and idle(win), what="option saved")
-    win.sets_tab.calc_btn.click()
+    win.sets_tab.row_action_buttons(code)["update"].click()
     wait_until(lambda: idle(win) and "dbo1" in fake_api.set_status(code).formats, what="calculate with draft models")
     wait_until(lambda: "dbo1" in win.pool_tab.statuses[code].formats, what="pool tab status")
 
@@ -248,7 +249,7 @@ def test_an_imported_draft_pool_switches_to_draft_mode(make_win):
     wait_until(lambda: "TST" in pt.statuses, what="set known")
     fake_api.arena_log_mode = "draft"
     try:
-        pt.import_btn.click()
+        pt.import_action.trigger()
         wait_until(lambda: idle(win) and win.mode() == "draft" and pt.set_code == "TST" and pt.fmt() == "dbo1", what="import")
     finally:
         fake_api.arena_log_mode = "ok"
@@ -294,10 +295,10 @@ def test_report_sections_follow_the_mode(make_win):
     assert draft[-1] == "notes" and set(draft[:-1]) == {"draft_sleepers", "commitment", "draft_ranks"} and nav_keys(rt) == draft
     assert not rt.findChildren(QLabel, "noDraftLine")
     assert rt.fmt() in ("bo1", "bo3") and rt.fmt_bo1.isEnabled()               # the Report's own Bo1 / Bo3 stays
-    assert all(b.isHidden() for b in (rt.cheat_btn, rt.dossier_btn, rt.export_btn)) and not rt.refresh_btn.isHidden()   # Sealed-only buttons
+    assert all(not a.isVisible() for a in (rt.cheat_action, rt.dossier_action, rt.export_action)) and rt.refresh_action.isVisible()   # Sealed-only actions in More
     win.set_mode("sealed")
     assert report_keys(rt) == sealed and "draft_sleepers" not in rt._secs
-    assert not any(b.isHidden() for b in (rt.cheat_btn, rt.dossier_btn, rt.export_btn))
+    assert all(a.isVisible() for a in (rt.cheat_action, rt.dossier_action, rt.export_action))
 
 
 def test_report_draft_mode_with_no_draft_section_shows_a_muted_line(make_win, monkeypatch):

@@ -14,8 +14,8 @@ from html import escape
 from itertools import combinations
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QLinearGradient, QPainter, QPalette, QPen
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QBrush, QColor, QCursor, QLinearGradient, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -57,6 +57,11 @@ from .widgets import (
     FlowLayout,
     FloatingCardPreview,
     MetricCard,
+    SetCombo,
+    UI_HEADER_GAP,
+    apply_page_layout,
+    heading_font,
+    more_button,
     muted,
     new_settings,
     semantic,
@@ -422,19 +427,17 @@ class ReportTab(QWidget):
         self.task.cancelled.connect(lambda: self.strip.end("Cancelled"))
         self.task.ended.connect(self._on_ended)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(8)
+        root = apply_page_layout(QVBoxLayout(self))
         head = QHBoxLayout()
-        head.setSpacing(10)                                            # (as widgets.TabHeader)
+        head.setSpacing(UI_HEADER_GAP)                                 # (as widgets.TabHeader)
         title = QLabel("Report")
-        title.setFont(sized_font(self.font(), 3, bold=True))
+        title.setFont(heading_font(self.font(), 1))
         head.addWidget(title)
         self.mode_badge = ModeBadge("sealed")                          # the window's Sealed | Draft switch decides the sections
         head.addWidget(self.mode_badge)
         head.addSpacing(4)
         head.addWidget(QLabel("Set"))
-        self.set_combo = ElidedCombo()
+        self.set_combo = SetCombo(self.api)
         self.set_combo.setToolTip("Sets with a calculated model")
         self.set_combo.activated.connect(self._on_set_chosen)
         head.addWidget(self.set_combo)
@@ -449,20 +452,18 @@ class ReportTab(QWidget):
         self.fmt_bo3.setChecked(True)
         self.fmt_bo1.clicked.connect(lambda: self._on_format_clicked("bo1"))
         self.fmt_bo3.clicked.connect(lambda: self._on_format_clicked("bo3"))
-        # the buttons wrap onto a second row in a narrow window (one long row made the whole window at least ~1550 px wide)
-        tools = QWidget()
-        tools_lay = FlowLayout(tools, spacing=10)
-        head.addWidget(tools, 1)
-        self.refresh_btn = QPushButton("Recalculate report")
-        self.refresh_btn.setToolTip("Compute the report again from the data (normally not needed: it is kept until the model is rebuilt)")
-        self.refresh_btn.clicked.connect(lambda: self.load(refresh=True))
-        tools_lay.addWidget(self.refresh_btn)
-        self.cheat_btn = export_ui.make_cheat_button(self)
-        tools_lay.addWidget(self.cheat_btn)
-        self.dossier_btn = export_ui.make_dossier_button(self)
-        tools_lay.addWidget(self.dossier_btn)
-        self.export_btn = export_ui.make_button(self)
-        tools_lay.addWidget(self.export_btn)
+        head.addStretch(1)
+        self.more_btn, self.more_menu = more_button("More", self)
+        self.more_btn.setToolTip("Recalculate report, printable cheat sheet, archetype dossier, and HTML export")
+        self.refresh_action = QAction("Recalculate report", self.more_menu)
+        self.refresh_action.setToolTip("Compute the report again from the data (normally not needed: it is kept until the model is rebuilt)")
+        self.refresh_action.triggered.connect(lambda _c=False: self.load(refresh=True))
+        self.cheat_action = export_ui.make_cheat_action(self, self.more_menu)
+        self.dossier_action = export_ui.make_dossier_action(self, self.more_menu)
+        self.export_action = export_ui.make_export_action(self, self.more_menu)
+        for act in (self.refresh_action, self.cheat_action, self.dossier_action, self.export_action):
+            self.more_menu.addAction(act)
+        head.addWidget(self.more_btn)
         root.addLayout(head)
         self.strip = BusyStrip()
         self.strip.cancelRequested.connect(self.task.cancel)
@@ -547,14 +548,14 @@ class ReportTab(QWidget):
             r.setEnabled(f in have)                              # (for "All sets" both stay disabled: the tables show both formats)
             r.setToolTip(gone[f] if f in gone else (H.FORMAT_BO1_LABEL if f == "bo1" else H.FORMAT_BO3_LABEL))   # (a themed Sealed event left out: say why)
         every = self.set_code() == ALL
-        self.refresh_btn.setEnabled(bool(self.set_code()) and not every and not self.task.running and self.set_code() not in self.calculating
-                                    and not self._is_provisional(self.set_code()))
-        export_ui.set_enabled(self.export_btn, bool(self.set_code()), not every)
+        self.refresh_action.setEnabled(bool(self.set_code()) and not every and not self.task.running and self.set_code() not in self.calculating
+                                       and not self._is_provisional(self.set_code()))
+        export_ui.set_enabled(self.export_action, bool(self.set_code()), not every)
         shown = self.current is not None and self._loaded_key == self.key() and not self.current.get("too_few") and not self.message.isVisible()
-        export_ui.set_cheat_enabled(self.cheat_btn, shown and not self.cheat_task.running, every, shown)
-        export_ui.set_dossier_enabled(self.dossier_btn, shown and not self.dossier_task.running, every, shown)
-        for b in (self.cheat_btn, self.dossier_btn, self.export_btn):
-            b.setVisible(self._mode != "draft")                  # Sealed-only: the cheat sheet, the dossier and the export have no Draft version
+        export_ui.set_cheat_enabled(self.cheat_action, shown and not self.cheat_task.running, every, shown)
+        export_ui.set_dossier_enabled(self.dossier_action, shown and not self.dossier_task.running, every, shown)
+        for act in (self.cheat_action, self.dossier_action, self.export_action):
+            act.setVisible(self._mode != "draft")                  # Sealed-only: the cheat sheet, the dossier and the export have no Draft version
 
     # ------------------------------------------------------------------ sets
     def refresh_sets(self, statuses: list) -> None:
@@ -593,14 +594,12 @@ class ReportTab(QWidget):
                     self._loaded_key = None
             self.built[code] = st.built_at
         prev = self.set_code() or str(new_settings().value("report/set", "") or "")
-        self.set_combo.blockSignals(True)
-        self.set_combo.clear()
-        if self.statuses:
-            self.set_combo.addItem(ALL_LABEL, ALL)             # "All sets" is first, but never the default
-        for code in self.statuses:                             # (the Sets tab's order: newest release first)
-            self.set_combo.addItem(code, code)
-        self.set_combo.setCurrentIndex((self.set_combo.findData(prev) if self.set_combo.findData(prev) >= 0 else (1 if self.statuses else -1)))
-        self.set_combo.blockSignals(False)
+        self.set_combo.set_codes(
+            list(self.statuses),
+            prepend=[(ALL_LABEL, ALL)] if self.statuses else None,
+            keep=prev,
+            default_index=1 if self.statuses else None,
+        )
         self._pick_format()
         if not self.statuses:
             self.current, self._loaded_key = None, None
@@ -1261,17 +1260,6 @@ class ReportTab(QWidget):
         self.dossier_task.wait(ms)
 
     # ------------------------------------------------------------------ rendering
-    def changeEvent(self, event) -> None:
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange and not self._rendering:
-            if self.current is not None:
-                QTimer.singleShot(0, self.render)            # badges / bars / the summary's links carry theme colors
-            elif self._loaded_key == (ALL, ""):
-                QTimer.singleShot(0, self.render_cross)
-            elif self._loaded_key is not None and self._loaded_key[1] == "provisional":
-                sc = self._loaded_key[0]
-                QTimer.singleShot(0, lambda s=sc: self._render_provisional(s))
-
     def _clear_sections(self) -> None:
         """Remove every section (the message label stays as the first item)."""
         self._secs, self._details = {}, {}
@@ -2521,7 +2509,7 @@ class ReportTab(QWidget):
             sec.note(f"Not shown (fewer than {pr.get('min_decks')} decks): " + ", ".join(r["label"] for r in hidden) + ".")
         sf = pr.get("splash_fixed") or (rep.get("triads") or {}).get("splash_fixed")
         if sf and not sf.get("too_few") and any(not r.get("hidden") for r in sf.get("rows", [])):
-            sec.lay.addWidget(Collapsible("Splashes & fixed 3-color decks", self._splash_fixed_block(sf), expanded=True))
+            sec.lay.addWidget(Collapsible("Splashes && fixed 3-color decks", self._splash_fixed_block(sf), expanded=True))
         sec.note(rep["notes"]["pairs"])
         if (rep.get("pair_details") or {}).get("rows"):
             sec.lay.addWidget(self._pair_details(rep))

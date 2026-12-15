@@ -47,8 +47,11 @@ from .widgets import (
     ElidedLabel,
     FlowLayout,
     FloatingCardPreview,
+    SetCombo,
     TabHeader,
+    apply_page_layout,
     empty_state,
+    help_button,
     muted,
     new_settings,
     semantic,
@@ -362,14 +365,12 @@ class DeckSearchTab(QWidget):
         self.debounce.setInterval(DEBOUNCE_MS)
         self.debounce.timeout.connect(lambda: self.request_search("new"))
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(8)
+        root = apply_page_layout(QVBoxLayout(self))
 
         # ---- Row 1: Header bar (Title + Set + Segmented Mode Switcher)
         self.header = TabHeader("Deck Search")
         self.header.add(QLabel("Set"))
-        self.set_combo = ElidedCombo()
+        self.set_combo = SetCombo(self.api)
         self.set_combo.setToolTip("Sets with data to search")
         self.set_combo.activated.connect(lambda _i: self._apply_set())
         self.header.add(self.set_combo)
@@ -581,9 +582,18 @@ class DeckSearchTab(QWidget):
         apl.addWidget(self._adv_divider)
 
         # Section B: Structured Deck & Pilot filter grid
+        dp_row = QHBoxLayout()
+        dp_row.setContentsMargins(0, 0, 0, 0)
+        dp_row.setSpacing(4)
         dp_head = QLabel("Deck & pilot filters")
         dp_head.setFont(sized_font(self.font(), 0, bold=True))
-        apl.addWidget(dp_head)
+        dp_row.addWidget(dp_head)
+        self._adv_help = help_button(
+            "Click any card in Corpus insights → Top companions to add it as a filter; right-click a +Include chip to require ≥2 copies."
+        )
+        dp_row.addWidget(self._adv_help)
+        dp_row.addStretch(1)
+        apl.addLayout(dp_row)
 
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
@@ -637,10 +647,6 @@ class DeckSearchTab(QWidget):
         grid.addWidget(self.reset_filters_btn, 1, 6, Qt.AlignmentFlag.AlignRight)
         grid.setColumnStretch(7, 1)
         apl.addLayout(grid)
-
-        self._adv_tip = muted(QLabel("Tip: click any card in Corpus insights → Top companions to add it as a filter; right-click a +Include chip to require ≥2 copies."))
-        self._adv_tip.setWordWrap(True)
-        apl.addWidget(self._adv_tip)
 
         self.advanced_panel.setVisible(False)
         root.addWidget(self.advanced_panel)
@@ -1258,7 +1264,7 @@ class DeckSearchTab(QWidget):
         self._card_rules_sec.setVisible(is_decks)
         self._adv_divider.setVisible(is_decks)
         for w in (self._color_lbl, self.color_pick, self._splash_lbl, self.splash_combo,
-                  self._lands_lbl, self._lands_wrap, self._rank_lbl, self.rank_pick, self._adv_tip):
+                  self._lands_lbl, self._lands_wrap, self._rank_lbl, self.rank_pick, self._adv_help):
             w.setVisible(is_decks)
         for w in (self._min_games_lbl, self.min_games, self.trophy_box):
             w.setVisible(is_decks or is_sim)
@@ -1529,12 +1535,7 @@ class DeckSearchTab(QWidget):
         """The Sets tab's list changed: keep the sets that have a corpus; a rebuilt set drops its names and results."""
         self.statuses = {st.set_code: st for st in statuses if st.has_corpus or getattr(st, "provisional", False)}
         prev = self.set_code() or str(new_settings().value("decksearch/set", "") or "")
-        self.set_combo.blockSignals(True)
-        self.set_combo.clear()
-        for code in self.statuses:
-            self.set_combo.addItem(code, code)
-        self.set_combo.setCurrentIndex(self.set_combo.findData(prev) if self.set_combo.findData(prev) >= 0 else (0 if self.statuses else -1))
-        self.set_combo.blockSignals(False)
+        self.set_combo.set_codes(list(self.statuses), keep=prev, default_index=0 if self.statuses else None)
         if not self.statuses:
             self._reset_results()
             self._show_empty("No set has data to search yet.  Calculate a set on the Sets tab first.")

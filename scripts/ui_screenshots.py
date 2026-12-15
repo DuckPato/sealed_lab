@@ -222,9 +222,12 @@ def main() -> None:
     st = win.sets_tab
 
     def pick(code: str) -> None:
+        from PySide6.QtCore import Qt
+
         t = st.set_table
         for row in range(t.rowCount()):
-            if t.item(row, 0).text() == code:
+            it = t.item(row, 0)
+            if it is not None and (it.data(Qt.ItemDataRole.UserRole) or it.text()) == code:
                 t.selectRow(row)
         pump(app, 0.6)
     # --- Sets: statistics of a ready set, with some other states in the list
@@ -235,7 +238,11 @@ def main() -> None:
     until(app, lambda: not st.busy)
     for code in ("BBB", "AAA", "NEO"):
         pick(code)
-        st.calc_btn.click()
+        btns = st.row_action_buttons(code)
+        if "update" in btns:
+            btns["update"].click()
+        else:
+            st.recalc_action.trigger()
     os.environ["SEALED_LAB_FAKE_DELAY"] = "0.05"
     until(app, lambda: st.running is not None and st.run_frac > 0.2)
     pick("TST")
@@ -247,28 +254,36 @@ def main() -> None:
     until(app, lambda: not st.busy, 60)
     pick("BBB")
     r.shot("sets_failed")
+    st.more_sets_btn.setChecked(True)
+    pump(app, 0.2)
     pick("QQQ")
     r.shot("sets_untracked_download")
     pick("XYZ")
-    st.panel.files.set_expanded(True)
     pick("TST")
+    st.panel.tech_details.set_expanded(True)
     st.panel.files.set_expanded(True)
-    st.advanced_btn.setChecked(True)
-    st.log_btn.setChecked(True)
+    st.advanced_action.setChecked(True)
+    st.log_action.setChecked(True)
     r.shot("sets_advanced_log_files")
-    st.advanced_btn.setChecked(False)
-    st.log_btn.setChecked(False)
+    st.advanced_action.setChecked(False)
+    st.log_action.setChecked(False)
     st.panel.files.set_expanded(False)
-    # new 17lands data panel on top of the window
+    st.panel.tech_details.set_expanded(False)
+    st.more_sets_btn.setChecked(False)
+    # new 17lands data strip on top of the window (collapsed & expanded)
     fake_api.datasets_items[:] = [fake_api.make_dataset_item("TST", "game", "PremierDraft", "new"),
                                   fake_api.make_dataset_item("QQQ", "game", "TradSealed", "new"),
                                   fake_api.make_dataset_item("NEO", "game", "Sealed", "updated")]
     win.datasets.show_items(list(fake_api.datasets_items))
-    pump(app, 0.5)
+    pump(app, 0.4)
+    r.shot("datasets_strip_collapsed")
+    win.datasets.details_btn.setChecked(True)
+    pump(app, 0.4)
     if args.stress:                  # a long status-bar message in a narrow window
         win.statusBar().showMessage("Could not check for new 17lands data: HTTPSConnectionPool(host='data.17landscapes.com', "
                                     "port=443): Max retries exceeded with url: /analysis_data/game_data/ (Caused by NewConnectionError)", 0)
     r.shot("datasets_panel")
+    win.datasets.details_btn.setChecked(False)
     win.statusBar().clearMessage()
     fake_api.datasets_items.clear()
     win.datasets.setVisible(False)

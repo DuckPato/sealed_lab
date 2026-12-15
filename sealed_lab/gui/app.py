@@ -6,7 +6,7 @@ import sys
 from typing import Any
 
 from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QPalette
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMessageBox, QMainWindow, QTabWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -22,7 +22,7 @@ from .report_tab import ReportTab
 from .sets_tab import SetsTab
 from .update_ui import UpdateController
 from .workers import TaskController, set_closing
-from .widgets import ElidedStatusBar, apply_theme, new_settings, show_message
+from .widgets import KEY_THEME, ElidedStatusBar, apply_theme, is_dark, new_settings, show_message, theme_icon, theme_mode
 
 
 def load_backend() -> Any:
@@ -178,6 +178,7 @@ class MainWindow(QMainWindow):
         self.folder_action = menu.addAction("17lands data folder…")
         self.folder_action.triggered.connect(self.sets_tab.choose_folder)
 
+        self._install_theme_menu()
         self.updates = UpdateController(self, updater)
         self.updates.install_menu(self.menuBar())
 
@@ -190,6 +191,7 @@ class MainWindow(QMainWindow):
         for tab in (self.sets_tab, self.pool_tab, self.report_tab, self.draft_assistant_tab, self.deck_search_tab, self.my_events_tab):
             tab.errorOccurred.connect(self.show_error)
         self.pool_tab.logMessage.connect(self.sets_tab.logMessage)
+        self.pool_tab.statusMessage.connect(lambda m: self.statusBar().showMessage(m, 12000))
         self.report_tab.logMessage.connect(self.sets_tab.logMessage)
         self.deck_search_tab.logMessage.connect(self.sets_tab.logMessage)
         self.draft_assistant_tab.logMessage.connect(self.sets_tab.logMessage)
@@ -202,6 +204,10 @@ class MainWindow(QMainWindow):
         self.datasets.statusMessage.connect(lambda m: self.statusBar().showMessage(m, 12000))
         self.sets_tab.statusMessage.connect(lambda m: self.statusBar().showMessage(m, 12000))
         self.datasets.filesRegistered.connect(self.sets_tab.refresh)
+        self.datasets.set_delegated_update(True)
+        self.datasets.checkCompleted.connect(self.sets_tab.set_remote_items)
+        self.datasets.updateRequested.connect(self.sets_tab.update_from_items)
+        self.sets_tab.remoteItemsConsumed.connect(self.datasets.consume_items)
         self.sets_tab.setsChanged.connect(self.pool_tab.refresh_sets)
         self.sets_tab.setsChanged.connect(self.report_tab.refresh_sets)
         self.sets_tab.setsChanged.connect(self.deck_search_tab.refresh_sets)
@@ -218,6 +224,7 @@ class MainWindow(QMainWindow):
         self.my_events_tab.logMessage.connect(self.sets_tab.logMessage)
         self.my_events_tab.statusMessage.connect(lambda m: self.statusBar().showMessage(m, 12000))
         self.my_events_tab.openInBuilderRequested.connect(self.open_event_in_builder)
+        self.draft_assistant_tab.openInBuilderRequested.connect(self.open_draft_in_builder)
         # per-set locking: a calculation blocks only its own set elsewhere (Pool tab builds, dataset downloads); a build of a
         # set holds back that set's calculation in the queue
         self.sets_tab.calcSetChanged.connect(self._on_calc_set)
@@ -253,6 +260,54 @@ class MainWindow(QMainWindow):
             self._recheck_timer.start()
 
     # ------------------------------------------------------------------ Sealed | Draft
+    # ------------------------------------------------------------------ day / night
+    def _install_theme_menu(self) -> None:
+        """View > Theme, and the day / night button at the right end of the menu bar."""
+        menu = self.menuBar().addMenu("&View").addMenu("Theme")
+        self.theme_group = QActionGroup(self)
+        self.theme_actions: dict[str, QAction] = {}
+        for key, label in (("light", "Day"), ("dark", "Night"), ("auto", "Same as the system")):
+            a = menu.addAction(label)
+            a.setCheckable(True)
+            self.theme_group.addAction(a)
+            self.theme_actions[key] = a
+            a.triggered.connect(lambda _c=False, k=key: self.set_theme(k))
+        self.theme_btn = QToolButton()
+        self.theme_btn.setObjectName("themeSwitch")
+        self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_btn.clicked.connect(lambda: self.set_theme("light" if is_dark() else "dark"))
+        self.theme_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        widest = []
+        for text in ("Day", "Night"):                      # one width for both, so nothing moves with the label
+            self.theme_btn.setIcon(theme_icon(True, QColor("gray")))
+            self.theme_btn.setText(text)
+            self.theme_btn.ensurePolished()
+            widest.append(self.theme_btn.sizeHint().width())
+        self.theme_btn.setMinimumWidth(max(widest))
+        self.menuBar().setCornerWidget(self.theme_btn, Qt.Corner.TopRightCorner)
+        self._sync_theme()
+
+    def set_theme(self, mode: str) -> None:
+        """Change the look now and keep it for the next start."""
+        new_settings().setValue(KEY_THEME, mode)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            apply_theme(QApplication.instance(), mode)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._sync_theme()
+
+    def _sync_theme(self) -> None:
+        self.theme_actions[theme_mode()].setChecked(True)
+        dark = is_dark()
+        self.theme_btn.setText("Day" if dark else "Night")
+        self.theme_btn.setIcon(theme_icon(dark, QApplication.palette().color(QPalette.ColorRole.WindowText)))
+        self.theme_btn.setToolTip(f"Switch to the {'day (light)' if dark else 'night (dark)'} colors")
+
+    def _on_theme_changed(self) -> None:
+        if hasattr(self, "theme_btn"):
+            self._sync_theme()                             # the system changed its look
+
     def mode(self) -> str:
         return self._mode
 
@@ -274,7 +329,16 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ new 17lands data
     def check_datasets(self, manual: bool = True) -> None:
         """Look for new / updated 17lands files (background; the panel at the top appears only if there is something)."""
-        self.datasets.run_check(force=manual, manual=manual)
+        from .workers import is_closing
+
+        if is_closing():
+            return
+        if not manual and (self.sets_tab.downloading or self.sets_tab.running):
+            return
+        try:
+            self.datasets.run_check(force=manual, manual=manual)
+        except RuntimeError:
+            return
 
     # ------------------------------------------------------------------ locking, data folder
     def _on_calc_set(self, code: str) -> None:
@@ -321,6 +385,16 @@ class MainWindow(QMainWindow):
         draft = fmt in ("dbo1", "dbo3")
         self.set_mode("draft" if draft else "sealed")
         self.show_in_builder(code, {"dbo1": "bo1", "dbo3": "bo3"}.get(fmt, fmt), text)
+
+    def open_draft_in_builder(self, code: str, fmt: str, text: str, build: bool) -> None:
+        """The Draft Assistant's "Open in Deck Builder": the picked cards in Draft mode; after a full draft the best decks are built at once."""
+        self.set_mode("draft")
+        self.tabs.setCurrentWidget(self.pool_tab)
+        if not self.pool_tab.load_exported_deck(code, fmt[1:], text, auto_score=False, source="from your draft"):
+            self.statusBar().showMessage(f"Your picks are in the Deck Builder, but {code or 'this set'} has no model yet: "
+                                         "calculate it on the Sets tab.", 10000)
+        elif build:
+            self.pool_tab.build_if_ready()
 
     def _show_downloads(self, items: list) -> None:
         self.datasets.show_items(items)
@@ -372,12 +446,12 @@ class MainWindow(QMainWindow):
         new_settings().setValue("window/geometry", self.saveGeometry())
 
     def _confirm_close(self) -> bool:
-        """Closing while a calculation runs cancels it: ask (not in the offscreen test platform)."""
-        if not (self.sets_tab.running or self.sets_tab.queue):
+        """Closing while an update runs cancels it: ask (not in the offscreen test platform)."""
+        if not (self.sets_tab.running or self.sets_tab.downloading or self.sets_tab.queue):
             return True
         if QApplication.platformName() == "offscreen":
             return True
-        ans = QMessageBox.question(self, "Limited Lab", "A calculation is running. Closing now cancels it. Close anyway?",
+        ans = QMessageBox.question(self, "Limited Lab", "A set update is running. Closing now cancels it. Close anyway?",
                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                    QMessageBox.StandardButton.No)
         return ans == QMessageBox.StandardButton.Yes
@@ -389,6 +463,12 @@ class MainWindow(QMainWindow):
         self.save_geometry()
         set_closing(True)                                  # no new background work from here on
         self.sets_tab.queue.clear()
+        for dlg in list(self._dialogs):
+            try:
+                dlg.close()
+            except RuntimeError:
+                pass
+        self._dialogs.clear()
         for t in self.findChildren(QTimer):
             t.stop()
         for fw in self.findChildren(QFileSystemWatcher):

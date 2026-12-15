@@ -41,6 +41,11 @@ from .widgets import (
     ElidedLabel,
     FloatingCardPreview,
     FullTextTipDelegate,
+    SetCombo,
+    UI_HEADER_GAP,
+    apply_page_layout,
+    heading_font,
+    help_button,
     muted,
     new_settings,
     semantic,
@@ -468,6 +473,8 @@ class PickListPanel(QWidget):
         self.count_label = muted(ElidedLabel(""))
         self.count_label.setFont(sized_font(self.font(), -1))
         f_lay.addWidget(self.count_label)
+        self.note_help = help_button(OBSERVED_NOTE)
+        f_lay.addWidget(self.note_help)
         root.addWidget(self.filter_bar)
 
         # ---- Plain message for missing pick data / no set / calculating
@@ -502,12 +509,6 @@ class PickListPanel(QWidget):
         resizable_columns(self.table, "draft_pool", flex=COL_CARD, min_width=44, floor=floor)
         self.table.sortByColumn(COL_VALUE, Qt.SortOrder.DescendingOrder)
         root.addWidget(self.table, 1)
-
-        # ---- Observed-only footer note
-        self.note_label = muted(QLabel(OBSERVED_NOTE))
-        self.note_label.setWordWrap(True)
-        self.note_label.setFont(sized_font(self.font(), -1))
-        root.addWidget(self.note_label)
 
         # ---- Floating card preview
         self.store = ImageStore.for_api(api)
@@ -550,7 +551,7 @@ class PickListPanel(QWidget):
         if not self._set_code:
             self.current = None
             self._loaded_key = None
-            self._show_message("No sets are tracked yet. Add a set on the Sets tab.")
+            self._show_message("No sets are added yet. Add a set on the Sets tab.")
             return
         if self._set_code in self.calculating:
             self._loaded_key = None
@@ -797,19 +798,17 @@ class DraftTab(QWidget):
         self._built: dict[str, tuple[str | None, tuple[str, ...]]] = {}
         self._fmt_user: dict[str, str] = {}
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(8)
+        root = apply_page_layout(QVBoxLayout(self))
 
         # ---- Header bar
         head = QHBoxLayout()
-        head.setSpacing(10)
+        head.setSpacing(UI_HEADER_GAP)
         title = QLabel("Draft")
-        title.setFont(sized_font(self.font(), 3, bold=True))
+        title.setFont(heading_font(self.font(), 1))
         head.addWidget(title)
         head.addSpacing(4)
         head.addWidget(QLabel("Set"))
-        self.set_combo = ElidedCombo()
+        self.set_combo = SetCombo(self.api)
         self.set_combo.setToolTip("Choose a set to view its PremierDraft pick statistics")
         self.set_combo.activated.connect(self._on_set_chosen)
         head.addWidget(self.set_combo)
@@ -853,7 +852,7 @@ class DraftTab(QWidget):
         self.model = self.panel.model
         self.proxy = self.panel.proxy
         self.table = self.panel.table
-        self.note_label = self.panel.note_label
+        self.note_help = self.panel.note_help
         self.store = self.panel.store
         self.hover_popup = self.panel.hover_popup
         self._cache = self.panel._cache
@@ -939,12 +938,8 @@ class DraftTab(QWidget):
             self._built[code] = stamp
 
         prev = self.set_code() or str(new_settings().value("draft/set", "") or "")
-        self.set_combo.blockSignals(True)
-        self.set_combo.clear()
-        for code in self.statuses:
-            self.set_combo.addItem(code, code)
-        idx = self.set_combo.findData(prev)
-        if idx < 0 and self.statuses:
+        best: int | None = None
+        if self.statuses:
             best = 0
             for i, code in enumerate(self.statuses):
                 st = self.statuses[code]
@@ -957,9 +952,7 @@ class DraftTab(QWidget):
                     if getattr(self.statuses[code], "has_model", False):
                         best = i
                         break
-            idx = best
-        self.set_combo.setCurrentIndex(idx)
-        self.set_combo.blockSignals(False)
+        self.set_combo.set_codes(list(self.statuses), keep=prev, default_index=best)
         self._pick_format()
 
         if not self.statuses:

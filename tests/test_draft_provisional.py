@@ -556,7 +556,7 @@ def test_report_tab_shows_provisional_draft_panel_for_stage1_and_stage2(monkeypa
         rt.select_set("PRV")
         _wait_until(lambda: rt.provisional_panel is not None and not rt.provisional_task.running, what="stage 1 panel")
         assert rt.message.isVisible() and rt.message.text() == prov.UNAVAILABLE
-        assert not rt.refresh_btn.isEnabled()
+        assert not rt.refresh_action.isEnabled()
         assert rt.current is None
         assert "Pick data only" in rt.provisional_panel.banner_title.text()
 
@@ -570,7 +570,7 @@ def test_report_tab_shows_provisional_draft_panel_for_stage1_and_stage2(monkeypa
             what="stage 2 panel",
         )
         assert rt.message.isVisible() and rt.message.text() == prov.UNAVAILABLE
-        assert not rt.refresh_btn.isEnabled()
+        assert not rt.refresh_action.isEnabled()
         assert rt.current is None
         assert rt.provisional_panel.flag_filter.isEnabled()
     finally:

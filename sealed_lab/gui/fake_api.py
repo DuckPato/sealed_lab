@@ -101,6 +101,48 @@ def _beta(cid: int) -> float:
     return random.Random(f"beta{cid}").gauss(0.02, 0.05)
 
 
+_deck_help_pending: set[str] = set()
+
+
+def _fake_deck_help(set_code: str, fmt: str) -> dict[int, float]:
+    """Deterministic made-up mana and curve help (pp) for the invented TST set (used in fake_api and tests)."""
+    info = card_info(set_code)
+    out: dict[int, float] = {}
+    for cid, d in info.items():
+        if d["is_basic"]:
+            continue
+        if cid == _DUAL_ID:
+            h = 0.42
+        elif cid == 2:
+            h = 0.54
+        elif cid == 11:
+            h = -0.29
+        elif cid % 6 == 0:
+            h = 0.0
+        else:
+            h = round(random.Random(f"deck_help_{cid}_{fmt}").gauss(0.02, 0.28), 4)
+        out[cid] = h
+    return out
+
+
+def ensure_deck_help(set_code: str, progress: Callable[[float, str], None] | None = None,
+                     cancel: threading.Event | None = None, n_jobs: int | None = None) -> bool:
+    """Fake background deck_help computation: clears `set_code` from `_deck_help_pending` after a short step."""
+    sc = set_code.upper()
+    _guard(sc)
+    m = _models.get(sc)
+    if m is None or m.get("provisional"):
+        return False
+    for step in range(1, 5):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
+        time.sleep(_delay())
+        if progress is not None:
+            progress(step / 4.0, f"Computing mana and curve help ({step}/4)")
+    _deck_help_pending.discard(sc)
+    return True
+
+
 def card_values(set_code: str, fmt: str = "bo3", deck: dict[int, int] | None = None, cids: list[int] | None = None) -> dict[int, dict]:
     _guard(set_code)
     out = {i: dict(beta=_beta(i), low_data=i % 7 == 0) for i, d in _CARDS.items()
@@ -1864,7 +1906,25 @@ def _status(code: str) -> SetStatus:
         stale=stale, formats=list(m["formats"]) if m else [],
         n_games=dict(m["n_games"]) if m else {}, built_at=m["built_at"] if m else None,
         warnings=list(m["warnings"]) if m else [], pending=pending if stale else [], missing=list(_missing.get(code, [])),
-        folder=_folders.get(code, ""), left_out=list((m or {}).get("left_out") or []), no_sealed=dict((m or {}).get("no_sealed") or {}))
+        folder=_folders.get(code, ""), note=str((m or {}).get("note") or ""),
+        left_out=list((m or {}).get("left_out") or []), no_sealed=dict((m or {}).get("no_sealed") or {}))
+
+
+def add_bundled_set(code: str = "BND", built_at: str = "2026-10-15 12:00") -> str:
+    """Tests: a ready-made (bundled) set that ships with a model and no local dataset files."""
+    sc = code.upper()
+    with _lock:
+        _files[sc] = []
+        _models[sc] = {
+            "formats": ["bo3", "bo1"],
+            "n_games": {"draft": 310_000, "bo1": 35_000, "bo3": 14_000},
+            "built_at": built_at,
+            "stale": False,
+            "pending": [],
+            "warnings": [],
+            "note": f"Ready-made model from Limited Lab (built {built_at[:10]})",
+        }
+    return sc
 
 
 NO_BO1_REASON = ("{c} has no regular Sealed Best of 1 games: the ones in the data were Factionalized Sealed (college-themed pools) "
@@ -2075,8 +2135,25 @@ def prefetch_images(set_code: str, names: list[str]) -> int:
     return 0                         # (the fake draws placeholders)
 
 
+fake_set_meta: dict[str, dict] = {
+    "TST": {"name": "Test Set", "released_at": "2026-10-01", "icon_svg_uri": ""},
+}
+fake_set_icons: dict[str, bytes] = {}
+
+
 def set_release_dates(codes) -> dict[str, str]:
     return {}                        # (the real one is offline-safe: unknown sets have no date)
+
+
+def set_metadata(codes=None, fetch: bool = False) -> dict[str, dict]:
+    if codes is None:
+        return {k: dict(v) for k, v in fake_set_meta.items()}
+    want = {str(c).upper() for c in codes if c}
+    return {c: dict(fake_set_meta[c]) for c in want if c in fake_set_meta}
+
+
+def set_icon_svg(set_code: str, url: str = "", fetch: bool = False) -> bytes | None:
+    return fake_set_icons.get(str(set_code or "").upper())
 
 
 def report_path(set_code: str) -> Path | None:
@@ -2640,7 +2717,8 @@ def my_event_review(key: str) -> dict:
     from sealed_lab import live_pick
 
     time.sleep(_delay())
-    out: dict = dict(available=False, reason="", rows=[], values_from="", note=live_pick.PICK_REVIEW_NOTE)
+    out: dict = dict(available=False, reason="", rows=[], values_from="", note=live_pick.PICK_REVIEW_NOTE,
+                     set_code="", values_fmt="", deck_help_pending=False)
     ev = next((e for e in my_events() if e["key"] == key), None)
     if ev is None:
         out["reason"] = "This event is not in your journal."
@@ -2668,7 +2746,9 @@ def my_event_review(key: str) -> dict:
             picked = known[min(len(known) - 1, 2 if k % 4 == 0 else 0)]
             picks.append(dict(pack=p, pick=k, pack_cards=pack, picked=picked, time=f"2026-11-05T20:{p:02d}:{k:02d}"))
     names = {7000 + p * 20 + k: f"Unreleased Card {p}{k}" for p in (1, 2, 3) for k in range(1, 15)}
-    rev = live_pick.pick_review_from_rows("TST", "bo1", picks, rows, arena_ids=names, floor_pp=-1.5)
+    pending = "TST" in _deck_help_pending
+    help_map = None if pending else _fake_deck_help("TST", "bo1")
+    rev = live_pick.pick_review_from_rows("TST", "bo1", picks, rows, arena_ids=names, floor_pp=-1.5, help_pp=help_map)
     has_draft = "dbo1" in ((_models.get("TST") or {}).get("formats") or [])        # as the real pick_review: the draft values when the model has them
     from_label = "Draft Bo1" if has_draft else "Sealed Bo1 (no draft model)"
     known_ids = set(info)
@@ -2676,7 +2756,9 @@ def my_event_review(key: str) -> dict:
         r["n_known"] = sum(1 for c in e["pack_cards"] if c in known_ids)
         r["n_unknown"] = len(e["pack_cards"]) - r["n_known"]
         r["values_from"] = from_label
-    out.update(available=True, rows=rev, values_from=from_label)
+        r["values_fmt"] = "dbo1" if has_draft else "bo1"
+    out.update(available=True, rows=rev, values_from=from_label, set_code="TST",
+               values_fmt="dbo1" if has_draft else "bo1", deck_help_pending=pending)
     return out
 
 
@@ -2841,9 +2923,12 @@ def check_new_datasets(data_dir: str | None = None, force: bool = False):
     with _lock:
         its = [i for i in datasets_items if force or i.url not in datasets_dismissed]
         if FAKE_NEW_SET:
-            its += [make_dataset_item(FAKE_NEW_SET, "game", "PremierDraft", "new", 60_000_000),
-                    make_dataset_item(FAKE_NEW_SET, "game", "Sealed", "new", 25_000_000),
-                    make_dataset_item(FAKE_NEW_SET, "draft", "PremierDraft", "new", 90_000_000)]
+            have = {Path(f.path).name for f in _files.get(FAKE_NEW_SET, [])}
+            for item in (make_dataset_item(FAKE_NEW_SET, "game", "PremierDraft", "new", 60_000_000),
+                         make_dataset_item(FAKE_NEW_SET, "game", "Sealed", "new", 25_000_000),
+                         make_dataset_item(FAKE_NEW_SET, "draft", "PremierDraft", "new", 90_000_000)):
+                if item.name not in have:
+                    its.append(item)
     return DatasetCheck(items=its, data_dir=str(data_dir or fake_data_dir), n_remote=300, n_head=len(its),
                         checked_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
 
@@ -3826,14 +3911,20 @@ def rank_draft_pack(
             }
         )
         arena_ids[90000 + cid] = d["name"]
-    return live_pick.rank_pack_from_rows(
+    is_prov = bool(m.get("provisional"))
+    pending = (not is_prov) and (sc in _deck_help_pending)
+    help_map = None if (is_prov or pending) else _fake_deck_help(sc, fmt)
+    res = live_pick.rank_pack_from_rows(
         sc,
         rows,
         list(pack),
         list(picked or []),
         fmt=fmt,
         sort=sort,
-        provisional=bool(m.get("provisional")),
+        provisional=is_prov,
         arena_ids=arena_ids,
         floor_pp=-1.5,
+        help_pp=help_map,
     )
+    res["deck_help_pending"] = bool(pending)
+    return res

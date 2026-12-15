@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -459,8 +459,7 @@ class DeckView(QWidget):
         QApplication.clipboard().setText(text)
         temp_flash(self.copy_msg, "Copied to clipboard")
 
-    def changeEvent(self, event) -> None:
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.ApplicationPaletteChange and self._last_args is not None:
+    def _on_theme_changed(self) -> None:
+        if self._last_args is not None:
             a = self._last_args
             self.set_deck(*a[:3], p_best=a[3], diff=a[4], rank=a[5], family=a[6], reference_wr=a[7], smoothing=a[8])

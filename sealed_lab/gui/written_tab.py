@@ -349,6 +349,10 @@ class SummaryPanel(QWidget):
             self._cards[code] = card_pattern(names)
         return self._cards[code]
 
+    def _on_theme_changed(self) -> None:
+        if (self.result or {}).get("text") and not self.view.isHidden():
+            self._render(self._code)                              # the card links carry the accent color of the look
+
     def _stylesheet(self) -> str:
         acc = semantic()["accent"].name()
         lh = LINE_HEIGHT

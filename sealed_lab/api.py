@@ -19,6 +19,8 @@ log = logging.getLogger(__name__)
 
 Progress = Callable[[float, str], None]
 
+MODEL_SHARE = 0.65         # part of a calculation's progress bar for data and model; the rest is the analysis and the cards' mana and curve help
+
 # Sets whose model is being rewritten right now (calculate_set).  Every function that LOADS a set's model refuses with SetBusy
 # meanwhile: the artifact is written file by file, so a reader could otherwise see half old, half new files.  Other sets are unaffected.
 _CALC_LOCK = threading.Lock()
@@ -55,6 +57,7 @@ def _calculating_elsewhere(set_code: str) -> int | None:
 
 def _forget_card_caches(set_code: str) -> None:
     """Drop the cached card tables of the set (keyed by the table's path: the model's and the corpus's)."""
+    from sealed_lab import deck_help as _dh
     from sealed_lab import draft_stats as _ds
     from sealed_lab import play_rates
 
@@ -65,6 +68,7 @@ def _forget_card_caches(set_code: str) -> None:
         _NAME_INDEX_CACHE.pop(sc, None)
     play_rates.forget(sc)
     _ds.forget(sc)
+    _dh.forget(sc)
 
 
 def _guard(set_code: str) -> None:
@@ -283,6 +287,20 @@ def set_release_dates(codes) -> dict[str, str]:
     return setinfo.release_dates(codes)
 
 
+def set_metadata(codes=None, fetch: bool = True) -> dict[str, dict]:
+    """{set code: {name, released_at, icon_svg_uri}} from Scryfall's all-sets list (cached; offline-safe)."""
+    from sealed_lab.ingest import setinfo
+
+    return setinfo.set_metadata(codes, fetch=fetch)
+
+
+def set_icon_svg(set_code: str, url: str = "", fetch: bool = True) -> bytes | None:
+    """Cached SVG bytes for `set_code`'s set symbol from Scryfall (stored in APP_HOME/set_icons; offline-safe)."""
+    from sealed_lab.ingest import setinfo
+
+    return setinfo.set_icon_svg(set_code, url=url, fetch=fetch)
+
+
 # ---------------------------------------------------------------------------------------------
 # calculation
 # ---------------------------------------------------------------------------------------------
@@ -408,7 +426,7 @@ def _calculate_set(set_code: str, progress: Progress | None = None, cancel: thre
             if progress:
                 progress(last[0], msg)
 
-        build_corpus(set_code, progress=lambda f, m: mono(0.35 * f, m), cancel=cancel, n_jobs=n_jobs,
+        build_corpus(set_code, progress=lambda f, m: mono(MODEL_SHARE * 0.35 * f, m), cancel=cancel, n_jobs=n_jobs,
                      fetch_scryfall=fetch_scryfall)
         try:
             from sealed_lab.model.pipeline import calculate
@@ -417,7 +435,7 @@ def _calculate_set(set_code: str, progress: Progress | None = None, cancel: thre
             st.warnings.append("model not implemented yet")
             mono(1.0, "Corpus built (model not implemented yet)")
             return st
-        calculate(set_code, progress=mono, cancel=cancel, n_jobs=n_jobs, n_boot=n_boot, recency=recency, attributes=attributes,
+        calculate(set_code, progress=lambda f, m: mono(MODEL_SHARE * f, m), cancel=cancel, n_jobs=n_jobs, n_boot=n_boot, recency=recency, attributes=attributes,
                   crossset=crossset, synergy=synergy, archcond=archcond, matchups=matchups, manasim=manasim, castability=castability,
                   sigma_cv=sigma_cv, stack=stack, confirm=confirm, recency_scope=recency_scope, leak_free=leak_free,
                   extra_draft=extra_draft, theta_sigma=theta_sigma, playdraw=playdraw, oppflags=oppflags, pickprior=pickprior,
@@ -428,8 +446,8 @@ def _calculate_set(set_code: str, progress: Progress | None = None, cancel: thre
 
         bundled.clear_marker(set_code)             # the model now comes from the user's own files: no longer a ready-made set
         provisional.clear_leftovers(set_code)      # a provisional model (pick data only) is replaced: nothing of it stays
-    mono(0.995, "Preparing the analysis")
-    _precompute_analysis(set_code)
+    mono(MODEL_SHARE, "Preparing the analysis")
+    _precompute_analysis(set_code, progress=lambda f, m: mono(MODEL_SHARE + (0.999 - MODEL_SHARE) * f, m), cancel=cancel, n_jobs=n_jobs)
     mono(1.0, "Done")
     return set_status(set_code)
 
@@ -443,7 +461,8 @@ def _calc_signature():
 calculate_set.__signature__ = _calc_signature()        # its options are `_calculate_set`'s (callers and tests read them)
 
 
-def _precompute_analysis(set_code: str) -> None:
+def _precompute_analysis(set_code: str, *, progress: Progress | None = None, cancel: threading.Event | None = None,
+                         n_jobs: int | None = None) -> None:
     """Store the Analysis tab's statistics (both formats) right after a calculation, so the tab never computes them on open.
     A failure here never fails the calculation: the tab then computes them on first open, as before."""
     from sealed_lab import report
@@ -486,6 +505,12 @@ def _precompute_analysis(set_code: str) -> None:
             _fc.compare(set_code, pair, refresh=True)
     except Exception:  # noqa: BLE001 - computed on first Sealed vs Draft open instead
         logging.getLogger(__name__).info("could not precompute the Sealed vs Draft comparison of %s", set_code, exc_info=True)
+    try:
+        from sealed_lab import deck_help as _dh
+
+        _dh.ensure_deck_help(set_code, refresh=True, n_jobs=n_jobs, progress=progress, cancel=cancel)
+    except Exception:  # noqa: BLE001 - computed lazily on first Live pick / My Events open instead
+        logging.getLogger(__name__).info("could not precompute deck help of %s", set_code, exc_info=True)
 
 
 class CalculationError(RuntimeError):
@@ -1279,10 +1304,12 @@ def my_event_review(key: str) -> dict:
     """Pick-by-pick review of a draft event of the journal: {available, reason, rows, values_from, note}.  `rows` are
     `live_pick.pick_review` rows (card names from the journal's Arena card names); `available` is False with a `reason` when the event
     is unknown, no draft, has no stored picks, or its set has no model."""
+    from sealed_lab import deck_help
     from sealed_lab import live_pick
     from sealed_lab import my_events as _me
 
-    out: dict = dict(available=False, reason="", rows=[], values_from="", note=live_pick.PICK_REVIEW_NOTE)
+    out: dict = dict(available=False, reason="", rows=[], values_from="", note=live_pick.PICK_REVIEW_NOTE,
+                     set_code="", values_fmt="", deck_help_pending=False)
     ev = next((e for e in _me.list_events() if e.get("key") == key), None)
     if ev is None:
         out["reason"] = "This event is not in your journal."
@@ -1301,8 +1328,29 @@ def my_event_review(key: str) -> dict:
             logging.getLogger(__name__).info("pick review of event %s failed", key, exc_info=True)
             out["reason"] = "The pick review could not be made."
         else:
-            out.update(available=True, rows=rows, values_from=rows[0].get("values_from", "") if rows else "")
+            sc = str(ev["set"]).upper()
+            used_fmt = rows[0].get("values_fmt", "") if rows else ""
+            pending = bool(used_fmt and deck_help.needs_compute(sc, used_fmt))
+            out.update(available=True, rows=rows, values_from=rows[0].get("values_from", "") if rows else "",
+                       set_code=sc, values_fmt=used_fmt, deck_help_pending=pending)
     return out
+
+
+def ensure_deck_help(set_code: str, progress: Progress | None = None, cancel: threading.Event | None = None,
+                     n_jobs: int | None = None) -> bool:
+    """Compute and cache `deck_help.parquet` for `set_code` if missing or stale (off the GUI thread).
+
+    Returns True when a valid file is available afterwards, False when the set does not use one
+    (provisional set or ready-made set without a corpus). Raises `SetBusy` while the set is being calculated."""
+    from sealed_lab import deck_help
+
+    _guard(set_code)
+    sc = set_code.upper()
+    if not deck_help.needs_compute(sc):
+        return deck_help.read_cached_df(sc) is not None
+    jobs = n_jobs if n_jobs is not None else max(1, min(os.cpu_count() or 1, 6))
+    df = deck_help.ensure_deck_help(sc, refresh=False, n_jobs=jobs, progress=progress, cancel=cancel, use_calc_lock=True)
+    return df is not None
 
 
 def live_draft_state(log_path: str | None = None) -> dict:

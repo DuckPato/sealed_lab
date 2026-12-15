@@ -247,7 +247,7 @@ def prep_pool_left(win):
 
 def prep_sets_v(win):
     _tab(win, win.sets_tab)
-    win.sets_tab.log_btn.setChecked(True)
+    win.sets_tab.log_action.setChecked(True)
     settle(8)
     return win.sets_tab.vsplit
 
@@ -462,27 +462,33 @@ def test_sets_box_keeps_its_height_without_log_and_gives_the_log_room(windows):
     win = windows()
     st = win.sets_tab
     _tab(win, st)
+    assert not st.calc_box.isVisibleTo(st) and not st.vsplit.handle(1).isEnabled()
+    st.advanced_action.setChecked(True)
+    settle(8)
     h0 = st.calc_box.height()
-    sizes = st.vsplit.sizes()
     assert not st.vsplit.handle(1).isEnabled() and st.calc_box.minimumHeight() == st.calc_box.maximumHeight() == h0
     win.resize(1400, 1100)
     settle(8)
     assert st.calc_box.height() == h0                                 # spare height went to the sets
     win.resize(1400, 900)
     settle(8)
-    st.log_btn.setChecked(True)
+    st.log_action.setChecked(True)
     settle(8)
     assert st.vsplit.handle(1).isEnabled() and st.log.maximumHeight() > 14 * st.log.fontMetrics().lineSpacing() + 10
     base = st.calc_box.height()
     assert base > h0
     drag(st.vsplit, -150)
     assert st.calc_box.height() >= base + 100 and st.log.height() > 14 * st.log.fontMetrics().lineSpacing() + 10 - 1 or st.log.height() > 150
-    st.log_btn.setChecked(False)
+    st.log_action.setChecked(False)
     settle(8)
     assert st.calc_box.height() == h0 and not st.vsplit.handle(1).isEnabled()
-    st.log_btn.setChecked(True)
+    st.log_action.setChecked(True)
     settle(8)
     assert st.calc_box.height() >= base + 100                         # the height the user chose comes back with the log
+    st.log_action.setChecked(False)
+    st.advanced_action.setChecked(False)
+    settle(8)
+    assert not st.calc_box.isVisibleTo(st)
 
 
 def test_dark_theme_handles_paint(windows, qapp):
@@ -499,35 +505,38 @@ def test_dark_theme_handles_paint(windows, qapp):
 
 
 def test_sets_box_follows_its_content(windows):
-    """The box's height is fixed while the log is closed: it must still grow when a long queue wraps (the chips were cut off) and go
-    back afterwards; with the log open a queue takes its room from the log."""
+    """The bottom drawer grows when a long queue wraps or Advanced opens, and with Log open a queue takes room from the log."""
     win = windows()
     st = win.sets_tab
     _tab(win, st)
     win.resize(1100, 900)
     settle(8)
     box = st.calc_box
-    h0 = box.height()
+    st.advanced_action.setChecked(True)
+    settle(8)
+    h_adv = box.height()
+    assert h_adv >= box.heightForWidth(box.width()) > 0
     many = [f"S{i:02d}" for i in range(40)]
+    st.queue_strip.setVisible(True)
     st.queue_strip.set_items(("TRK", 10), many)
+    st._fit_calc()
     settle(8)
-    assert box.height() > h0 and box.height() >= box.heightForWidth(box.width())
-    assert st.queue_strip.geometry().bottom() <= st.progress.geometry().top()      # (the progress row is below the chips, not over them)
+    assert box.height() > h_adv and box.height() >= box.heightForWidth(box.width())
     st.queue_strip.set_items(None, [])
+    st.queue_strip.setVisible(False)
+    st._fit_calc()
     settle(8)
-    assert box.height() == h0
-    st.advanced_btn.setChecked(True)
+    assert box.height() == h_adv
+    st.log_action.setChecked(True)
     settle(8)
-    assert box.height() >= box.heightForWidth(box.width()) > h0
-    st.advanced_btn.setChecked(False)
-    settle(8)
-    assert box.height() == h0
-    st.log_btn.setChecked(True)
-    settle(8)
+    st.queue_strip.setVisible(True)
     st.queue_strip.set_items(("TRK", 10), many)
+    st._fit_calc()
     settle(8)
     assert st.log.height() >= st.log.minimumHeight() and st.log.geometry().bottom() <= box.height()
     st.queue_strip.set_items(None, [])
-    st.log_btn.setChecked(False)
+    st.queue_strip.setVisible(False)
+    st.log_action.setChecked(False)
+    st.advanced_action.setChecked(False)
     settle(8)
-    assert box.height() == h0
+    assert not box.isVisibleTo(st)

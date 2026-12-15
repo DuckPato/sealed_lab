@@ -18,7 +18,7 @@ def _capture(monkeypatch, tmp_path):
     fake_corpus = types.ModuleType("sealed_lab.ingest.corpus")
     fake_corpus.build_corpus = lambda *a, **k: None
     monkeypatch.setitem(sys.modules, "sealed_lab.ingest.corpus", fake_corpus)
-    monkeypatch.setattr(api, "_precompute_analysis", lambda sc: None)
+    monkeypatch.setattr(api, "_precompute_analysis", lambda sc, **kw: None)
     monkeypatch.setattr(api, "set_status", lambda sc: None)
     return got
 
