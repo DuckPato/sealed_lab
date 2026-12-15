@@ -3,7 +3,9 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
-## 0.2.14 (2026-12-15)
+## 0.2.15 (2026-12-15)
+
+The first release after 0.2.13; version 0.2.14 was never published, and its changes are included here.
 
 - **Sets tab with one button:**
   - One row per set with its symbol, full name, code, plain-word status (**Ready**, **Update available**, **Not added**, **Waiting**,
@@ -43,6 +45,8 @@ What each release changed, newest first. The app offers a new release at start a
 - **Copy pool:** a new button in the Draft Assistant and the Deck Builder copies your pool as text.
 - **Day and night theme.** A Day / Night button at the top right changes the colors of the whole app at once; the choice is remembered.
   **View > Theme > Same as the system** follows Windows, as before.
+- Fixed: in a window about 1,100 to 1,250 pixels wide, **My Events** could sit behind a small arrow. The 17Lands credit at the right now
+  shortens first, so all tabs stay visible.
 - Fixed: the report's heading "Splashes & fixed 3-color decks" was missing its "&".
 
 ## 0.2.13 (2026-12-14)

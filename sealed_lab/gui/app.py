@@ -39,8 +39,8 @@ RECHECK_MS = 6 * 60 * 60 * 1000      # periodic 17lands re-check while the app i
 
 class _CreditLabel(QLabel):
     """The 17Lands credit beside the tabs: as tall as the tab bar (whatever the style sheet makes it), so its text is centred on the tab
-    labels instead of sitting at the bottom edge of the corner.  In a narrow window it switches to a shorter wording (still naming
-    17Lands with links), so the credit never sets the window's minimum width."""
+    labels instead of sitting at the bottom edge of the corner.  Where the tabs would not fit beside it, it switches to a shorter wording (still
+    naming 17Lands with links), so the credit never sets the window's minimum width."""
 
     def __init__(self, text: str, bar: QWidget, compact: str | None = None):
         super().__init__(text)
@@ -59,7 +59,15 @@ class _CreditLabel(QLabel):
         return int(doc.idealWidth()) + m.left() + m.right() + 4
 
     def sizeHint(self) -> QSize:
-        return QSize(self._text_width(self._full), max(super().sizeHint().height(), self._bar.sizeHint().height()))
+        """The full wording only where every tab still fits beside it (the tab widget asks again at every resize): the tabs come first."""
+        w = self._text_width(self._full)
+        host = self.parentWidget()
+        if isinstance(host, QTabWidget) and host.isVisible():
+            left = host.cornerWidget(Qt.Corner.TopLeftCorner)
+            room = host.width() - (left.sizeHint().width() if left is not None else 0) - self._bar.sizeHint().width()
+            if room < w:
+                w = self._text_width(self._compact)
+        return QSize(w, max(super().sizeHint().height(), self._bar.sizeHint().height()))
 
     def minimumSizeHint(self) -> QSize:
         return QSize(self._text_width(self._compact), max(super().minimumSizeHint().height(), self._bar.sizeHint().height()))

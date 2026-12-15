@@ -161,6 +161,26 @@ def test_switch_is_top_left_of_the_tabs_and_defaults_to_sealed(make_win):
     assert win.pool_tab.mode() == "sealed" and win.report_tab.mode() == "sealed"
 
 
+def test_the_credit_shortens_before_a_tab_is_hidden(make_win):
+    """The tabs come first: where they do not fit beside the long 17Lands credit, the credit takes its short wording (0.2.14's check on
+    Linux, whose letters are wider, found "My Events" behind a scroll arrow at 1280 px)."""
+    win = make_win()
+    win.show()
+    bar, credit = win.tabs.tabBar(), win.credit
+    tabs = win.mode_switch.sizeHint().width() + bar.sizeHint().width()
+    full, short = credit._text_width(credit._full), credit._text_width(credit._compact)
+    assert short < full
+    edge = win.width() - win.tabs.width()
+    for width, wording in ((tabs + full + 20, credit._full), (tabs + full - 20, credit._compact), (tabs + short + 10, credit._compact),
+                           (tabs + full + 20, credit._full)):
+        if width + edge < win.minimumSizeHint().width():
+            continue
+        win.resize(width + edge, 800)
+        QApplication.processEvents()
+        assert credit.text() == wording, width
+        assert bar.tabRect(bar.count() - 1).right() <= bar.width(), width
+
+
 def test_switch_follows_clicks_emits_and_persists(make_win):
     win = make_win()
     seen: list[str] = []
