@@ -1,71 +1,110 @@
-# Limited Lab
+<h1 align="center">Limited Lab</h1>
 
-A desktop app for Magic: The Gathering Arena **Limited** (Sealed and Draft), built on [17Lands](https://www.17lands.com) public
-data for Windows and Ubuntu. *(The program, its folders, and its release zips are still named `sealed_lab`.)*
+<p align="center">
+  <a href="https://github.com/DuckPato/sealed_lab/releases/latest">
+    <img src="https://img.shields.io/github/v/release/DuckPato/sealed_lab?label=latest%20release&color=2563eb" alt="Latest release">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-2f855a" alt="License: MIT">
+  </a>
+  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Ubuntu-475569" alt="Platforms: Windows and Ubuntu">
+</p>
 
-New here? Read **[GETTING_STARTED.md](GETTING_STARTED.md)** for a step-by-step walkthrough with screenshots, or see
-**[CHANGELOG.md](CHANGELOG.md)** for what changed in each release.
+<p align="center">
+  <strong>See what wins in every MTG Arena set, build your best Sealed deck in seconds, and get live pick rankings while you draft — using hundreds of thousands of real games from 17Lands.</strong>
+</p>
 
-## What it does
+<p align="center">
+  <a href="https://github.com/DuckPato/sealed_lab/releases/latest">
+    <img src="https://img.shields.io/badge/Download-Latest_Release-2563eb?style=for-the-badge&logo=github" alt="Download Limited Lab — Latest Release">
+  </a>
+</p>
 
-- **Sets:** download 17Lands data, install ready-made sets, and calculate Sealed (and optional Draft) models.
-- **Report:** plain-language guide to what wins in a set, switching between Sealed and Draft modes.
-- **Deck Builder:** build and edit the best 40-card decks from a Sealed or Draft pool, deal sample opening hands, or practice in Pool trainer.
-- **Draft Assistant:** live pack ranking (**Live pick**), full set **Pick list**, and **Colors so far** while you draft.
-- **Format Explorer:** how each card does in each color pair (**Cards by color pair**, **Pair specialists**) and in Sealed against
-  Draft (**Sealed vs Draft**), plus **Deck Search** over real 17Lands decks.
-- **My Events:** keep a local journal of your own Sealed and Draft events from Arena's log, with their results and a pick-by-pick draft review.
+<p align="center">
+  <a href="https://github.com/DuckPato/sealed_lab/releases/latest"><strong>Get the latest release zip (Windows &amp; Ubuntu)</strong></a> ·
+  <a href="#get-started-in-3-steps">3-step install</a> ·
+  <a href="docs/GETTING_STARTED.md">Step-by-step walkthrough</a>
+</p>
 
-![Cards by color pair in Format Explorer, with invented example cards](guide_images/19_explorer_pairs.png)
+<p align="center">
+  <img src="docs/showcase/sealed_builder.gif" alt="Limited Lab Deck Builder: pasting a Star Trek (TRK) Sealed pool, building the top deck, hovering a card, and swapping a card from the sideboard while the win-rate estimate updates live" width="900">
+</p>
 
-## Install
-
-Download `sealed_lab-X.Y.Z.zip` from the **[Releases](../../releases)** page.
-
-**Windows**
-
-1. Unzip it, for example to `C:\Tools\sealed_lab`.
-2. Double-click **`run_windows.bat`**. The first run takes a few minutes: it installs Python and the app's packages, then puts a
-   **sealed_lab** shortcut on your Desktop. *(If Windows warns you: More info > Run anyway.)*
-3. From then on, open the app from the shortcut.
-
-**Ubuntu**
-
-1. Unzip it, for example to `~/sealed_lab`, open a terminal in that folder, and run `bash run_linux.sh`. The first run installs
-   `uv`, Python, and the app's packages, then adds **sealed_lab** to your app menu.
-2. From then on, open the app from the menu.
-3. If Qt reports a missing library: `sudo apt install libxcb-cursor0`.
-
-## Updates
-
-The app checks for signed updates on startup and every 3 hours (no GitHub account or token needed), or anytime via **Help > Check
-for updates…**. Updates are verified against the project's signing key before installing and never touch your data or settings in
-`%LOCALAPPDATA%\sealed_lab` (Windows) or `~/.sealed_lab` (Ubuntu). Details: [SECURITY.md](SECURITY.md).
-
-## Something went wrong?
-
-| Problem | Fix |
-|---|---|
-| Update check fails | Check your internet connection, then use **Help > Check for updates…** |
-| App does not start | Run `run_windows.bat` (Windows) or `bash run_linux.sh` (Ubuntu) again |
-| An error message | Check `%LOCALAPPDATA%\sealed_lab\logs\` (Windows) or `~/.sealed_lab/logs/` (Ubuntu): `errors.log`, `update.log` |
-
-## More
-
-- [GETTING_STARTED.md](GETTING_STARTED.md) — walkthrough of every tab with screenshots.
-- [CHANGELOG.md](CHANGELOG.md) — release notes, newest first.
-- [GUIDE.md](GUIDE.md) — detailed reference for every tab, setting, and metric.
-- [How it works](docs/HOW_IT_WORKS.md) — how models and the deck builder work and how changes are tested.
-- [DEVELOPING.md](DEVELOPING.md) & [CONTRIBUTING.md](CONTRIBUTING.md) — running from source, tests, and contributing.
+<p align="center">
+  <em>Paste a Sealed pool (or pull it straight from MTG Arena), see the top builds, and swap cards while the win-rate estimate updates live.</em>
+</p>
 
 ---
 
-**Data:** [17Lands public datasets](https://www.17lands.com/public_datasets) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
-Win rates, scores, and reports are Limited Lab's own model of that data; Limited Lab is not affiliated with or endorsed by 17Lands
-and never calls the 17Lands site API ([usage guidelines](https://www.17lands.com/usage_guidelines)). Card images and metadata come
-from [Scryfall](https://scryfall.com) and are cached locally.
+## What it does for you
 
-Limited Lab is unofficial Fan Content permitted under the [Fan Content Policy](https://company.wizards.com/en/legal/fancontentpolicy).
-Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
+### Live pick rankings while you draft
 
-**License:** code is [MIT](LICENSE). 17Lands data, Scryfall data, and card images keep their own terms.
+See your open pack as real card pictures, ranked from top pick down with each card's win rate, score range, and how often it comes back around the table. Your colors fill in automatically as you pick, close calls are highlighted so you can choose what your deck needs, and one click sends your finished pool straight to the Deck Builder.
+
+<p align="center">
+  <img src="docs/showcase/draft_live_pick.gif" alt="Limited Lab Draft Assistant Live pick: ranking packs from a Star Trek (TRK) draft with real card pictures, win rates, score ranges, close calls, and wheel chances" width="900">
+</p>
+
+### Plain-English set reports
+
+Before your first event, read what actually wins in the set: top color pairs, underrated gems, popular traps, winning deck shapes, and how much opening a strong Sealed pool matters. Every claim shows **how sure** the data is, and hovering any card name pops up the card itself.
+
+<p align="center">
+  <img src="docs/showcase/set_report.gif" alt="Limited Lab Report tab: scrolling through Star Trek (TRK) color pairs, misjudged cards with card preview, and Pool luck" width="900">
+</p>
+
+### Explore cards by color pair and search real decks
+
+Spot cards that shine in one color pair instead of another, **Ctrl+click** up to four cards to compare them side by side, see how cards shift between Sealed and Draft, or search thousands of real 17Lands decks to see how other players built around a card.
+
+<p align="center">
+  <img src="docs/showcase/format_explorer.gif" alt="Limited Lab Format Explorer: Star Trek (TRK) Cards by color pair chart with Captain Jean-Luc Picard and U.S.S. Enterprise-A compared side by side" width="900">
+</p>
+
+### Edit decks live, test opening hands, and switch to Night mode
+
+Move any card between your deck and sideboard to see win rate, mana curve, and casting odds update right away. Deal practice opening hands with Arena's Best-of-1 hand smoother, practice building blind in **Pool trainer**, track your own runs in **My Events**, and switch between **Day** and **Night** themes anytime.
+
+<p align="center">
+  <img src="docs/showcase/showcase_night.png" alt="Limited Lab Deck Builder in Night theme showing a Star Trek (TRK) White-Black Sealed deck" width="900">
+</p>
+
+---
+
+## Get started in 3 steps
+
+**Windows**
+1. **Download** `sealed_lab-X.Y.Z.zip` from the [latest release](https://github.com/DuckPato/sealed_lab/releases/latest) and unzip it anywhere (for example `C:\Tools\sealed_lab`).
+2. **Double-click** `run_windows.bat` — the first start sets everything up and puts a **sealed_lab** shortcut on your Desktop *(if Windows asks, choose **More info > Run anyway**)*.
+3. **Pick your set** — the newest sets are already ready to use right away, or click **Add** on the **Sets** tab for any older set.
+
+**Ubuntu:** unzip the same release (for example to `~/sealed_lab`), run `bash run_linux.sh`, and open **sealed_lab** from your app menu.
+
+*Need help or want automatic update details? See [Install, updates and troubleshooting](docs/GUIDE.md#10-install-updates-and-troubleshooting).*
+
+---
+
+## FAQ
+
+**Is it free?**  
+Yes. Limited Lab is free and open source under the [MIT license](LICENSE) — no account, no subscription, and no ads.
+
+**Is it allowed on MTG Arena?**  
+Limited Lab runs in its own window and only reads Arena's plain-text log file (`Player.log`, via Arena's built-in *Detailed Logs (Plugin Support)* option). It never hooks into Arena, never draws overlays on top of the game, and never clicks or plays for you.
+
+**Where does the data come from?**  
+Public game and draft files published by [17Lands](https://www.17lands.com/public_datasets) (CC BY 4.0), plus card images and set symbols from [Scryfall](https://scryfall.com) cached on your computer. Limited Lab is not affiliated with 17Lands and never calls the 17Lands site API.
+
+**Does it see my account or send my data anywhere?**  
+No. It never logs in anywhere and never asks for a password or token. Your Arena logs, pools, draft picks, and event history are read on your computer only and never uploaded anywhere. Everything stays in your local app folder; details are in [SECURITY.md](docs/SECURITY.md).
+
+---
+
+**Data:** [17Lands public datasets](https://www.17lands.com/public_datasets) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Win rates, scores, and reports are Limited Lab's own analysis of that data; Limited Lab is not affiliated with or endorsed by 17Lands and never calls the 17Lands site API ([usage guidelines](https://www.17lands.com/usage_guidelines)). Card images and metadata come from [Scryfall](https://scryfall.com) and are cached locally.
+
+Limited Lab is unofficial Fan Content permitted under the [Fan Content Policy](https://company.wizards.com/en/legal/fancontentpolicy). Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
+
+**License:** code is [MIT](LICENSE). 17Lands data, Scryfall data, and card images keep their own terms. *(The program, its folders, and its release zips are named `sealed_lab`.)*
+
+**More docs:** [Getting Started](docs/GETTING_STARTED.md) · [Full Guide](docs/GUIDE.md) · [How It Works](docs/HOW_IT_WORKS.md) · [Changelog](docs/CHANGELOG.md) · [Security](docs/SECURITY.md) · [Developing](docs/DEVELOPING.md) · [Contributing](docs/CONTRIBUTING.md)

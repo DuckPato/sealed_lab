@@ -171,8 +171,8 @@ If you see this file and no update is running, the update was interrupted: downl
   if [ "$rc" -ne 0 ]; then err="the new version does not start (exit code $rc)."; return 1; fi
   if [ "$(printf '%s\n' "$out" | tail -n 1)" != "$version" ]; then err="the new version reports $(printf '%s\n' "$out" | tail -n 1) instead of $version."; return 1; fi
 
-  if [ "$no_shortcuts" = 0 ] && [ -f "$app_dir/create_shortcuts.sh" ]; then
-    bash "$app_dir/create_shortcuts.sh" "$app_dir" 2>&1 | while IFS= read -r line; do log_line "  $line"; done
+  if [ "$no_shortcuts" = 0 ] && [ -f "$app_dir/setup/create_shortcuts.sh" ]; then
+    bash "$app_dir/setup/create_shortcuts.sh" "$app_dir" 2>&1 | while IFS= read -r line; do log_line "  $line"; done
   fi
   log_line "Update to $version done."
   rm -f "$marker"

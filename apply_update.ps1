@@ -174,7 +174,7 @@ try {
   Log 'Checking that the new version starts...'
   Test-NewVersion $version
 
-  $sc = Join-Path $AppDir 'create_shortcuts.ps1'
+  $sc = Join-Path $AppDir 'setup\create_shortcuts.ps1'
   if ((Test-Path $sc) -and -not $NoShortcuts) {
     $ErrorActionPreference = 'Continue'
     & powershell -NoProfile -ExecutionPolicy Bypass -File $sc -AppDir $AppDir 2>&1 | ForEach-Object { Log "  $_" }

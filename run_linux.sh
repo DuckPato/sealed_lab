@@ -16,11 +16,11 @@ done
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 app_dir="$PWD"
-# uv: the app's own pinned copy (.uv), else one already installed, else get the pinned one (SHA-256 checked, see get_uv.sh)
+# uv: the app's own pinned copy (.uv), else one already installed, else get the pinned one (SHA-256 checked, see setup/get_uv.sh)
 export PATH="$app_dir/.uv:$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
 if ! command -v uv >/dev/null 2>&1; then
   echo "Installing uv (pinned version, checked against its SHA-256)..."
-  bash "$app_dir/get_uv.sh" "$app_dir/.uv"
+  bash "$app_dir/setup/get_uv.sh" "$app_dir/.uv"
 fi
 if ! command -v uv >/dev/null 2>&1; then
   echo "Could not find uv after installation. Open a new terminal and run this again." >&2
@@ -32,7 +32,7 @@ uv sync --frozen --inexact
 
 if [ "$shortcuts" = 1 ]; then
   echo "Adding sealed_lab to the app menu..."
-  bash create_shortcuts.sh "$app_dir" || echo "(could not create the app-menu entry; the app still works)"
+  bash setup/create_shortcuts.sh "$app_dir" || echo "(could not create the app-menu entry; the app still works)"
 fi
 
 ldc="$(command -v ldconfig || echo /sbin/ldconfig)"      # /sbin is not on every user's PATH

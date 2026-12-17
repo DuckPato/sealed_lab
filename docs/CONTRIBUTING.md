@@ -33,4 +33,4 @@ it has been reviewed and released.
   so expect those to take longer.
 - Found a security problem? Report it privately, as described in [SECURITY.md](SECURITY.md), not in a pull request or issue.
 
-By contributing, you agree that your contribution is released under this repository's [MIT license](LICENSE).
+By contributing, you agree that your contribution is released under this repository's [MIT license](../LICENSE).

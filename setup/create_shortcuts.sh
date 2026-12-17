@@ -3,7 +3,7 @@
 # Called by run_linux.sh and apply_update.sh; safe to run again.   Usage: bash create_shortcuts.sh "<app dir>"
 set -euo pipefail
 
-app_dir="$(cd "${1:-$(dirname "${BASH_SOURCE[0]}")}" && pwd)"
+app_dir="$(cd "${1:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)"
 python="$app_dir/.venv/bin/python"
 icon="$app_dir/sealed_lab/gui/assets/sealed_lab.png"
 if [ ! -x "$python" ]; then

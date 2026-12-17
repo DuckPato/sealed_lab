@@ -1,6 +1,6 @@
 # Creates (or refreshes) "sealed_lab" shortcuts on the Desktop and in the Start menu.
 # They start the app with pythonw.exe: no console window. Called by run_windows.bat; safe to run again.
-param([string]$AppDir = $PSScriptRoot)
+param([string]$AppDir = (Split-Path -Parent $PSScriptRoot))
 
 $AppDir = (Resolve-Path $AppDir).Path.TrimEnd('\')
 $pythonw = Join-Path $AppDir '.venv\Scripts\pythonw.exe'

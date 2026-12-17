@@ -2,7 +2,7 @@
 card up, then the Draft mode, the Draft Assistant and My Events), taken offscreen on the built-in example backend.  The example set "TST" and its cards are invented, so no real data,
 folder or name of anyone's appears.  Never touches the real app home or settings.
 
-    python scripts/guide_screenshots.py [OUTDIR]          (default guide_images)
+    python scripts/guide_screenshots.py [OUTDIR]          (default docs/guide_images)
 """
 from __future__ import annotations
 
@@ -107,7 +107,7 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "guide_images"
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs" / "guide_images"
     out.mkdir(parents=True, exist_ok=True)
 
     from PySide6.QtWidgets import QApplication

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import posixpath
 import re
 import zipfile
 from pathlib import Path
@@ -26,8 +27,9 @@ def test_allowlist_keeps_app_and_drops_research():
 
 
 def test_allowlist_has_the_linux_files():
-    files = ["run_linux.sh", "create_shortcuts.sh", "apply_update.sh", ".gitattributes", "apply_update.ps1", "other.sh"]
-    assert ex.selected(files) == ["run_linux.sh", "create_shortcuts.sh", "apply_update.sh", ".gitattributes", "apply_update.ps1"]
+    files = ["run_linux.sh", "setup/create_shortcuts.sh", "apply_update.sh", ".gitattributes", "apply_update.ps1", "other.sh",
+             "create_shortcuts.sh"]
+    assert ex.selected(files) == ["run_linux.sh", "setup/create_shortcuts.sh", "apply_update.sh", ".gitattributes", "apply_update.ps1"]
 
 
 def test_scan_flags_real_user_folders_only(tmp_path):
@@ -97,7 +99,7 @@ def test_zip_layout_and_tag_check(tmp_path, monkeypatch):
 def _zip_src(tmp_path, monkeypatch, sh_text="#!/usr/bin/env bash\necho hi\n"):
     src = tmp_path / "src"
     files = {"sealed_lab/__init__.py": '__version__ = "1.2.3"\n', "pyproject.toml": "[project]\n", "README.md": "hi",
-             "run_linux.sh": sh_text, "apply_update.sh": sh_text, "create_shortcuts.sh": sh_text, ".gitattributes": "*.sh text eol=lf\n"}
+             "run_linux.sh": sh_text, "apply_update.sh": sh_text, "setup/create_shortcuts.sh": sh_text, ".gitattributes": "*.sh text eol=lf\n"}
     for rel, text in files.items():
         (src / rel).parent.mkdir(parents=True, exist_ok=True)
         (src / rel).write_bytes(text.encode("utf-8"))
@@ -110,7 +112,7 @@ def test_zip_shell_scripts_are_executable_and_lf(tmp_path, monkeypatch):
     path = ex.build_zip(tmp_path / "dist", rels)
     with zipfile.ZipFile(path) as z:
         assert "sealed_lab-1.2.3/.gitattributes" not in z.namelist()           # public repo root only, not in the zip
-        for n in ("run_linux.sh", "apply_update.sh", "create_shortcuts.sh"):
+        for n in ("run_linux.sh", "apply_update.sh", "setup/create_shortcuts.sh"):
             info = z.getinfo(f"sealed_lab-1.2.3/{n}")
             assert (info.external_attr >> 16) == 0o100755
             assert b"\r" not in z.read(info)
@@ -124,22 +126,33 @@ def test_zip_refuses_crlf_shell_script(tmp_path, monkeypatch):
 
 
 def test_getting_started_images_exist_are_used_and_exported():
-    text = (ROOT / "GETTING_STARTED.md").read_text(encoding="utf-8")
-    used = set(re.findall(r"\]\((guide_images/[^)]+\.png)\)", text))
-    on_disk = {f"guide_images/{p.name}" for p in (ROOT / "guide_images").glob("*.png")}
-    assert used and used == on_disk                     # every picture is shown, every link has its picture
-    assert set(ex.selected(sorted(on_disk | {"GETTING_STARTED.md"}))) == on_disk | {"GETTING_STARTED.md"}
+    used: set[str] = set()
+    for doc in ("README.md", "docs/GETTING_STARTED.md"):                # links are relative to the doc's own folder
+        text = (ROOT / doc).read_text(encoding="utf-8")
+        for link in re.findall(r"(?:src=[\"']|\]\()([^)\"'\s]+\.(?:png|gif))", text):
+            used.add(posixpath.normpath(posixpath.join(posixpath.dirname(doc), link)))
+    showcase_on_disk = {
+        f"docs/showcase/{p.name}"
+        for p in (ROOT / "docs" / "showcase").iterdir()
+        if p.is_file() and p.suffix.lower() in {".png", ".gif"}
+    }
+    assert used, "README.md / GETTING_STARTED.md should link showcase pictures"
+    assert showcase_on_disk and showcase_on_disk <= used   # every showcase picture is shown in the docs
+    for rel in used:
+        assert (ROOT / rel).is_file(), f"missing linked doc image: {rel}"
+    check_files = sorted(used | showcase_on_disk | {"README.md", "docs/GETTING_STARTED.md"})
+    assert set(ex.selected(check_files)) == set(check_files)
 
 
 def test_public_gitignore_hides_no_exported_file(tmp_path):
-    """Every file the export names explicitly must be committable in the public repo (docs/HOW_IT_WORKS.md was ignored)."""
+    """Every file the export names explicitly (plus docs/showcase assets) must be committable in the public repo."""
     import shutil
     import subprocess
     if shutil.which("git") is None:
         pytest.skip("git not installed")
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     named = [ex.RENAME.get(p, p) for p in ex.ALLOW if not any(ch in p for ch in "*?[")]
-    named = [p for p in named if p != ".gitignore"]
+    named = [p for p in named if p != ".gitignore"] + ["docs/showcase/sealed_builder.gif", "docs/showcase/sealed_builder.png"]
     for p in named:
         (tmp_path / p).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / p).write_text("x", encoding="utf-8")
@@ -149,3 +162,38 @@ def test_public_gitignore_hides_no_exported_file(tmp_path):
     res = subprocess.run(["git", "check-ignore", *named], cwd=tmp_path, capture_output=True, text=True)
     assert res.stdout.split() == [], f"ignored in the public repo: {res.stdout.split()}"
     assert "docs/HOW_IT_WORKS.md" in named
+
+
+# Installed copies (0.2.16 and older) take apply_update.* from the TOP of a new release and need pyproject.toml and the launcher there
+# (sealed_lab/updater.py: launch_apply, can_self_update).  Moving any of these would break the in-app update for everyone.
+TOP_FOR_OLD_UPDATERS = ("apply_update.ps1", "apply_update.sh", "run_windows.bat", "run_linux.sh", "pyproject.toml", "uv.lock")
+
+
+def test_files_old_updaters_need_stay_at_the_top_and_are_exported():
+    for name in TOP_FOR_OLD_UPDATERS:
+        assert (ROOT / name).is_file(), name
+    assert set(ex.selected(list(TOP_FOR_OLD_UPDATERS))) == set(TOP_FOR_OLD_UPDATERS)
+
+
+def test_every_setup_file_the_scripts_call_exists_and_is_exported():
+    called: set[str] = set()
+    for name in ("run_windows.bat", "run_linux.sh", "apply_update.ps1", "apply_update.sh"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        called |= {m.replace("\\", "/") for m in re.findall(r"setup[\\/][\w.]+\.(?:ps1|sh|bat)", text)}
+    assert called >= {"setup/get_uv.ps1", "setup/get_uv.sh", "setup/create_shortcuts.ps1", "setup/create_shortcuts.sh"}
+    for rel in called:
+        assert (ROOT / rel).is_file(), rel
+    assert set(ex.selected(sorted(called))) == called
+    for old in ("get_uv.ps1", "get_uv.sh", "create_shortcuts.ps1", "create_shortcuts.sh", "run_windows_cli.bat"):
+        assert not (ROOT / old).exists(), f"{old} moved to setup/"
+
+
+def test_doc_links_point_at_files_that_exist():
+    for doc in ("README.md", *(f"docs/{n}.md" for n in ("GETTING_STARTED", "GUIDE", "CHANGELOG", "CONTRIBUTING", "DEVELOPING",
+                                                       "SECURITY", "HOW_IT_WORKS"))):
+        text = (ROOT / doc).read_text(encoding="utf-8")
+        for link in re.findall(r"(?:\]\(|(?:src|href)=\")([^)\"\s]+)", text):
+            path = link.partition("#")[0]
+            if not path or re.match(r"^(https?|mailto):", path):
+                continue
+            assert (ROOT / posixpath.dirname(doc) / path).exists(), f"{doc}: broken link {link}"

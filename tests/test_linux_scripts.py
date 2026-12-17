@@ -40,11 +40,11 @@ def test_create_shortcuts_writes_the_desktop_entry(tmp_path):
     env, _ = make_env(tmp_path)
     app = tmp_path / "my app"
     app.mkdir()
-    r = subprocess.run(["bash", str(APP / "create_shortcuts.sh"), str(app)], env=env, capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["bash", str(APP / "setup" / "create_shortcuts.sh"), str(app)], env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 1 and "run_linux.sh" in r.stderr             # no .venv yet
     py = fake_venv(app)
     for _ in range(2):                                                   # safe to run again
-        r = subprocess.run(["bash", str(APP / "create_shortcuts.sh"), str(app)], env=env, capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["bash", str(APP / "setup" / "create_shortcuts.sh"), str(app)], env=env, capture_output=True, text=True, timeout=60)
         assert r.returncode == 0, r.stderr
     f = tmp_path / "xdg" / "applications" / "sealed_lab.desktop"
     lines = f.read_text(encoding="utf-8").splitlines()

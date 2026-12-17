@@ -61,13 +61,13 @@ def world(tmp_path):
     return dict(app=app, src=src, env=env, uv_log=log, uv_exit=code, uv_sticky=sticky, tmp=tmp_path)
 
 
-def run_apply(w) -> subprocess.CompletedProcess:
+def run_apply(w, shortcuts: bool = False) -> subprocess.CompletedProcess:
     if IS_WIN:
         cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(APP / "apply_update.ps1"), "-Source", str(w["src"]),
-               "-AppDir", str(w["app"]), "-NoStart", "-NoShortcuts", "-NoDialog"]
+               "-AppDir", str(w["app"]), "-NoStart", "-NoDialog"] + ([] if shortcuts else ["-NoShortcuts"])
     else:
-        cmd = ["bash", str(APP / "apply_update.sh"), "--source", str(w["src"]), "--app-dir", str(w["app"]), "--no-start", "--no-shortcuts",
-               "--no-dialog"]
+        cmd = ["bash", str(APP / "apply_update.sh"), "--source", str(w["src"]), "--app-dir", str(w["app"]), "--no-start",
+               "--no-dialog"] + ([] if shortcuts else ["--no-shortcuts"])
     return subprocess.run(cmd, env=w["env"], capture_output=True, text=True, timeout=300)
 
 
@@ -226,3 +226,21 @@ def test_a_failed_update_removes_the_new_bundle(world):
     assert r.returncode == 1, r.stdout + r.stderr
     assert_old_version_intact(world)
     assert not (world["app"] / "bundled_sets").exists()
+
+
+def test_the_shortcuts_come_from_the_new_setup_folder(world):
+    """From 0.2.17 the shortcut maker sits in setup/.  An installed copy may still hold the old one at its top: the update must run
+    the new one (a stub here that only writes a marker, so the real Desktop is never touched) and finish."""
+    w = world
+    called = w["tmp"] / "shortcuts_called.txt"
+    (w["app"] / ("create_shortcuts.ps1" if IS_WIN else "create_shortcuts.sh")).write_text("exit 9\n", encoding="utf-8")   # old place
+    (w["src"] / "setup").mkdir()
+    if IS_WIN:
+        (w["src"] / "setup" / "create_shortcuts.ps1").write_text(
+            f"param([string]$AppDir)\nSet-Content -LiteralPath '{called}' -Value $AppDir\n", encoding="utf-8")
+    else:
+        (w["src"] / "setup" / "create_shortcuts.sh").write_text(f'#!/usr/bin/env bash\necho "$1" > "{called}"\n', encoding="utf-8")
+    r = run_apply(w, shortcuts=True)
+    assert r.returncode == 0, r.stdout + r.stderr + update_log(w)
+    assert version_of(w["app"]) == "2.0.0"
+    assert Path(called.read_text(encoding="utf-8").strip()) == w["app"]

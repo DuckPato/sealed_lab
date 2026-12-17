@@ -1,6 +1,6 @@
 # Limited Lab: the full guide
 
-The full tour of every tab, setting and number. New here? Start with the [README](README.md) and
+The full tour of every tab, setting and number. New here? Start with the [README](../README.md) and
 [Getting started](GETTING_STARTED.md).
 
 **Contents**
@@ -14,6 +14,7 @@ The full tour of every tab, setting and number. New here? Start with the [README
 7. [My Events tab](#7-my-events-tab)
 8. [What the numbers mean](#8-what-the-numbers-mean)
 9. [Layout](#9-layout)
+10. [Install, updates and troubleshooting](#10-install-updates-and-troubleshooting)
 
 > There is no separate Deck score tab any more: its numbers are in the Deck Builder's side panel. The written report and the
 > analysis are one Report tab.
@@ -139,6 +140,18 @@ Each optional part of the model is tested on the hold-out and used only if it sh
 
 It uses all cores by default.
 
+### Also build draft models (optional)
+
+On the right-hand set panel, **Also build draft models** is off by default:
+
+- **Off:** only the Sealed model is built. Draft mode in the Deck Builder still works — it tells you there are no draft models yet (showing *Sealed model (no draft models for this set)* on the top strip) and scores your draft pool with the Sealed model of the same Bo1/Bo3 queue.
+- **On:** models are also fitted on Premier Draft and Traditional Draft games. Calculation takes about **18% longer**, and Sealed results do not change.
+- **What to expect:** in tests on five sets (`docs/draft_mode2/RESULT.md`), the draft model improved deck choices in **Traditional Draft** by about **+0.22 points** of game win rate, while in **Premier Draft** the difference was **about zero**.
+
+### Brand-new sets with pick data only (provisional)
+
+17Lands often releases a new set's draft pick file a few days before its game files. When only pick data is available, **Add** or **Update** builds a **Provisional (pick data)** model in about a minute. The Deck Builder, Deck Search (over rebuilt draft decks), and Draft pick statistics work right away with clear provisional banners. Once game files arrive, the next **Update** replaces the provisional model completely.
+
 ---
 
 ## 3. Deck Builder tab
@@ -205,6 +218,7 @@ sources, and the mana simulation.
   "castable now" line.
 - **Copy Arena export** copies deck and sideboard.
 - **Details (as generated)** keeps the list view of the build.
+- **Pool trainer (`More > Pool trainer`):** loads a real Sealed pool opened by a strong 17Lands player so you can build blind (all values hidden), then click **Reveal & grade** to compare your build against the model's best deck and the original player's deck. Turn on **Tricky** for pools where the best colors differ from what the player built.
 
 ### Full-width view and shortcuts
 
@@ -285,11 +299,22 @@ the all-cards table. Without a pool for that set, a line under the Summary says 
 Card values there are points of win rate per copy (the model's log-odds effect × 25, as in the report). A pair's value adds up
 your best 23 playable cards in its colors. The Deck Builder's **See in Report** link opens the color pair of the deck.
 
-### Export and Cheat sheet
+### Draft mode
 
-Both are under the **More** button at the top right of the tab.
+Flip the top-left **Sealed | Draft** switch to **Draft** to see the Draft sections:
+
+- **Draft: value** — cards drafted later or earlier than their value suggests, plus early-vs-late pick drift.
+- **Draft: colors** — how quickly drafters settle into two colors across picks 1–42.
+- **Draft: Diamond+** — cards taken noticeably earlier or later by Diamond+ drafters than by Bronze–Gold drafters.
+
+Sets with pick data only show their provisional pick statistics here too. **Cheat sheet…**, **Archetype dossier…**, and **Export…** are Sealed-only and are hidden in Draft mode.
+
+### Export, Archetype dossier, and Cheat sheet
+
+All three are under the **More** button at the top right of the tab (Sealed mode).
 
 - **Export…** saves the page as one HTML file.
+- **Archetype dossier…** creates a printable breakdown page per color pair.
 - **Cheat sheet…** saves one printable page and opens it in the browser: best color pairs, the best commons and uncommons of each
   color, the deck shape to aim for, play or draw, cards to pick up and traps to avoid. It needs no internet and fits one A4 or
   Letter sheet.
@@ -527,3 +552,49 @@ is. Read it after updating a new set.
   names for **Reset column widths**.
 - Sizes and widths are remembered between sessions.
 - The Sets tab shows the full path and note of each file inside **Technical details > Files**.
+
+---
+
+## 10. Install, updates and troubleshooting
+
+*(The program, its folders, and its release zips are named `sealed_lab`.)*
+
+### Install
+
+Download `sealed_lab-X.Y.Z.zip` from the [Releases](https://github.com/DuckPato/sealed_lab/releases/latest) page.
+
+**Windows**
+
+1. Unzip it, for example to `C:\Tools\sealed_lab`.
+2. Double-click **`run_windows.bat`**. The first run takes a few minutes: it installs Python and the app's packages, then puts a
+   **sealed_lab** shortcut on your Desktop. *(If Windows warns you: More info > Run anyway.)*
+3. From then on, open the app from the shortcut.
+
+**Ubuntu**
+
+1. Unzip it, for example to `~/sealed_lab`, open a terminal in that folder, and run `bash run_linux.sh`. The first run installs
+   `uv`, Python, and the app's packages, then adds **sealed_lab** to your app menu.
+2. From then on, open the app from the menu.
+3. If Qt reports a missing library: `sudo apt install libxcb-cursor0`.
+
+### Arena's Detailed Logs
+
+**Live pick**, **My Events**, and **Import from Arena log** read MTG Arena's log files (`Player.log` and older sessions) and local card database on your computer:
+
+1. In MTG Arena, open **Options > Account**.
+2. Tick **Detailed Logs (Plugin Support)**.
+3. **Restart Arena** so it starts writing detailed logs.
+
+### Updates
+
+The app checks for signed updates on startup and every 3 hours (no GitHub account or token needed), or anytime via **Help > Check
+for updates…**. Updates are verified against the project's signing key before installing and never touch your data or settings in
+`%LOCALAPPDATA%\sealed_lab` (Windows) or `~/.sealed_lab` (Ubuntu). Details: [SECURITY.md](SECURITY.md).
+
+### Something went wrong?
+
+| Problem | Fix |
+|---|---|
+| Update check fails | Check your internet connection, then use **Help > Check for updates…** |
+| App does not start | Run `run_windows.bat` (Windows) or `bash run_linux.sh` (Ubuntu) again |
+| An error message | Check `%LOCALAPPDATA%\sealed_lab\logs\` (Windows) or `~/.sealed_lab/logs/` (Ubuntu): `errors.log`, `update.log` |

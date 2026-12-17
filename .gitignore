@@ -13,6 +13,14 @@ build/
 # Files the tests and the app write (never commit 17Lands data or app data)
 docs/*
 !docs/HOW_IT_WORKS.md
+!docs/GETTING_STARTED.md
+!docs/GUIDE.md
+!docs/CHANGELOG.md
+!docs/CONTRIBUTING.md
+!docs/DEVELOPING.md
+!docs/SECURITY.md
+!docs/showcase/
+!docs/showcase/*
 *.csv
 *.csv.gz
 *.parquet

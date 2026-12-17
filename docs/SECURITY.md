@@ -3,7 +3,7 @@
 ## How sealed_lab installs and updates itself
 
 **First install.** You download `sealed_lab-X.Y.Z.zip` from this repository's Releases page and run `run_windows.bat` or
-`run_linux.sh`. If `uv` is not installed yet, `get_uv.ps1` / `get_uv.sh` download one pinned uv release from uv's GitHub releases and
+`run_linux.sh`. If `uv` is not installed yet, `setup/get_uv.ps1` / `setup/get_uv.sh` download one pinned uv release from uv's GitHub releases and
 check it against the SHA-256 written in the script before unpacking it into the app folder (`.uv`); nothing is piped into a shell
 and no PATH or profile is changed. uv then installs Python and the exact library versions recorded, with their hashes, in `uv.lock`.
 
