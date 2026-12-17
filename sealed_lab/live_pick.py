@@ -24,6 +24,7 @@ import json
 import logging
 import math
 import re
+import statistics
 import threading
 from collections import Counter
 from dataclasses import dataclass, field
@@ -122,6 +123,7 @@ class LiveDraftState:
     missing_seen_pick: int = 0  # pick number at which this pack was seen before (wheel), 0 = none
     missing_grp_ids: list[int] = field(default_factory=list)  # cards the other drafters took since then
     missing_own_pick_known: bool = True
+    pick_history: list[dict[str, Any]] = field(default_factory=list)  # 1-based (pack, pick) records of THIS draft only
 
 
 # =============================================================================================
@@ -884,6 +886,7 @@ def _state_from_sessions(sessions: list[_DraftSession]) -> LiveDraftState | None
         completed=latest.completed,
         timestamp=latest.timestamp,
         kind=latest.kind,
+        pick_history=latest.ordered_pick_records(),
     )
 
 
@@ -1142,6 +1145,7 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
             "source": "",
             "detailed_logs": None,
             "event_name": "",
+            "kind": "",
             "set_code": None,
             "draft_id": "",
             "pack_number": 0,
@@ -1154,6 +1158,7 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
             "missing_own_pick_known": True,
             "picked_grp_ids": [],
             "picked_cards": [],
+            "pick_history": [],
             "unknown_ids": [],
             "completed": False,
             "timestamp": "",
@@ -1170,6 +1175,7 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
             "source": path.name,
             "detailed_logs": None,
             "event_name": "",
+            "kind": "",
             "set_code": None,
             "draft_id": "",
             "pack_number": 0,
@@ -1182,6 +1188,7 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
             "missing_own_pick_known": True,
             "picked_grp_ids": [],
             "picked_cards": [],
+            "pick_history": [],
             "unknown_ids": [],
             "completed": False,
             "timestamp": "",
@@ -1201,6 +1208,7 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
             "source": path.name,
             "detailed_logs": detailed,
             "event_name": "",
+            "kind": "",
             "set_code": None,
             "draft_id": "",
             "pack_number": 0,
@@ -1213,22 +1221,35 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
             "missing_own_pick_known": True,
             "picked_grp_ids": [],
             "picked_cards": [],
+            "pick_history": [],
             "unknown_ids": [],
             "completed": False,
             "timestamp": "",
             "warnings": [],
         }
     all_ids = state.pack_grp_ids + state.picked_grp_ids + state.missing_grp_ids
+    all_ids_set = {int(g) for g in all_ids}
+    hist_ids: set[int] = set()
+    for rec in state.pick_history:
+        for g in rec.get("pack_cards") or []:
+            hist_ids.add(int(g))
+        for g in rec.get("picked_all") or []:
+            hist_ids.add(int(g))
+        pk_g = rec.get("picked")
+        if pk_g is not None:
+            hist_ids.add(int(pk_g))
     sc_key = (state.set_code or "").upper()
 
-    # Always check local per-set cache and Arena's local card database first, even for session-cached unknown ids.
+    # Always check local per-set cache and Arena's local card database ONCE per poll (covering current pack + history).
     known_local = arenalog.load_ids(sc_key) if sc_key else {}
-    id_names: dict[int, str] = {int(g): known_local[int(g)] for g in all_ids if int(g) in known_local}
-    missing_local = sorted({int(g) for g in all_ids if int(g) not in id_names})
+    id_names: dict[int, str] = {int(g): known_local[int(g)] for g in all_ids_set if int(g) in known_local}
+    id_names_hist: dict[int, str] = dict(known_local)
+    missing_local = sorted((all_ids_set | hist_ids) - set(known_local))
     if missing_local:
         db_hits = arenalog.arena_db_names(missing_local)
         if db_hits:
-            id_names.update(db_hits)
+            id_names_hist.update(db_hits)
+            id_names.update({int(g): nm for g, nm in db_hits.items() if int(g) in all_ids_set})
             if sc_key:
                 merged = dict(known_local)
                 merged.update(db_hits)
@@ -1251,6 +1272,7 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
         )
         retryable = set(retry_list)
         id_names.update(net_names)
+        id_names_hist.update(net_names)
         if not offline and unknown_new:
             definitive = [g for g in unknown_new if int(g) not in retryable]
             if definitive:
@@ -1261,6 +1283,18 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
     pack_cards = [id_names.get(g, str(g)) for g in state.pack_grp_ids]
     picked_cards = [id_names.get(g, str(g)) for g in state.picked_grp_ids]
     missing_cards = [id_names.get(g, str(g)) for g in state.missing_grp_ids]
+
+    pick_history: list[dict[str, Any]] = [
+        {
+            "pack": int(rec["pack"]),
+            "pick": int(rec["pick"]),
+            "pack_cards": [id_names_hist.get(int(g), int(g)) for g in (rec.get("pack_cards") or [])],
+            "picked": id_names_hist.get(int(rec["picked"]), int(rec["picked"])) if rec.get("picked") is not None else None,
+            "picked_all": [id_names_hist.get(int(g), int(g)) for g in (rec.get("picked_all") or [])],
+        }
+        for rec in state.pick_history
+    ]
+
     warnings = list(notes)
     if unknown:
         warnings.append(
@@ -1274,6 +1308,7 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
         "source": path.name,
         "detailed_logs": detailed,
         "event_name": state.event_name,
+        "kind": state.kind,
         "set_code": state.set_code,
         "draft_id": state.draft_id,
         "pack_number": state.pack_number,
@@ -1286,6 +1321,7 @@ def live_draft_state(log_path: str | Path | None = None, *, offline: bool = Fals
         "missing_own_pick_known": state.missing_own_pick_known,
         "picked_grp_ids": list(state.picked_grp_ids),
         "picked_cards": picked_cards,
+        "pick_history": pick_history,
         "unknown_ids": unknown,
         "completed": state.completed,
         "timestamp": state.timestamp,
@@ -1785,6 +1821,8 @@ def rank_pack_from_rows(
                     "value_pp": None,
                     "help_pp": 0.0,
                     "se_pp": None,
+                    "se_exact_pp": None,
+                    "score_exact_pp": None,
                     "ci_lo": None,
                     "ci_hi": None,
                     "ci_text": "—",
@@ -1826,6 +1864,8 @@ def rank_pack_from_rows(
                 "value_pp": None if val_pp is None else round(val_pp, 2),
                 "help_pp": round(h_val, 2),
                 "se_pp": None if se_pp is None else round(se_pp, 2),
+                "se_exact_pp": se_pp,
+                "score_exact_pp": None,
                 "ci_lo": None if ci_lo is None else round(ci_lo, 2),
                 "ci_hi": None if ci_hi is None else round(ci_hi, 2),
                 "ci_text": _format_ci(ci_lo, ci_hi),
@@ -1846,6 +1886,7 @@ def rank_pack_from_rows(
             h_val = h_exact.get(i, 0.0)
             pen = color_penalty_pp(int(c["fit_score"]), n_made)
             scores[id(c)] = (exact[i] + down) + h_val - pen
+            c["score_exact_pp"] = scores[id(c)]
             c["rank_value_pp"] = round(scores[id(c)], 2)
             c["penalty_pp"] = round(pen, 2)
             parts = [f"Value {exact[i]:+.2f}"]
@@ -1882,6 +1923,16 @@ def rank_pack_from_rows(
     for i, c in enumerate(ranked, 1):
         c["rank"] = i
 
+    model_ses: list[float] = []
+    for r in card_rows:
+        if is_basic_land(r, str(r.get("name") or "")):
+            continue
+        b_f = _finite_float(r.get("beta"))
+        s_f = _finite_float(r.get("se"))
+        if b_f is not None and s_f is not None and s_f > 0.0:
+            model_ses.append(s_f * PP_SCALE)
+    typical_se_pp: float | None = float(statistics.median(model_ses)) if model_ses else None
+
     only_basics_left = bool(seen_nonempty > 0 and skipped_basics == seen_nonempty and not ranked)
     return {
         "set_code": sc,
@@ -1891,11 +1942,598 @@ def rank_pack_from_rows(
         "disclaimer": DISCLAIMER,
         "pool_summary": pool_summary,
         "cards": ranked,
+        "typical_se_pp": typical_se_pp,
         "unmatched": unmatched,
         "skipped_basics": skipped_basics,
         "only_basics_left": only_basics_left,
         "message": "Only basic lands left" if only_basics_left else "",
     }
+
+
+CLOSE_CALL_Z = 1.0
+CLOSE_CALL_NAMED_MAX = 5
+CLOSE_CALL_UNSURE_MAX = 3
+MINUS = "\u2212"
+COMEBACK_PACK_START = 14
+COMEBACK_MAX_PICK = 6
+
+
+def _finite_float(x: Any) -> float | None:
+    if x is None or isinstance(x, bool):
+        return None
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _card_score_se(card: Any) -> tuple[float, float] | None:
+    """Unrounded `(score_pp, se_pp)` of a ranked card dict, or None when value or positive SE is missing."""
+    if not isinstance(card, dict) or card.get("value_pp") is None:
+        return None
+    score = _finite_float(card.get("score_exact_pp"))
+    if score is None:
+        score = _finite_float(card.get("rank_value_pp"))
+    if score is None:
+        score = _finite_float(card.get("value_pp"))
+    se = _finite_float(card.get("se_exact_pp"))
+    if se is None:
+        se = _finite_float(card.get("se_pp"))
+    if score is None or se is None or se <= 0.0:
+        return None
+    return score, se
+
+
+def close_calls(ranked: dict[str, Any] | list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return cards within `z < 1` of the first card in `"color_penalty"` order (first card included).
+
+    Accepts either a `rank_pack_from_rows` / `rank_pack` result dict or an already-ordered list of card dicts.
+    Returns `[]` for any order other than `"color_penalty"`, when the first card lacks a value or SE, or when
+    only the first card qualifies. Cards without value or valid positive SE are left out.
+    """
+    if isinstance(ranked, dict):
+        if "sort" in ranked and ranked.get("sort") != SORT_DEFAULT:
+            return []
+        cards = ranked.get("cards") or []
+    else:
+        cards = list(ranked or [])
+    if len(cards) < 2:
+        return []
+    first = cards[0]
+    first_ss = _card_score_se(first)
+    if first_ss is None:
+        return []
+    s0, se0 = first_ss
+    out: list[dict[str, Any]] = [first]
+    for c in cards[1:]:
+        ss = _card_score_se(c)
+        if ss is None:
+            continue
+        sc, sec = ss
+        z = abs(s0 - sc) / math.hypot(se0, sec)
+        if z < CLOSE_CALL_Z:
+            out.append(c)
+    return out if len(out) > 1 else []
+
+
+def close_call_message(close: list[dict[str, Any]], cards: list[dict[str, Any]] | None = None) -> str:
+    """Plain-language close-call sentence above the pack pictures, or `""` when the first card is clearly ahead."""
+    n = len(close)
+    if n <= 1:
+        return ""
+    if n > CLOSE_CALL_NAMED_MAX:
+        return "Close call: the first cards are too close to separate. Choose what your deck needs."
+    if cards is not None:
+        contiguous = len(cards) >= n and all(a is b for a, b in zip(close, cards[:n]))
+    else:
+        ranks = [c.get("rank") for c in close if isinstance(c, dict)]
+        contiguous = (
+            len(ranks) != n
+            or any(not isinstance(r, int) or r <= 0 for r in ranks)
+            or ranks == list(range(1, n + 1))
+        )
+    if contiguous:
+        return f"Close call: the first {n} cards are too close to separate. Choose what your deck needs."
+    return f"Close call: {n} marked cards are too close to separate. Choose what your deck needs."
+
+
+def _fmt_signed_pp(val: float, decimals: int = 1) -> str:
+    """Format a signed percentage-point figure using the real minus sign (`−`), avoiding `−0.0`."""
+    r = round(float(val), decimals)
+    if r == 0.0:
+        r = 0.0
+    return f"{r:+.{decimals}f}".replace("-", MINUS)
+
+
+def card_half_width_pp(card: Any) -> float | None:
+    """95% half-width `1.96 * SE` (unrounded pp) of a card's value, or None when no valid positive SE."""
+    if not isinstance(card, dict) or card.get("value_pp") is None:
+        return None
+    se = _finite_float(card.get("se_exact_pp"))
+    if se is None:
+        se = _finite_float(card.get("se_pp"))
+    if se is None or se <= 0.0:
+        return None
+    return 1.96 * se
+
+
+def score_range_text(card: Any, *, decimals: int = 1) -> str:
+    """95% range of a card's score (`score ± 1.96 * SE`) with real minus sign, e.g. `−1.3 to +1.5`, or `""`."""
+    ss = _card_score_se(card)
+    if ss is None:
+        return ""
+    score, se = ss
+    hw = 1.96 * se
+    return f"{_fmt_signed_pp(score - hw, decimals)} to {_fmt_signed_pp(score + hw, decimals)}"
+
+
+def close_call_groups(ranked: dict[str, Any] | list[dict[str, Any]]) -> dict[str, Any]:
+    """Split `"color_penalty"` close calls (`z < 1` against the first card) into `firm` and `unsure` groups.
+
+    Using `typical_se_pp` (median model SE across nonbasic valued cards):
+      - `firm`: first card plus cards with `z < 1` and `z_typ < 1` (empty when no other card qualifies).
+      - `unsure`: cards with `z < 1` and `z_typ >= 1` (close only because of a wide uncertainty range).
+      - `first_unsure`: True when the first card's SE exceeds `typical_se_pp` and at least one `unsure`
+        card would already have `z >= 1` if only the first card's SE were capped at `typical_se_pp`.
+      - Without `typical_se_pp` (a plain list or legacy dict), every close call stays in `firm` as before.
+    """
+    if isinstance(ranked, dict):
+        if "sort" in ranked and ranked.get("sort") != SORT_DEFAULT:
+            return {"firm": [], "unsure": [], "first_unsure": False}
+        cards = ranked.get("cards") or []
+        typical_se = _finite_float(ranked.get("typical_se_pp"))
+        if typical_se is not None and typical_se <= 0.0:
+            typical_se = None
+    else:
+        cards = list(ranked or [])
+        typical_se = None
+
+    if len(cards) < 2:
+        return {"firm": [], "unsure": [], "first_unsure": False}
+    first = cards[0]
+    first_ss = _card_score_se(first)
+    if first_ss is None:
+        return {"firm": [], "unsure": [], "first_unsure": False}
+    if typical_se is None:
+        return {"firm": close_calls(ranked), "unsure": [], "first_unsure": False}
+
+    s0, se0 = first_ss
+    se0_cap = min(se0, typical_se)
+    firm_others: list[dict[str, Any]] = []
+    unsure_items: list[tuple[dict[str, Any], float, float]] = []
+    for c in cards[1:]:
+        ss = _card_score_se(c)
+        if ss is None:
+            continue
+        sc, sec = ss
+        diff = abs(s0 - sc)
+        if diff / math.hypot(se0, sec) < CLOSE_CALL_Z:
+            z_typ = diff / math.hypot(se0_cap, min(sec, typical_se))
+            if z_typ < CLOSE_CALL_Z:
+                firm_others.append(c)
+            else:
+                unsure_items.append((c, sc, sec))
+
+    firm = ([first] + firm_others) if firm_others else []
+    unsure = [c for c, _, _ in unsure_items]
+    first_unsure = bool(
+        unsure_items
+        and se0 > typical_se
+        and any(abs(s0 - sc) / math.hypot(se0_cap, sec) >= CLOSE_CALL_Z for _, sc, sec in unsure_items)
+    )
+    return {"firm": firm, "unsure": unsure, "first_unsure": first_unsure}
+
+
+def close_call_text(groups: dict[str, Any], cards: list[dict[str, Any]] | None = None) -> str:
+    """Plain-language close-call banner from `close_call_groups`, showing 1-decimal score ranges with real minus sign."""
+    if not isinstance(groups, dict):
+        return ""
+    firm = list(groups.get("firm") or [])
+    unsure = list(groups.get("unsure") or [])
+    first_unsure = bool(groups.get("first_unsure"))
+    if not firm and not unsure:
+        return ""
+
+    firm_msg = close_call_message(firm, cards) if firm else ""
+    if not unsure:
+        return firm_msg
+
+    if first_unsure:
+        first_card = cards[0] if cards else (firm[0] if firm else None)
+        fname = str(first_card.get("name") or "").strip() if isinstance(first_card, dict) else ""
+        frng = score_range_text(first_card, decimals=1) if first_card is not None else ""
+        if fname and frng:
+            head = f"The first card, {fname}, has too few games to judge (score {frng}): the next cards may be as good."
+        elif fname:
+            head = f"The first card, {fname}, has too few games to judge: the next cards may be as good."
+        else:
+            head = "The first card has too few games to judge: the next cards may be as good."
+        return f"{head} {firm_msg}" if firm_msg else head
+
+    shown = unsure[:CLOSE_CALL_UNSURE_MAX]
+    entries: list[str] = []
+    for c in shown:
+        nm = str(c.get("name") or "?").strip() or "?"
+        rng = score_range_text(c, decimals=1)
+        entries.append(f"{nm} (score {rng})" if rng else nm)
+    extra = len(unsure) - len(shown)
+    body = "; ".join(entries)                 # card names may hold commas ("Gul Dukat, Colonial Prefect")
+    if extra > 0:
+        body += f"; and {extra} more"
+    uns_msg = f"Too few games to judge: {body}."
+    return f"{firm_msg} {uns_msg}" if firm_msg else uns_msg
+
+
+def comeback_eligible(
+    pack_size: int | None,
+    pick_number: int | None,
+    *,
+    event_name: str = "",
+    kind: str = "",
+) -> bool:
+    """True when 17Lands 14-card 8-seat comeback numbers apply (picks 1..6 of a 14-card pack, human 1-pick draft)."""
+    if pack_size is None or pick_number is None:
+        return False
+    if isinstance(pack_size, bool) or isinstance(pick_number, bool):
+        return False
+    try:
+        ps = int(pack_size)
+        pk = int(pick_number)
+    except (TypeError, ValueError):
+        return False
+    if pk < 1 or pk > COMEBACK_MAX_PICK:
+        return False
+    if ps + pk - 1 != COMEBACK_PACK_START:
+        return False
+    if str(kind or "").strip().lower() == "bot":
+        return False
+    ev_compact = re.sub(r"[^a-z0-9]+", "", str(event_name or "").strip().lower())
+    if any(tag in ev_compact for tag in ("quick", "botdraft", "picktwo", "pick2")):
+        return False
+    return True
+
+
+def comeback_prob(
+    card_comeback: list[float | None] | tuple[float | None, ...] | None,
+    pack_size: int | None,
+    pick_number: int | None,
+    *,
+    event_name: str = "",
+    kind: str = "",
+) -> float | None:
+    """Return the comeback share (0..1) for `card_comeback` at `(pack_size, pick_number)`, or None when unavailable."""
+    if not comeback_eligible(pack_size, pick_number, event_name=event_name, kind=kind):
+        return None
+    if not isinstance(card_comeback, (list, tuple)):
+        return None
+    idx = int(pick_number) - 1
+    if idx < 0 or idx >= len(card_comeback):
+        return None
+    p = _finite_float(card_comeback[idx])
+    if p is None or p < 0.0:
+        return None
+    return min(1.0, p)
+
+
+def _pct_word(prob: float) -> str:
+    pct = 100.0 * min(1.0, max(0.0, float(prob)))
+    if pct < 1.0:
+        return "under 1%"
+    if pct > 99.0:
+        return "over 99%"
+    return f"{int(round(pct))}%"
+
+
+def format_comeback(prob: float | None) -> tuple[str, str]:
+    """Format a comeback share `(0..1)` as `(tile_line, hover_text)`, or `("", "")` when None."""
+    p = _finite_float(prob)
+    if p is None or p < 0.0:
+        return "", ""
+    val_s = _pct_word(p)
+    return (
+        f"Comes back: {val_s}",
+        f"In 17Lands drafts, {val_s} of the packs with this card at this pick still had it when they came back, 8 picks later.",
+    )
+
+
+TWO_COLOR_PAIRS: tuple[str, ...] = tuple(a + b for i, a in enumerate(COLORS) for b in COLORS[i + 1 :])
+LANE_WEIGHTS: dict[int, tuple[float, float]] = {
+    2: (0.45, 0.14),
+    3: (0.40, 0.10),
+}
+LANE_MIN_PAIRS = 4
+LANE_OLD_MIN = 0.005
+LANE_OLD_MAX = 0.995
+LANE_LABEL_THRESHOLD = 0.4
+
+
+def _norm_nonland_colors(info: Any) -> str:
+    """Return canonical WUBRG color string for a nonland card, or `""` for lands/colorless/unknown."""
+    if isinstance(info, dict):
+        if bool(info.get("is_land")):
+            return ""
+        raw = str(info.get("colors") or "")
+    elif isinstance(info, tuple) and len(info) == 2 and isinstance(info[1], bool):
+        if info[1]:
+            return ""
+        raw = str(info[0] or "")
+    elif isinstance(info, str):
+        raw = info
+    else:
+        return ""
+    up = raw.upper()
+    return "".join(c for c in COLORS if c in up)
+
+
+def _norm_card_key(item: Any) -> Any:
+    if isinstance(item, str):
+        return item.strip().casefold()
+    return item
+
+
+def _build_lower_lookup(mapping: dict[Any, Any] | None) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if not isinstance(mapping, dict):
+        return out
+    for k, v in mapping.items():
+        if isinstance(k, str):
+            ks = k.strip().casefold()
+            if ks:
+                out.setdefault(ks, v)
+                if " // " in ks:
+                    out.setdefault(ks.split(" // ", 1)[0].strip(), v)
+    return out
+
+
+def _lookup_card_entry(mapping: dict[Any, Any] | None, lower_map: dict[str, Any], item: Any) -> Any:
+    if not isinstance(mapping, dict):
+        return None
+    if item in mapping:
+        return mapping[item]
+    if isinstance(item, str):
+        ks = item.strip().casefold()
+        if ks in lower_map:
+            return lower_map[ks]
+        if " // " in ks:
+            front = ks.split(" // ", 1)[0].strip()
+            if front in lower_map:
+                return lower_map[front]
+    return None
+
+
+def _logit(p: float) -> float:
+    pc = min(LANE_OLD_MAX, max(LANE_OLD_MIN, float(p)))
+    return math.log(pc / (1.0 - pc))
+
+
+def _sigmoid(x: float) -> float:
+    if x >= 0.0:
+        e = math.exp(-x)
+        return 1.0 / (1.0 + e)
+    e = math.exp(x)
+    return e / (1.0 + e)
+
+
+def open_lanes(
+    history: list[dict[str, Any]] | None,
+    comeback: dict[Any, list[float | None] | tuple[float | None, ...]] | None,
+    colors: dict[Any, Any] | None,
+    *,
+    pack_number: int | None = None,
+) -> dict[str, float]:
+    """Compute the two-color open-lane signal `lane[pair]` for pack 2 or 3 from earlier-pack returns.
+
+    Formula (fixed weights, information only):
+      For every pick `k = 0..5` of earlier packs seen at `k` and again at `k + 8`:
+        for each card seen once in the pack at `k`, not picked by you, with known `comeback[card][k]`:
+          `rest = (1 if still there at k + 8 else 0) - comeback[card][k]`
+        accumulate `gold[pair]` (nonland 2-color cards) and `mono[color]` (nonland 1-color cards).
+      If fewer than 4 of the 6 return pairs of `pack_number - 1` are known, returns `{}`.
+      Otherwise returns `{pair: a * gold[pair] + b * (mono[c1] + mono[c2])}` summed over all earlier
+      packs with `(a, b) = (0.45, 0.14)` in pack 2 and `(0.40, 0.10)` in pack 3.
+    """
+    if not history or not isinstance(comeback, dict) or not isinstance(colors, dict):
+        return {}
+
+    raw_recs = [r for r in history if isinstance(r, dict)]
+    if not raw_recs:
+        return {}
+
+    zero_based = any(
+        (r.get("pack") == 0 or r.get("pick") == 0)
+        for r in raw_recs
+        if r.get("pack") is not None and r.get("pick") is not None
+    )
+    by_slot: dict[tuple[int, int], dict[str, Any]] = {}
+    packs_seen: set[int] = set()
+    for r in raw_recs:
+        rp = r.get("pack")
+        rk = r.get("pick")
+        if rp is None or rk is None or isinstance(rp, bool) or isinstance(rk, bool):
+            continue
+        try:
+            p = int(rp) + (1 if zero_based else 0)
+            k = int(rk) + (1 if zero_based else 0)
+        except (TypeError, ValueError):
+            continue
+        if p >= 1 and k >= 1:
+            by_slot[(p, k)] = r
+            packs_seen.add(p)
+
+    if not by_slot:
+        return {}
+
+    if pack_number is None:
+        max_p = max(packs_seen)
+        max_k_in_max_p = max(k for p, k in by_slot if p == max_p)
+        target_pack = max_p + 1 if max_k_in_max_p >= POD_SIZE + 1 else max_p
+    else:
+        if isinstance(pack_number, bool):
+            return {}
+        try:
+            target_pack = int(pack_number)
+        except (TypeError, ValueError):
+            return {}
+
+    weights = LANE_WEIGHTS.get(target_pack)
+    if weights is None:
+        return {}
+    a_w, b_w = weights
+
+    cb_lower = _build_lower_lookup(comeback)
+    col_lower = _build_lower_lookup(colors)
+
+    gold: dict[str, float] = {pair: 0.0 for pair in TWO_COLOR_PAIRS}
+    mono: dict[str, float] = {c: 0.0 for c in COLORS}
+    known_pairs_by_pack: dict[int, int] = {}
+
+    for p in range(1, target_pack):
+        n_pairs = 0
+        for k0 in range(COMEBACK_MAX_PICK):  # 0..5 -> 1-based picks 1..6 paired with 9..14
+            r0 = by_slot.get((p, k0 + 1))
+            r8 = by_slot.get((p, k0 + 1 + POD_SIZE))
+            if r0 is None or r8 is None:
+                continue
+            pack0 = list(r0.get("pack_cards") or [])
+            pack8 = list(r8.get("pack_cards") or [])
+            if not pack0 or not pack8 or len(pack8) >= len(pack0):
+                continue
+
+            taken_raw = list(r0.get("picked_all") or [])
+            if not taken_raw and r0.get("picked") not in (None, ""):
+                taken_raw = [r0["picked"]]
+            if len(taken_raw) != 1:
+                continue
+
+            norm0 = [_norm_card_key(x) for x in pack0]
+            norm8 = [_norm_card_key(x) for x in pack8]
+            norm_taken = [_norm_card_key(x) for x in taken_raw]
+            counts0 = Counter(norm0)
+            counts_taken = Counter(norm_taken)
+            if Counter(norm8) - (counts0 - counts_taken):
+                continue
+
+            n_pairs += 1
+            taken_set = set(norm_taken)
+            returned_set = set(norm8)
+
+            for raw_item, nk in zip(pack0, norm0):
+                if counts0[nk] != 1 or nk in taken_set:
+                    continue
+                col = _norm_nonland_colors(_lookup_card_entry(colors, col_lower, raw_item))
+                if len(col) not in (1, 2):
+                    continue
+                cb_list = _lookup_card_entry(comeback, cb_lower, raw_item)
+                if not isinstance(cb_list, (list, tuple)) or k0 >= len(cb_list):
+                    continue
+                cb_k = _finite_float(cb_list[k0])
+                if cb_k is None or cb_k < 0.0 or cb_k > 1.0:
+                    continue
+                rest = (1.0 if nk in returned_set else 0.0) - cb_k
+                if len(col) == 2:
+                    gold[col] += rest
+                else:
+                    mono[col] += rest
+        known_pairs_by_pack[p] = n_pairs
+
+    if known_pairs_by_pack.get(target_pack - 1, 0) < LANE_MIN_PAIRS:
+        return {}
+
+    return {
+        pair: a_w * gold[pair] + b_w * (mono[pair[0]] + mono[pair[1]])
+        for pair in TWO_COLOR_PAIRS
+    }
+
+
+def comeback_with_lane(
+    card_comeback: list[float | None] | tuple[float | None, ...] | None,
+    pack_size: int | None,
+    pick_number: int | None,
+    *,
+    pack_number: int | None = None,
+    colors: Any = "",
+    is_land: bool = False,
+    lanes: dict[str, float] | None = None,
+    event_name: str = "",
+    kind: str = "",
+) -> tuple[float | None, float | None, float | None, str]:
+    """Return `(shown_prob, old_prob, lane, pair)` applying open-lane adjustment to 2-color nonlands in packs 2 and 3.
+
+    - All ineligible packs/picks return `(None, None, None, "")`.
+    - Pack 1, lands, colorless, 1-color, 3+-color cards, or missing `lanes` return `(old_prob, old_prob, None, "")`.
+    """
+    old = comeback_prob(card_comeback, pack_size, pick_number, event_name=event_name, kind=kind)
+    if old is None:
+        return None, None, None, ""
+    if pack_number not in LANE_WEIGHTS or is_land or not isinstance(lanes, dict) or not lanes:
+        return old, old, None, ""
+    pair = _norm_nonland_colors(colors)
+    if len(pair) != 2:
+        return old, old, None, ""
+    lane_val = _finite_float(lanes.get(pair))
+    if lane_val is None:
+        return old, old, None, ""
+    new_prob = _sigmoid(_logit(old) + lane_val)
+    return new_prob, old, lane_val, pair
+
+
+def format_comeback_with_lane(
+    prob: float | None,
+    old_prob: float | None = None,
+    lane: float | None = None,
+    pair: str = "",
+) -> tuple[str, str, str]:
+    """Format `(prob, old_prob, lane, pair)` as `(base_line, lane_tag, hover_text)`.
+
+    - `base_line`: `"Comes back: 62%"` (or `""` when unavailable).
+    - `lane_tag`: `"WU open"` when `lane >= 0.4`, `"WU taken"` when `lane <= -0.4`, else `""`.
+    - `hover_text`: plain-language explanation noting `"Usually XX%."` and `"probably"` when a lane is open or taken.
+    """
+    p = _finite_float(prob)
+    if p is None or p < 0.0:
+        return "", "", ""
+    new_s = _pct_word(p)
+    base_line = f"Comes back: {new_s}"
+    lv = _finite_float(lane)
+    old_v = _finite_float(old_prob)
+    norm_pair = _norm_nonland_colors(pair) if pair else ""
+    if lv is None or old_v is None or len(norm_pair) != 2:
+        return (
+            base_line,
+            "",
+            f"In 17Lands drafts, {new_s} of the packs with this card at this pick still had it when they came back, 8 picks later.",
+        )
+
+    old_s = _pct_word(old_v)
+    c1 = COLOR_NAMES[norm_pair[0]]
+    c2 = COLOR_NAMES[norm_pair[1]].lower()
+    if lv >= LANE_LABEL_THRESHOLD:
+        return (
+            base_line,
+            f"{norm_pair} open",
+            f"Usually {old_s}. {c1} and {c2} cards came back more often than usual in this draft, "
+            f"so probably fewer drafters near you play them.",
+        )
+    if lv <= -LANE_LABEL_THRESHOLD:
+        return (
+            base_line,
+            f"{norm_pair} taken",
+            f"Usually {old_s}. {c1} and {c2} cards came back less often than usual in this draft, "
+            f"so probably more drafters near you play them.",
+        )
+    if new_s != old_s:
+        return (
+            base_line,
+            "",
+            f"Usually {old_s} in 17Lands drafts (8 picks later); adjusted to {new_s} from how often "
+            f"{c1.lower()} and {c2} cards came back earlier in this draft.",
+        )
+    return (
+        base_line,
+        "",
+        f"In 17Lands drafts, {new_s} of the packs with this card at this pick still had it when they came back, 8 picks later.",
+    )
 
 
 _LAND_SHIFT_CACHE: dict[tuple, float] = {}
@@ -2029,6 +2667,81 @@ def rank_pack(
     return res
 
 
+def _resolve_picked_in_pack(
+    sc: str,
+    card_rows: list[dict[str, Any]],
+    picked_item: Any,
+    picked_so_far: list[str | int],
+    aid_map: dict[int, str],
+    order: dict[str, Any],
+    has_pack: bool,
+    ranked_cards: list[dict[str, Any]],
+    pool_before: dict[str, Any],
+    used_indices: set[int] | None = None,
+) -> tuple[dict[str, Any] | None, int | None]:
+    """Resolve one picked item inside `ranked_cards` (handling basic lands and duplicate pack copies)."""
+    if picked_item is None:
+        return None, None
+    single = rank_pack_from_rows(
+        sc,
+        card_rows,
+        [picked_item],
+        picked_so_far,
+        arena_ids=aid_map,
+        **order,
+    )
+    p_single = (single.get("cards") or [None])[0]
+    if p_single is None and single.get("only_basics_left"):
+        # Player drafted a basic land (e.g. last pick of a pack): preserve its name and color fit without ranking it in the pack
+        if isinstance(picked_item, int) and not isinstance(picked_item, bool):
+            bname = aid_map.get(picked_item, "")
+            if not bname:
+                for r in card_rows:
+                    if int(r["card_id"]) == picked_item:
+                        bname = str(r["name"])
+                        break
+            bname = bname or f"Arena #{picked_item}"
+        else:
+            bname = _clean_card_query(str(picked_item)) or str(picked_item)
+        basic_prod = next((v for k, v in config.BASICS.items() if k.casefold() == bname.casefold()), "")
+        bfit, bscore, bdetail = fit_in_pool(
+            {"name": bname, "is_land": True, "is_basic": True, "produces": basic_prod},
+            pool_before,
+        )
+        return (
+            {
+                "name": bname,
+                "value_pp": None,
+                "color_fit": bfit,
+                "fit_score": bscore,
+                "color_fit_detail": bdetail,
+                "low_data": False,
+            },
+            None,
+        )
+    if has_pack and p_single is not None:
+        # Match the picked card in ranked_cards (by card_id if known, else by name) to read its pack rank
+        p_cid = p_single.get("card_id")
+        p_name = p_single.get("name")
+        matched = None
+        matched_idx = None
+        for idx, c in enumerate(ranked_cards):
+            if used_indices is not None and idx in used_indices:
+                continue
+            if p_cid is not None and c.get("card_id") == p_cid:
+                matched, matched_idx = c, idx
+                break
+            if p_cid is None and c.get("name") == p_name:
+                matched, matched_idx = c, idx
+                break
+        if matched_idx is not None and used_indices is not None:
+            used_indices.add(matched_idx)
+        picked_card_info = matched if matched is not None else p_single
+        picked_rank = int(matched["rank"]) if (matched is not None and matched.get("known")) else None
+        return picked_card_info, picked_rank
+    return p_single, None
+
+
 def pick_review_from_rows(
     set_code: str,
     fmt: str,
@@ -2040,11 +2753,15 @@ def pick_review_from_rows(
     land_shift_pp: float = 0.0,
     floor_pp: float = 0.0,
     help_pp: dict[int, float] | None = None,
+    include_pack: bool = False,
 ) -> list[dict[str, Any]]:
     """Pure, testable pick-by-pick review against Live pick's default order, given the picks made before each pick.
 
     `best_card` is the card that order puts first, `rank_in_pack` the picked card's place in it and `value_diff_pp` the gap between
     their scores (value + mana/curve help + land adjustment minus color penalty). `picked_value_pp` and `best_value_pp` are plain values.
+
+    For Pick Two entries (`picked_all` with 2+ items, or `pick_2` set), both picks belong to one row, are compared against the two best
+    cards in the pack, and both count as picked for the next row. One-pick entries produce byte-for-byte identical output.
     """
     order = dict(fmt=fmt, sort=SORT_DEFAULT, provisional=provisional, land_shift_pp=land_shift_pp, floor_pp=floor_pp, help_pp=help_pp)
     sc = set_code.upper()
@@ -2060,8 +2777,22 @@ def pick_review_from_rows(
         picked_item = entry.get("picked")
         has_pack = len(pack_cards) > 0
 
+        raw_all = entry.get("picked_all")
+        if isinstance(raw_all, (list, tuple)) and len(raw_all) >= 2:
+            pick_two_items = [x for x in raw_all if x is not None and x != ""]
+        elif entry.get("pick_2") not in (None, ""):
+            pick_two_items = [x for x in (picked_item, entry.get("pick_2")) if x is not None and x != ""]
+        else:
+            pick_two_items = []
+        is_pick_two = len(pick_two_items) >= 2
+
         # Evaluate the pack via rank_pack_from_rows using only picks made BEFORE this pick
-        eval_items: list[str | int] = list(pack_cards) if has_pack else ([picked_item] if picked_item is not None else [])
+        if has_pack:
+            eval_items: list[str | int] = list(pack_cards)
+        elif is_pick_two:
+            eval_items = list(pick_two_items)
+        else:
+            eval_items = [picked_item] if picked_item is not None else []
         ranked_pack = (
             rank_pack_from_rows(
                 sc,
@@ -2080,89 +2811,35 @@ def pick_review_from_rows(
         ranked_cards = ranked_pack.get("cards") or []
         pool_before = ranked_pack.get("pool_summary") or {}
 
-        best_card: str | None = None
-        best_val: float | None = None
-        best_score: float | None = None
-        if has_pack:
-            for c in ranked_cards:
-                if c.get("known") and c.get("value_pp") is not None:
-                    best_card = str(c["name"])
-                    best_val = float(c["value_pp"])
-                    best_score = float(c["rank_value_pp"])
-                    break
-
-        picked_card_info: dict[str, Any] | None = None
-        if picked_item is not None:
-            # Resolve picked_item's canonical name or card_id to match it inside ranked_cards
-            single = rank_pack_from_rows(
-                sc,
-                card_rows,
-                [picked_item],
-                picked_so_far,
-                arena_ids=aid_map,
-                **order,
-            )
-            p_single = (single.get("cards") or [None])[0]
-            if p_single is None and single.get("only_basics_left"):
-                # Player drafted a basic land (e.g. last pick of a pack): preserve its name and color fit without ranking it in the pack
-                if isinstance(picked_item, int) and not isinstance(picked_item, bool):
-                    bname = aid_map.get(picked_item, "")
-                    if not bname:
-                        for r in card_rows:
-                            if int(r["card_id"]) == picked_item:
-                                bname = str(r["name"])
-                                break
-                    bname = bname or f"Arena #{picked_item}"
-                else:
-                    bname = _clean_card_query(str(picked_item)) or str(picked_item)
-                basic_prod = next((v for k, v in config.BASICS.items() if k.casefold() == bname.casefold()), "")
-                bfit, bscore, bdetail = fit_in_pool(
-                    {"name": bname, "is_land": True, "is_basic": True, "produces": basic_prod},
-                    pool_before,
-                )
-                picked_card_info = {
-                    "name": bname,
-                    "value_pp": None,
-                    "color_fit": bfit,
-                    "fit_score": bscore,
-                    "color_fit_detail": bdetail,
-                    "low_data": False,
-                }
-                picked_rank = None
-            elif has_pack and p_single is not None:
-                # Match the picked card in ranked_cards (by card_id if known, else by name) to read its pack rank
-                p_cid = p_single.get("card_id")
-                p_name = p_single.get("name")
-                matched = None
+        if not is_pick_two:
+            best_card: str | None = None
+            best_val: float | None = None
+            best_score: float | None = None
+            if has_pack:
                 for c in ranked_cards:
-                    if p_cid is not None and c.get("card_id") == p_cid:
-                        matched = c
+                    if c.get("known") and c.get("value_pp") is not None:
+                        best_card = str(c["name"])
+                        best_val = float(c["value_pp"])
+                        best_score = float(c["rank_value_pp"])
                         break
-                    if p_cid is None and c.get("name") == p_name:
-                        matched = c
-                        break
-                picked_card_info = matched if matched is not None else p_single
-                picked_rank = int(matched["rank"]) if (matched is not None and matched.get("known")) else None
-            else:
-                picked_card_info = p_single
-                picked_rank = None
-        else:
-            picked_rank = None
 
-        picked_name = str(picked_card_info["name"]) if picked_card_info is not None else None
-        picked_val = (
-            float(picked_card_info["value_pp"])
-            if (picked_card_info is not None and picked_card_info.get("value_pp") is not None)
-            else None
-        )
-        value_diff = (
-            round(float(picked_card_info["rank_value_pp"]) - best_score, 2)
-            if (picked_val is not None and best_score is not None)
-            else None
-        )
+            picked_card_info, picked_rank = _resolve_picked_in_pack(
+                sc, card_rows, picked_item, picked_so_far, aid_map, order, has_pack, ranked_cards, pool_before,
+            )
 
-        out.append(
-            {
+            picked_name = str(picked_card_info["name"]) if picked_card_info is not None else None
+            picked_val = (
+                float(picked_card_info["value_pp"])
+                if (picked_card_info is not None and picked_card_info.get("value_pp") is not None)
+                else None
+            )
+            value_diff = (
+                round(float(picked_card_info["rank_value_pp"]) - best_score, 2)
+                if (picked_val is not None and best_score is not None)
+                else None
+            )
+
+            row_out: dict[str, Any] = {
                 "pack": pnum,
                 "pick": knum,
                 "time": ts,
@@ -2181,10 +2858,89 @@ def pick_review_from_rows(
                 "provisional": bool(provisional),
                 "note": PICK_REVIEW_NOTE,
             }
-        )
+            if include_pack:
+                row_out["pack_ranked"] = ranked_cards
+            out.append(row_out)
 
-        if picked_item is not None:
-            picked_so_far.append(picked_item)
+            if picked_item is not None:
+                picked_so_far.append(picked_item)
+            continue
+
+        # Pick Two: compare both picks of the pack against the two best cards in the pack
+        top_best = [c for c in ranked_cards if c.get("known") and c.get("value_pp") is not None][:2] if has_pack else []
+        best_cards = [str(c["name"]) for c in top_best]
+        best_vals = [float(c["value_pp"]) for c in top_best]
+        best_scores = [float(c["rank_value_pp"]) for c in top_best]
+
+        used_indices: set[int] = set()
+        infos: list[dict[str, Any] | None] = []
+        ranks: list[int | None] = []
+        for p_item in pick_two_items:
+            inf, rk = _resolve_picked_in_pack(
+                sc, card_rows, p_item, picked_so_far, aid_map, order, has_pack, ranked_cards, pool_before, used_indices,
+            )
+            infos.append(inf)
+            ranks.append(rk)
+
+        picked_names = [str(inf["name"]) if inf is not None else None for inf in infos]
+        picked_vals = [
+            float(inf["value_pp"]) if (inf is not None and inf.get("value_pp") is not None) else None
+            for inf in infos
+        ]
+        picked_scores = [
+            float(inf["rank_value_pp"])
+            if (inf is not None and inf.get("value_pp") is not None and inf.get("rank_value_pp") is not None)
+            else None
+            for inf in infos
+        ]
+
+        if len(best_scores) >= 2 and len(picked_scores) >= 2 and picked_scores[0] is not None and picked_scores[1] is not None:
+            value_diff = round((picked_scores[0] + picked_scores[1]) - (best_scores[0] + best_scores[1]), 2)
+        elif len(best_scores) == 1 and any(s is not None for s in picked_scores):
+            value_diff = round(max(s for s in picked_scores if s is not None) - best_scores[0], 2)
+        else:
+            value_diff = None
+
+        fits = [str(inf["color_fit"]) for inf in infos if inf is not None and inf.get("color_fit")]
+        fit_text = fits[0] if (fits and len(set(fits)) == 1) else (" / ".join(fits) if fits else None)
+        fit_details = [
+            f"{nm}: {inf['color_fit_detail']}"
+            for nm, inf in zip(picked_names, infos)
+            if nm and inf is not None and inf.get("color_fit_detail")
+        ]
+
+        row_out = {
+            "pack": pnum,
+            "pick": knum,
+            "time": ts,
+            "picked": pick_two_items[0],
+            "picked_all": list(pick_two_items),
+            "pick_two": True,
+            "picked_name": " + ".join(n for n in picked_names if n) or None,
+            "picked_names": picked_names,
+            "picked_value_pp": picked_vals[0] if picked_vals else None,
+            "picked_values_pp": picked_vals,
+            "best_card": " + ".join(best_cards) if best_cards else None,
+            "best_cards": best_cards,
+            "best_value_pp": best_vals[0] if best_vals else None,
+            "best_values_pp": best_vals,
+            "value_diff_pp": value_diff,
+            "rank_in_pack": ranks[0] if ranks else None,
+            "ranks_in_pack": ranks,
+            "pack_size": len(pack_cards),
+            "color_fit": fit_text,
+            "color_fit_detail": "; ".join(fit_details),
+            "top_colors_before": list(pool_before.get("top_colors") or []),
+            "low_data": any(bool(inf.get("low_data")) for inf in infos if inf is not None),
+            "provisional": bool(provisional),
+            "note": PICK_REVIEW_NOTE,
+        }
+        if include_pack:
+            row_out["pack_ranked"] = ranked_cards
+        out.append(row_out)
+
+        for p_item in pick_two_items:
+            picked_so_far.append(p_item)
 
     return out
 
@@ -2213,7 +2969,10 @@ def _known_ids(rows: list[dict[str, Any]], arena_ids: dict[int, str], picks: lis
 
     out: dict[Any, bool] = {}
     for e in picks:
-        for item in list(e.get("pack_cards") or []) + ([e["picked"]] if e.get("picked") is not None else []):
+        extra = list(e.get("picked_all") or [])
+        if e.get("pick_2") not in (None, ""):
+            extra.append(e["pick_2"])
+        for item in list(e.get("pack_cards") or []) + ([e["picked"]] if e.get("picked") is not None else []) + extra:
             if item in out:
                 continue
             r = row_of(item)
@@ -2222,16 +2981,14 @@ def _known_ids(rows: list[dict[str, Any]], arena_ids: dict[int, str], picks: lis
     return out
 
 
-def pick_review(set_code: str, fmt: str, picks: list[dict[str, Any]], names: dict[int, str] | None = None) -> list[dict[str, Any]]:
-    """Review a draft's pick history (`picks` from `draft_picks`) for Bo1 or Bo3 against Live pick's default order.
-
-    `fmt` may be "dbo1" / "dbo3": the draft model's values when the set's model has that format, else the Sealed twin's (bo1 / bo3);
-    every row says which in `values_from` ("Draft Bo1", "Sealed Bo1 (no draft model)").  `names` ({grpId: name}) is merged into the
-    Arena id -> name map (the journal knows names the id cache does not).  Each row also has `n_known` / `n_unknown`: the cards of its
-    pack with / without a model value.  The model and the known-card lookup are built once per call.
-
-    Reads `model/cards.parquet` and `model/meta.json` read-only. Keeps the honesty note (`PICK_REVIEW_NOTE`).
-    """
+def _pick_review_impl(
+    set_code: str,
+    fmt: str,
+    picks: list[dict[str, Any]],
+    names: dict[int, str] | None = None,
+    *,
+    include_pack: bool = False,
+) -> list[dict[str, Any]]:
     if fmt not in ("bo1", "bo3", "dbo1", "dbo3"):
         raise ValueError(f"format must be 'bo1', 'bo3', 'dbo1' or 'dbo3', got {fmt!r}")
     used = fmt
@@ -2252,7 +3009,8 @@ def pick_review(set_code: str, fmt: str, picks: list[dict[str, Any]], names: dic
     floor = land_rank_shift_pp(sc, used)
     help_map = None if is_prov else deck_help.read_cached(sc, used)
     out = pick_review_from_rows(sc, used, picks, rows, provisional=is_prov, arena_ids=aid,
-                                land_shift_pp=LAND_SHIFT_SCALE * floor, floor_pp=floor, help_pp=help_map)
+                                land_shift_pp=LAND_SHIFT_SCALE * floor, floor_pp=floor, help_pp=help_map,
+                                include_pack=include_pack)
     for row, e in zip(out, picks):
         pack = list(e.get("pack_cards") or [])
         row["n_known"] = sum(1 for c in pack if known.get(c))
@@ -2260,3 +3018,23 @@ def pick_review(set_code: str, fmt: str, picks: list[dict[str, Any]], names: dic
         row["values_from"] = from_label
         row["values_fmt"] = used
     return out
+
+
+def pick_review(set_code: str, fmt: str, picks: list[dict[str, Any]], names: dict[int, str] | None = None) -> list[dict[str, Any]]:
+    """Review a draft's pick history (`picks` from `draft_picks`) for Bo1 or Bo3 against Live pick's default order.
+
+    `fmt` may be "dbo1" / "dbo3": the draft model's values when the set's model has that format, else the Sealed twin's (bo1 / bo3);
+    every row says which in `values_from` ("Draft Bo1", "Sealed Bo1 (no draft model)").  `names` ({grpId: name}) is merged into the
+    Arena id -> name map (the journal knows names the id cache does not).  Each row also has `n_known` / `n_unknown`: the cards of its
+    pack with / without a model value.  The model and the known-card lookup are built once per call.
+
+    Reads `model/cards.parquet` and `model/meta.json` read-only. Keeps the honesty note (`PICK_REVIEW_NOTE`).
+    """
+    return _pick_review_impl(set_code, fmt, picks, names, include_pack=False)
+
+
+def pick_review_with_packs(
+    set_code: str, fmt: str, picks: list[dict[str, Any]], names: dict[int, str] | None = None
+) -> list[dict[str, Any]]:
+    """Same as `pick_review`, also attaching each pick's ranked pack (`pack_ranked`) for Deck Search's 'Show draft' view."""
+    return _pick_review_impl(set_code, fmt, picks, names, include_pack=True)

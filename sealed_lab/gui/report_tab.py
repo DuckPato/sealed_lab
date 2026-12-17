@@ -9,6 +9,7 @@ figure and flashes it; a list on the left jumps to a section and shows the one i
 from __future__ import annotations
 
 import logging
+import math
 import traceback
 from html import escape
 from itertools import combinations
@@ -177,6 +178,51 @@ class EffectBar(QWidget):
         p.drawLine(int(a), h // 2, int(b), h // 2)
         p.drawLine(int(a), h // 2 - 3, int(a), h // 2 + 3)
         p.drawLine(int(b), h // 2 - 3, int(b), h // 2 + 3)
+
+
+class WinRateBar(QWidget):
+    """Horizontal win-rate bar across `[lo_pct, hi_pct]` with a vertical average marker (follows Day/Night dynamically)."""
+
+    def __init__(self, wr_pct: float, avg_pct: float | None, lo_pct: float, hi_pct: float, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.wr_pct = float(wr_pct)
+        self.avg_pct = None if avg_pct is None else float(avg_pct)
+        self.lo_pct = float(lo_pct)
+        self.hi_pct = max(self.lo_pct + 1.0, float(hi_pct))
+        self.setMinimumWidth(110)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(max(18, round(self.fontMetrics().height() * 1.1)))
+
+    def sizeHint(self) -> QSize:
+        return QSize(220, self.height())
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        pad = 3.0
+        usable = max(1.0, w - 2.0 * pad)
+        span = self.hi_pct - self.lo_pct
+        bh = max(6, h - 8)
+        top = (h - bh) // 2
+        pal = self.palette()
+
+        track = QColor(pal.color(QPalette.ColorRole.Mid))
+        track.setAlpha(60)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(track))
+        p.drawRoundedRect(int(pad), top, int(usable), bh, 2, 2)
+
+        frac = max(0.0, min(1.0, (self.wr_pct - self.lo_pct) / span))
+        fill = QColor(semantic()["accent"])
+        fill.setAlpha(215)
+        p.setBrush(QBrush(fill))
+        p.drawRoundedRect(int(pad), top, max(3, int(round(usable * frac))), bh, 2, 2)
+
+        if self.avg_pct is not None and self.lo_pct <= self.avg_pct <= self.hi_pct:
+            ax = pad + usable * ((self.avg_pct - self.lo_pct) / span)
+            p.setPen(QPen(pal.color(QPalette.ColorRole.WindowText), 1))
+            p.drawLine(int(round(ax)), 1, int(round(ax)), h - 2)
 
 
 class CardLink(ElidedLabel):
@@ -362,6 +408,7 @@ class ReportTab(QWidget):
         self.mulligans: dict[tuple[str, str], dict] = {}        # (set, format) -> descriptive opening-hand keep/mulligan summary
         self._mode = "sealed"                                    # the window's Sealed | Draft switch (set_mode)
         self.draft_sleepers: dict[str, dict] = {}               # set -> descriptive Draft value-vs-pick-position summary
+        self.pool_luck_data: dict[tuple[str, str], dict] = {}   # (set, format) -> descriptive Pool luck by fifth
         self.splash_econ: dict[tuple[str, str], dict] = {}      # (set, format) -> observed splash economics by fixer count
         self.arch_wins: dict[tuple[str, str], dict] = {}        # (set, format) -> descriptive "How each archetype wins" summary
         self.commitments: dict[str, dict] = {}                  # set -> observed PremierDraft color commitment curve
@@ -581,6 +628,8 @@ class ReportTab(QWidget):
                 for k in [k for k in self.mulligans if k[0] == code]:
                     del self.mulligans[k]
                 self.draft_sleepers.pop(code, None)
+                for k in [k for k in self.pool_luck_data if k[0] == code]:
+                    del self.pool_luck_data[k]
                 for k in [k for k in self.splash_econ if k[0] == code]:
                     del self.splash_econ[k]
                 for k in [k for k in self.arch_wins if k[0] == code]:
@@ -877,6 +926,15 @@ class ReportTab(QWidget):
                     except Exception:  # noqa: BLE001 - descriptive draft section never fails the report
                         ds = dict(available=False, set_code=sc,
                                   reason=f"No PremierDraft pick file is available for {sc}.")
+            _step("Loading pool luck…", 0.81)
+            pl_d = None
+            plfn = getattr(self.api, "pool_luck", None)
+            if plfn is not None:
+                try:
+                    pl_d = plfn(sc, fm, refresh=refresh)
+                except Exception:  # noqa: BLE001 - descriptive pool luck section never fails the report
+                    pl_d = dict(available=False, set_code=sc, fmt=fm,
+                                reason=f"Pool luck data is not available for {sc}.")
             _step("Loading splash economics…", 0.84)
             spl_ec = None
             sfn = getattr(self.api, "splash_economics", None)
@@ -916,7 +974,7 @@ class ReportTab(QWidget):
                         drp = dict(available=False, set_code=sc,
                                    reason=f"No PremierDraft pick file is available for {sc}.")
             _check_cancel(cancel)
-            return dict(_report_bundle=True, _refreshed=bool(refresh), report=rep, mulligans=mull, draft_sleepers=ds, splash_econ=spl_ec, arch_wins=aw, color_commitment=cc, draft_ranks=drp)
+            return dict(_report_bundle=True, _refreshed=bool(refresh), report=rep, mulligans=mull, draft_sleepers=ds, pool_luck=pl_d, splash_econ=spl_ec, arch_wins=aw, color_commitment=cc, draft_ranks=drp)
 
         self.task.run(job, label=f"report {sc} {fm}")
 
@@ -976,6 +1034,7 @@ class ReportTab(QWidget):
             return
         mull = None
         ds = None
+        pl_d = None
         spl_ec = None
         aw = None
         cc = None
@@ -985,6 +1044,7 @@ class ReportTab(QWidget):
             refreshed = bool(rep.get("_refreshed"))
             mull = rep.get("mulligans")
             ds = rep.get("draft_sleepers")
+            pl_d = rep.get("pool_luck")
             spl_ec = rep.get("splash_econ")
             aw = rep.get("arch_wins")
             cc = rep.get("color_commitment")
@@ -999,6 +1059,10 @@ class ReportTab(QWidget):
             self.mulligans.pop(k, None)
         if ds is not None:
             self.draft_sleepers[rep["set_code"]] = ds
+        if pl_d is not None:
+            self.pool_luck_data[k] = pl_d
+        elif refreshed:
+            self.pool_luck_data.pop(k, None)
         if spl_ec is not None:
             self.splash_econ[k] = spl_ec
         elif refreshed:
@@ -1310,6 +1374,9 @@ class ReportTab(QWidget):
                 parts.append(aw_sec)
             if rep.get("shape", {}).get("rows"):
                 parts.append(self._shape(rep))
+            pl_sec = self._pool_luck(rep)                # out-of-fold pool strength vs win rate
+            if pl_sec is not None:
+                parts.append(pl_sec)
             spl_sec = self._splash_economics(rep)        # observed splash economics by fixer count
             if spl_sec is not None:
                 parts.append(spl_sec)
@@ -1752,6 +1819,140 @@ class ReportTab(QWidget):
         for t in gl.get("text", []):
             sec.sentence(t)
         sec.note(rep["notes"]["glance"])
+        return sec
+
+    # --- pool luck (out-of-fold pool strength vs win rate)
+    @staticmethod
+    def _pool_luck_headline(pl: dict) -> str:
+        tb = pl.get("pool_top_bottom")
+        if not tb or len(tb) < 2:
+            return "No clear difference between good and weak pools in these games."
+        est, se = float(tb[0]), float(tb[1])
+        lo = float(pl.get("pool_top_bottom_lo", est - 1.96 * se))
+        hi = float(pl.get("pool_top_bottom_hi", est + 1.96 * se))
+        if lo <= 0.0 <= hi:
+            return "No clear difference between good and weak pools in these games."
+        direction = "more" if lo > 0.0 else "less"
+        a_est = abs(est)
+        a_lo, a_hi = sorted((abs(lo), abs(hi)))
+        if a_lo >= 1.0 and round(a_lo) != round(a_hi):
+            es, ls, hs = f"{round(a_est):.0f}", f"{round(a_lo):.0f}", f"{round(a_hi):.0f}"
+            unit = "point" if round(a_est) == 1 else "points"
+        else:
+            es, ls, hs = f"{a_est:.1f}", f"{a_lo:.1f}", f"{a_hi:.1f}"
+            unit = "point" if es == "1.0" else "points"
+        return (
+            f"The best 20% of pools win about {es} {unit} {direction} than the worst 20%, "
+            f"with equally skilled players (likely between {ls} and {hs})."
+        )
+
+    @staticmethod
+    def _pool_luck_skill_line(pl: dict) -> str:
+        f100 = pl.get("fifths_100")
+        if not isinstance(f100, dict) or not f100.get("skill") or len(f100["skill"]) < 2:
+            return ""
+        s_est, s_se = float(f100["skill"][0]), float(f100["skill"][1])
+        s_lo = float(f100.get("skill_lo", s_est - 1.96 * s_se))
+        s_hi = float(f100.get("skill_hi", s_est + 1.96 * s_se))
+        if s_lo <= 0.0 <= s_hi:
+            return (
+                "For comparison: among players with 100 or more games, "
+                "there is no clear difference between the best 20% and weakest 20% of players."
+            )
+        direction = "more" if s_lo > 0.0 else "less"
+        a_est = abs(s_est)
+        val_s = f"{round(a_est):.0f}" if a_est >= 1.5 else f"{a_est:.1f}"
+        unit = "point" if val_s in ("1", "1.0") else "points"
+        return (
+            f"For comparison: among players with 100 or more games, "
+            f"the best 20% of players win about {val_s} {unit} {direction} than the weakest 20%."
+        )
+
+    def _pool_luck(self, rep: dict) -> QWidget | None:
+        """Information-only out-of-fold Sealed pool strength comparison."""
+        k = (rep["set_code"], rep["fmt"])
+        pl = self.pool_luck_data.get(k)
+        sec = Section("Pool luck", key="pool_luck", short="Pool luck")
+        if pl is None:             # filled by the report job; never computed on the GUI thread
+            if getattr(self.api, "pool_luck", None) is None:
+                return None
+            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return sec
+        if not pl.get("available"):
+            reason = str(pl.get("reason") or "Not enough Sealed events in this format to compare pools.")
+            sec.sentence(reason, bullet=False)
+            return sec
+
+        sec.sentence(self._pool_luck_headline(pl), bullet=False)
+
+        fifths = pl.get("fifths") or []
+        if fifths:
+            overall_wr = pl.get("wr_pct")
+            wrs = [float(r["wr_pct"]) for r in fifths if r.get("wr_pct") is not None]
+            if overall_wr is not None:
+                wrs.append(float(overall_wr))
+            if wrs:
+                lo_pct = max(0.0, math.floor((min(wrs) - 4.0) / 5.0) * 5.0)
+                hi_pct = min(100.0, math.ceil((max(wrs) + 4.0) / 5.0) * 5.0)
+                if hi_pct - lo_pct < 10.0:
+                    mid = 0.5 * (lo_pct + hi_pct)
+                    lo_pct, hi_pct = max(0.0, mid - 5.0), min(100.0, mid + 5.0)
+            else:
+                lo_pct, hi_pct = 40.0, 65.0
+
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(4)
+            grid.setColumnStretch(2, 2)
+            avg_tip = f" Overall average: {float(overall_wr):.1f}%." if overall_wr is not None else ""
+            self._grid_header(
+                grid,
+                [
+                    ("Pool strength", "Five equal groups of Sealed pools ordered from weakest to strongest"),
+                    ("Win rate", "Observed game win rate in this fifth of pools"),
+                    ("", f"Win rate bar ({lo_pct:.0f}% to {hi_pct:.0f}%); vertical mark shows overall average.{avg_tip}"),
+                    ("Games", "Sealed games played by pools in this fifth"),
+                ],
+                right=(1, 3),
+            )
+            for i, row in enumerate(fifths, start=1):
+                lbl = ElidedLabel(str(row.get("label") or f"Fifth {i}"), min_chars=8)
+                grid.addWidget(lbl, i, 0)
+                wr = row.get("wr_pct")
+                ng = int(row.get("n_games") or 0)
+                ne = int(row.get("n_events") or 0)
+                if wr is None:
+                    grid.addWidget(self._num_label("–"), i, 1)
+                    grid.addWidget(muted(QLabel("–")), i, 2)
+                else:
+                    wr_f = float(wr)
+                    grid.addWidget(self._num_label(f"{wr_f:.1f}%", bold=i in (1, len(fifths))), i, 1)
+                    bar = WinRateBar(wr_f, None if overall_wr is None else float(overall_wr), lo_pct, hi_pct)
+                    tip = f"{row.get('label', f'Fifth {i}')}: {wr_f:.1f}% win rate across {ng:,} games ({ne:,} events)."
+                    if overall_wr is not None:
+                        tip += f" Overall average: {float(overall_wr):.1f}%."
+                    bar.setToolTip(tip)
+                    grid.addWidget(bar, i, 2)
+                gm = muted(self._num_label(f"{ng:,}"))
+                gm.setFont(sized_font(self.font(), -1))
+                grid.addWidget(gm, i, 3)
+            sec.lay.addWidget(wrap_widget(grid))
+
+        skill_line = self._pool_luck_skill_line(pl)
+        if skill_line:
+            sec.sentence(skill_line, bullet=False)
+
+        sec.note(
+            str(
+                pl.get("note")
+                or (
+                    "A pool's strength is the value of its best 23 cards in its best three colors, "
+                    "measured on other players' games. A player's skill level includes these same games, "
+                    "so the skill number is probably a little too big."
+                )
+            )
+            + " The rows are plain win rates of each fifth; the first line compares players of equal skill, so its number is smaller."
+        )
         return sec
 
     def _splash_economics(self, rep: dict) -> QWidget | None:

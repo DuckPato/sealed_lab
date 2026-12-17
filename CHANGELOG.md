@@ -3,6 +3,29 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.16 (2026-12-17)
+
+- **Live pick shows how sure each score is** (information only; the order of the cards is unchanged):
+  - Every card shows its range under the picture, for example **Score +0.12 ±1.36**. A small ± means many games back the score; a
+    large ± means the app knows little about the card, so its place in the pack is a guess. The range covers the card's own value,
+    not the mana, curve and color adjustments.
+  - The close-call line now separates two cases: cards that really are too close to separate, and cards that are only "close"
+    because they have **too few games to judge**. Those are named with their range, for example "Too few games to judge: Dawn Bloom
+    (score −1.2 to +1.5)", and their score is shown in amber.
+  - Hover text says how many games a little-known card has ("Few games: about 690 Sealed card-games in Bo1, so its value is pulled
+    toward average") instead of only "low data". The ⚠ on Live pick's score line is gone (the range says more); other tabs keep it.
+- **Live pick: "Will it come back?"** (information only): at picks 1 to 6, each card shows how often it was still in the pack
+  8 picks later in 17Lands drafts (**Comes back: 65%**). In packs 2 and 3, two-color cards adjust that chance when their colors came
+  back more or less often than usual earlier in your draft, with **WU open** or **WU taken** when the sign is clear.
+- **Live pick: "Close call"**: when the first cards are too close to separate, one line above the pictures says so, and those
+  cards get a thin mark. Pick what your deck needs.
+- **Report: "Pool luck"** (Sealed): how much more the best 20% of pools win than the weakest 20%, with equally skilled players
+  (about 4 to 6 points in the newest sets), next to how much player skill matters. Shown when a format has at least 2,000 events.
+- **Deck Search: "Show draft"**: for a drafted deck whose 17Lands pick file is on your computer, see how that player drafted it,
+  pick by pick, with Live pick's choice beside theirs. Closing the window (also with Esc) never freezes the app.
+- Pick list: the **Wheel %** hint says plainly that it is for a card seen at a pack's first pick.
+- **Ready-made sets** (TRK FRA HOB MSH SOS): same 17Lands data as 0.2.15 (no new files), now with the come-back numbers and Pool luck.
+
 ## 0.2.15 (2026-12-15)
 
 The first release after 0.2.13; version 0.2.14 was never published, and its changes are included here.

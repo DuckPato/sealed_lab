@@ -737,7 +737,8 @@ class DeckSearchTab(QWidget):
         self.deck_lay.setSpacing(2)
         self.deck_scroll.setWidget(self.deck_box)
         rl.addWidget(self.deck_scroll, 1)
-        btns = QHBoxLayout()
+        btns_host = QWidget()
+        btns = FlowLayout(btns_host, spacing=6)
         self.copy_btn = QPushButton("Copy deck")
         self.copy_btn.setToolTip("Copy the deck for Arena's Import button")
         self.copy_btn.clicked.connect(self.copy_deck)
@@ -746,22 +747,26 @@ class DeckSearchTab(QWidget):
         self.open_builder_btn.setToolTip("Send this deck (and Sealed pool when stored) to the Deck Builder tab and score it")
         self.open_builder_btn.clicked.connect(self.open_in_builder)
         btns.addWidget(self.open_builder_btn)
+        self.show_draft_btn = QPushButton("Show draft")
+        self.show_draft_btn.setToolTip("Select a drafted deck to see how it was drafted")
+        self.show_draft_btn.clicked.connect(self.show_draft)
+        btns.addWidget(self.show_draft_btn)
         self.values_box = QCheckBox("Model values")
         self.values_box.setToolTip("Overlay the set model's per-card value badges on the cards")
         self.values_box.setChecked(str(new_settings().value("decksearch/show_values", False)).lower() in ("true", "1", "yes"))
         self.values_box.toggled.connect(self._on_values_toggled)
         btns.addWidget(self.values_box)
-        btns.addStretch(1)
-        btns.addWidget(muted(QLabel("Card size")))
         self.size_slider = QSlider(Qt.Orientation.Horizontal)
         self.size_slider.setRange(CARD_W_MIN, CARD_W_MAX)
         self.size_slider.setSingleStep(10)
+        self.size_slider.setPageStep(30)
         self.size_slider.setFixedWidth(120)
         self.size_slider.setValue(self._saved_int("decksearch/card_w", CARD_W_DEFAULT, CARD_W_MIN, CARD_W_MAX))
         self.size_slider.setToolTip("Size of the card images")
         self.size_slider.valueChanged.connect(self._on_card_size)
-        btns.addWidget(self.size_slider)
-        rl.addLayout(btns)
+        btns.addWidget(self._labeled("Card size", self.size_slider))
+        rl.addWidget(btns_host)
+        self.draft_dialog = None
         self.body.addWidget(right)
         self.body.setStretchFactor(0, 3)
         self.body.setStretchFactor(1, 2)
@@ -1235,6 +1240,13 @@ class DeckSearchTab(QWidget):
         sel = self._selected()
         self.copy_btn.setEnabled(sel is not None)
         self.open_builder_btn.setEnabled(sel is not None)
+        if sel is None:
+            self.show_draft_btn.setEnabled(False)
+            self.show_draft_btn.setToolTip("Select a drafted deck to see how it was drafted")
+        else:
+            d_ok, d_reason = self._draft_availability(self.set_code(), sel)
+            self.show_draft_btn.setEnabled(d_ok)
+            self.show_draft_btn.setToolTip("Show how this player drafted this deck, pick by pick" if d_ok else d_reason)
 
     # ------------------------------------------------------------------ mode switching & current pool
     def set_mode(self, mode: str) -> None:
@@ -2635,7 +2647,51 @@ class DeckSearchTab(QWidget):
         self.openInBuilderRequested.emit(sc, fmt, text)
         self.statusMessage.emit(f"Opened {sc} deck in Deck Builder")
 
+    def _draft_availability(self, set_code: str, result: dict) -> tuple[bool, str]:
+        """Fast check (registry and event only, no file read) of whether 'Show draft' is available for `result`."""
+        from sealed_lab import deck_draft as _dd
+
+        sc = str(set_code or "").strip().upper()
+        ev = str(result.get("event") or "").strip()
+        did = str(result.get("draft_id") or "").strip()
+        if not sc:
+            return False, "No set selected."
+        if not did:
+            return False, "This deck has no draft id."
+        if _dd.is_sealed_event(ev) or str(result.get("fmt") or "") in ("bo1", "bo3", EXTRA_SEALED_FMT):
+            return False, _dd.SEALED_REASON
+        fn = getattr(self.api, "deck_draft_availability", None)
+        if fn is not None:
+            return fn(sc, ev)
+        return _dd.availability(sc, ev)
+
+    def show_draft(self) -> None:
+        """Open the pick-by-pick draft viewer for the selected drafted deck."""
+        from .deck_draft_dialog import DeckDraftDialog
+
+        r = self._selected()
+        if r is None:
+            return
+        sc = self.set_code()
+        ok, _reason = self._draft_availability(sc, r)
+        if not ok:
+            return
+        ev = str(r.get("event") or "").strip()
+        did = str(r.get("draft_id") or "").strip()
+        if self.draft_dialog is None:
+            self.draft_dialog = DeckDraftDialog(self.api, self.store, self)
+        self.draft_dialog.show()
+        self.draft_dialog.raise_()
+        self.draft_dialog.activateWindow()
+        self.draft_dialog.load_draft(sc, ev, did, meta=r)
+
     def wait(self, ms: int = 8000) -> None:
+        if self.draft_dialog is not None:
+            try:
+                self.draft_dialog.close()
+                self.draft_dialog.wait(ms)
+            except RuntimeError:
+                pass
         self.task.wait(ms)
         self.val_task.wait(ms)
         self.score_task.wait(ms)

@@ -372,8 +372,8 @@ def test_live_pick_panel_gui_offscreen():
     assert "Pack 1, Pick 4" in panel.pack_header.text() and "TST" in panel.pack_header.text()
     assert len(panel.grid.tiles) == 12
     assert "WU" in panel.color_bar.summary_label.text()
-    # Low-data marker appears for at least one card
-    assert any("Low data" in t.toolTip() for t in panel.grid.tiles)
+    # Few-games note (with rounded exposure count) appears for at least one low-data card
+    assert any("Few games: about " in t.toolTip() for t in panel.grid.tiles)
 
     # 2) Toggle Bo1 -> Bo3 re-ranks cleanly
     bo1_vals = {t.card["name"]: t.card["value_pp"] for t in panel.grid.tiles}

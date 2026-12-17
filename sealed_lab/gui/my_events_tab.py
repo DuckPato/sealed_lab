@@ -26,6 +26,19 @@ from PySide6.QtWidgets import (
 from sealed_lab import deck_help
 from sealed_lab.types import SetBusy
 
+from .pick_review_table import (
+    MISS_PP,
+    PICK_COLUMNS,
+    PICK_TIPS,
+    best_text,
+    fill_pick_table,
+    make_pick_table,
+    missed,
+    pick_label,
+    rank_text,
+    recolor_pick_table,
+    value_text,
+)
 from .widgets import resizable_columns
 from .widgets import (
     RESULT_TONE_ROLE,
@@ -55,11 +68,6 @@ EMPTY_NO_LOG = "No Arena log found. Start Arena once, then press Refresh."
 EMPTY_DETAILED_OFF = ("Arena is not writing detailed logs, so events cannot be read. Turn them on in Arena: Options > Account > "
                       "Detailed Logs (Plugin Support), restart Arena, then press Refresh.")
 EMPTY_NO_EVENTS = "No Sealed or Draft events yet. Play or open one in Arena, then press Refresh."
-PICK_COLUMNS = ["Pick", "Picked", "Value (pp)", "Best in pack", "Rank in pack", "Color fit"]
-MISS_PP = 2.0                                          # a pick this far (pp) below the pack's best is marked
-PICK_TIPS = {3: "The card Live pick's default order puts first for your picks so far: value, mana and curve help, color fit, and land adjustment",
-             4: "Where your card stood in that order",
-             5: "How the card fitted the colors of your earlier picks"}
 PICKS_LOADING = "Loading the pick-by-pick review..."
 CLOSED_TIP = ("This event is over: Arena no longer lists it. Its last matches are in no log on this computer, so the final result is "
               "not known.")
@@ -79,34 +87,6 @@ def date_text(iso: str) -> str:
         return datetime.fromisoformat(iso).strftime("%Y-%m-%d %H:%M")
     except (TypeError, ValueError):
         return iso or ""
-
-
-def pick_label(r: dict) -> str:
-    return f"P{r.get('pack', 0)}p{r.get('pick', 0)}"
-
-
-def value_text(v) -> str:
-    return "—" if v is None else f"{v:+.1f}"
-
-
-def best_text(r: dict) -> str:
-    if r.get("best_card") is None:
-        return "—"
-    return f"{r['best_card']} ({value_text(r.get('best_value_pp'))})"
-
-
-def rank_text(r: dict) -> str:
-    """"2 of 14", or "2 of 4 known" when part of the pack has no model value; "—" when the picked card has no value."""
-    rk, size = r.get("rank_in_pack"), int(r.get("pack_size") or 0)
-    if rk is None or not size:
-        return "—"
-    unk = int(r.get("n_unknown") or 0)
-    return f"{rk} of {size - unk} known" if unk else f"{rk} of {size}"
-
-
-def missed(r: dict) -> bool:
-    d = r.get("value_diff_pp")
-    return d is not None and d <= -MISS_PP
 
 
 def when_text(iso: str) -> str:
@@ -212,14 +192,8 @@ class MyEventsTab(QWidget):
         self.picks_help_label.hide()
         self.picks_label = muted(QLabel(""))                # the reason when there is no review (empty state)
         self.picks_label.setWordWrap(True)
-        self.picks_table = QTableWidget(0, len(PICK_COLUMNS))
-        self.picks_table.setHorizontalHeaderLabels(PICK_COLUMNS)
-        for c, tip in PICK_TIPS.items():
-            self.picks_table.horizontalHeaderItem(c).setToolTip(tip)
-        self.picks_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.picks_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.picks_table.verticalHeader().setVisible(False)
-        resizable_columns(self.picks_table, "my_events_picks", flex=(1, 3), pad={5: 16})     # (room beside the longest text of column 5, "Colorless / Land")
+        self.picks_table = make_pick_table("my_events_picks")
+        self._pick_rows: list[dict] = []
         self.warn_label = muted(QLabel(""))
         self.warn_label.setWordWrap(True)
         self.builder_btn = QPushButton("Open in Deck Builder")
@@ -312,6 +286,9 @@ class MyEventsTab(QWidget):
 
     def _on_theme_changed(self) -> None:
         self.table.viewport().update()
+        if self._pick_rows:
+            recolor_pick_table(self.picks_table, self._pick_rows)
+            self.picks_table.viewport().update()
 
     # ------------------------------------------------------------------ loading
     def showEvent(self, event) -> None:
@@ -526,6 +503,7 @@ class MyEventsTab(QWidget):
             self._show_review()
 
     def _clear_picks(self, reason: str) -> None:
+        self._pick_rows = []
         self.picks_table.setRowCount(0)
         self.picks_table.hide()
         self.picks_values_label.hide()
@@ -557,23 +535,9 @@ class MyEventsTab(QWidget):
         self.picks_help_label.setVisible(pending)
         if pending:
             self._start_deck_help(sc)
-        t = self.picks_table
-        t.setRowCount(len(rows))
-        muted_brush = QBrush(QColor(150, 150, 150))
-        for r, row in enumerate(rows):
-            cells = [pick_label(row), row.get("picked_name") or "—", value_text(row.get("picked_value_pp")), best_text(row),
-                     rank_text(row), row.get("color_fit") or "—"]
-            for c, text in enumerate(cells):
-                it = QTableWidgetItem(text)
-                if c in (0, 2, 4):
-                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if missed(row):
-                    it.setForeground(muted_brush)
-                    it.setToolTip(f"{abs(row['value_diff_pp']):.1f} points below the best card of the pack (score includes help, land adjustment, and color penalty)")
-                elif c == 5 and row.get("color_fit_detail"):
-                    it.setToolTip(str(row["color_fit_detail"]))
-                t.setItem(r, c, it)
-        t.show()
+        self._pick_rows = rows
+        fill_pick_table(self.picks_table, rows)
+        self.picks_table.show()
 
     def _start_deck_help(self, set_code: str) -> None:
         sc = str(set_code or "").upper()

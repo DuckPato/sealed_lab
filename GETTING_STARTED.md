@@ -238,8 +238,13 @@ check **Pick list** to see what wheels.
 - **Live pick:** click **Read Arena log** or tick **Auto-watch Player.log** to follow your live Arena draft automatically (needs
   Detailed Logs on). You can also open **Paste pack / test manually** to paste a pack and optional picks without Arena running.
 - **The cards are pictures, most recommended first.** Under each one: its win rate when drawn (in all decks, and in decks of your
-  colors), its score and its color fit. Rest the mouse on a card for its details and its win rate in every color pair. **Picture size**
-  makes the cards larger or smaller.
+  colors), its score with its range (**Score +0.12 ±1.36**: a large ± means few games, so its place is a guess) and its color fit. At picks 1 to 6 of a 14-card human draft pack (when the set has pick data), an extra line
+  **Comes back** shows how often that card came back 8 picks later in 17Lands drafts. Rest the mouse on a card for its details and its
+  win rate in every color pair. **Picture size** makes the cards larger or smaller.
+- **Close call:** in **Score (recommended)**, if the top cards are too close to separate within model uncertainty, Live pick shows a
+  one-line close-call note above the pictures and marks those cards in border and text so you can choose what your deck needs. A card
+  that is only close because it has too few games is named apart, with its range, and its score is shown in amber. Both
+  **Comes back** and **Close call** are information only — they never change the order of the cards.
 - **The order** comes from the **Score**: the card's value, less a penalty when it does not fit your colors. The penalty grows over your
   first 14 picks, so early on the best card usually wins, and later an off-color card must be much better to come first. Nonbasic
   lands are also ranked a little lower, because their value is measured against a basic land. **Order** offers three more ways to sort
@@ -261,7 +266,7 @@ check **Pick list** to see what wheels.
   **Copy pool**, beside it, copies your picks as text. Both also work in the middle of a draft (the Deck Builder then waits for you to
   press **Build best decks**).
 - **Pick list:** every card in the set in one searchable, filterable table — model value, average pick (**ATA**), taken-when-seen
-  in early, mid, and late picks (**P1–5**, **P6–9**, **P10–14**), **Wheel %**, and whether players draft it later or earlier than
+  in early, mid, and late picks (**P1–5**, **P6–9**, **P10–14**), **Wheel %** (seen at a pack's first pick), and whether players draft it later or earlier than
   its value suggests.
 
 ![Draft Assistant Pick list sub-tab showing values, ATA, TWS bands, wheel rates, and Value vs Pick flags](guide_images/17_draft_pick_list.png)

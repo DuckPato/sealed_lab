@@ -128,7 +128,7 @@ def _copy_cache_file(src: Path, dst: Path) -> None:
 
 
 def _copy_set(code: str, out: Path, with_written: bool) -> dict:
-    from sealed_lab import archetype_wins, bundled, color_commitment, config, deck_help, deck_search, draft_insights, draft_provisional, draft_rank_picks, draft_stats, mulligan_summary, play_rates, provisional, splash_economics, written_report
+    from sealed_lab import archetype_wins, bundled, color_commitment, config, deck_help, deck_search, draft_insights, draft_provisional, draft_rank_picks, draft_stats, mulligan_summary, play_rates, pool_luck, provisional, splash_economics, written_report
 
     dest = out / code
     model = config.model_dir(code)
@@ -140,7 +140,7 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
 
     def _stale_fmt(name: str) -> bool:
         return any(name.startswith(pre) and name.endswith(f"_{f}.json") for f in no_fmt
-                   for pre in ("report_", "mulligan_summary_", "splash_economics_", "archetype_wins_", "archetype_proj_"))
+                   for pre in ("report_", "mulligan_summary_", "pool_luck_", "splash_economics_", "archetype_wins_", "archetype_proj_"))
     # Remove any legacy derived caches from dest/model (they live under dest/cache now)
     for legacy_name in (color_commitment.CACHE_FILENAME, draft_rank_picks.CACHE_FILENAME):
         (dest / "model" / legacy_name).unlink(missing_ok=True)
@@ -222,6 +222,10 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
         res = mulligan_summary.mulligan_summary(code, fmt, refresh=True, write_dir=dest / "cache")
         if not res.get("available"):
             (dest / "cache" / f"mulligan_summary_{fmt}.json").unlink(missing_ok=True)
+    for fmt in (f for f in pool_luck.FORMATS if f not in no_fmt):
+        res = pool_luck.pool_luck(code, fmt, refresh=True, write_dir=dest / "cache")
+        if not res.get("available"):
+            (dest / "cache" / f"pool_luck_{fmt}.json").unlink(missing_ok=True)
     for fmt in (f for f in splash_economics.FORMATS if f not in no_fmt):
         res = splash_economics.splash_economics(code, fmt, refresh=True, write_dir=dest / "cache")
         if not res.get("available"):

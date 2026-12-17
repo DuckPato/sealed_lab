@@ -257,7 +257,13 @@ One page per set, or **All sets**.
   - click it to jump to the section that holds them (the section flashes; the click may switch Best of 1 / Best of 3 for you);
   - a card name in the text shows the card.
 - Then the analysis in plain language: the set at a glance, color pairs, cards where players misjudge, archetypes, winning deck
-  shape, how the format changed, Best of 1 against Best of 3, and a note on the numbers.
+  shape, **Pool luck**, splash economics, opening-hand keep & mulligan rates, how the format changed, Best of 1 against Best of 3,
+  and a note on the numbers.
+- **Pool luck** (Sealed, information only) scores each Sealed pool by its best 23 nonland cards in its best three colors (measured on
+  other players' games), splits pools into five fifths from weakest to strongest with their win rates and bars, and reports how much
+  more the best 20% of pools win than the worst 20% for equally skilled players (with its 95% range). When enough 100+-game players
+  are in the data, one extra line compares the best and weakest 20% of those players. Shown when the format has at least 2,000
+  Sealed events; ready-made sets carry it when built with this version. It never changes card values, the Deck Builder, or Live pick.
 - A list of sections on the left jumps to one and follows the scrolling.
 
 ### How sure?
@@ -327,6 +333,12 @@ Real 17Lands decks, searched by card.
   cards, and cards left in the sideboard.
 - Sorting by **Model score** uses the Deck Builder's score.
 - **Corpus insights** sums the matches by color pair; click a pair to filter to it.
+- **Show draft** (beside **Open in Deck Builder**) opens a window showing how that player drafted the selected deck, pick by pick:
+  their rank, record and win-rate range, every pick beside Live pick's default choice (supporting Pick-Two drafts as well), and
+  the full pack as pictures with both the card taken and Live pick's choice named in words. Press Up/Down to move through the
+  picks. It reads the set's local 17Lands draft pick file (available on the Sets tab under optional files) and never downloads
+  automatically. The window shows only that one player's packs and picks — the other players at the table are not in the data,
+  and agreeing with Live pick is not proof of a good pick.
 - The views at the top right are **Similar pools**, **Rebuilds** and **Bo3 sideboarding**.
 
 ### Sealed vs Draft
@@ -381,14 +393,24 @@ smaller, and the size is remembered. Click a card to see it full size. Under eac
 |---|---|
 | **All 57.2%** | its win rate when drawn, over all decks. Green or red: 1.5 points or more above or below the average card |
 | **WR 55.7%** | the same in decks of your two colors. Until you have two, or when it was not played there: in the colors it was drawn most |
-| **Score** | what the default order ranks by (in the other orders: the card's **Value**) |
+| **Score +0.12 ±1.36** | what the default order ranks by (in the plain-value and color-fit orders: **Value +0.14 ±1.36**; win-rate order shows **Value** without `±`). The `±` figure is the 95% range (`1.96 × SE`) of the card's **value only** — it does not cover mana/curve help or color penalty. At smaller card sizes it wraps onto two lines rather than cutting words |
 | **On-color** ... | how the card fits your picks so far (below) |
+| **Comes back: 65%** | picks 1–6 of a 14-card pack only (human 1-pick drafts with pick data): how often packs with this card at this pick still had it 8 picks later in 17Lands drafts (under 1% / over 99% at the extremes; hidden when fewer than 200 sightings, at picks 7+, in Quick Draft or Pick-Two Draft, or for pasted packs). In packs 2 and 3, for two-color nonland cards, the number adjusts when cards of those two colors came back more or less often than usual earlier in the same draft (with **WU open** / **WU taken** when the signal is clear, and full details on hover; requires at least 4 of the 6 return pairs of the previous pack). Information only — never changes card order |
 
-A ⚠ means few games: fewer than 500 draws for a win rate, or 2,000 card-games for a value.
+A ⚠ on a win rate means fewer than 500 draws. For card values, Live pick shows the `±` range directly on the tile and names the rounded game count on hover and in the right panel when a card has fewer than 2,000 card-games (for example *"Few games: about 690 Sealed card-games in Bo1, so its value is pulled toward average"*).
+
+**Close call**
+
+In **Score (recommended)**, Live pick separates genuinely close top picks from cards whose range is simply wide because of few games:
+
+- **Close call (thin mark):** cards close enough to the first card that they would still be too close to separate even with typical uncertainty. The line above the pictures says e.g. *"Close call: the first 2 cards are too close to separate. Choose what your deck needs."* and puts a thin mark on those cards.
+- **Too few games to judge (amber score line, no mark):** cards that only sit within range of the first card because of a wide uncertainty range (either that card's range, or the first card's own range). The top line names them with their 95% score range (or warns when the first card itself has too few games to judge), and hovering the card shows the same plain-word range.
+
+When the first card is clearly ahead, nothing is shown. Information only — card order stays the same.
 
 **One card in detail**
 
-Rest the mouse on a card. The panel at the right shows its value, how its score adds up, and its **win rate by deck colors**:
+Rest the mouse on a card. The panel at the right shows its value and 95% range, its **Score range** (in Score order), how its score adds up, and its **win rate by deck colors**:
 
 - The blue dot is the card's win rate when drawn, the grey dot the win rate of all decks of those colors.
 - The number under each bar is how often it was drawn. Your own colors are in bold. **RG+** is a Red-Green deck with a splash.
@@ -453,7 +475,7 @@ Every card of the set with:
 
 - its value and average pick (**ATA**);
 - taken-when-seen in picks 1–5, 6–9 and 10–14;
-- **Wheel %**;
+- **Wheel %** (seen at a pack's first pick: share of packs with the card at pick 1 where it is still there at pick 9);
 - whether players draft it later or earlier than its value suggests.
 
 ---

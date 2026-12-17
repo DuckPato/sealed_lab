@@ -492,6 +492,15 @@ def _precompute_analysis(set_code: str, *, progress: Progress | None = None, can
     except Exception:  # noqa: BLE001 - computed lazily on first Deck builder open instead
         logging.getLogger(__name__).info("could not precompute play rates of %s", set_code, exc_info=True)
     try:
+        from sealed_lab import pool_luck as _pl
+
+        for fmt in _pl.FORMATS:
+            if have is not None and fmt not in have:
+                continue
+            _pl.pool_luck(set_code, fmt, refresh=True)
+    except Exception:  # noqa: BLE001 - computed lazily on Report tab open instead
+        logging.getLogger(__name__).info("could not precompute pool luck of %s", set_code, exc_info=True)
+    try:
         from sealed_lab import splash_economics as _se
 
         for fmt in _se.FORMATS:
@@ -783,6 +792,25 @@ def deck_search_text(set_code: str, result: dict) -> str:
     return deck_search.deck_text(result, set_code.upper())
 
 
+def deck_draft_availability(set_code: str, event: str) -> tuple[bool, str]:
+    """Quick check (registry and event only, no file reads) of whether 'Show draft' can run for `(set_code, event)`."""
+    from sealed_lab import deck_draft as _dd
+
+    return _dd.availability(set_code, event)
+
+
+def deck_draft(set_code: str, event: str, draft_id: str, *, cancel: threading.Event | None = None) -> dict:
+    """Pick-by-pick review of one Deck Search draft run from local registered 17Lands pick files.
+
+    Returns the same shape as `my_event_review` plus `disclaimer`, `event`, `draft_id`, `rank`, `wins`, `losses`, `record`,
+    `win_rate_bucket`, `win_rate_range`, `pick_two`, and per-row `pack_cards`, `picks`, and `pack_ranked`.
+    """
+    from sealed_lab import deck_draft as _dd
+
+    _guard(set_code)
+    return _dd.deck_draft(set_code, event, draft_id, cancel=cancel)
+
+
 def report_path(set_code: str) -> Path | None:
     p = config.model_dir(set_code.upper()) / "report.html"
     return p if p.exists() else None
@@ -942,6 +970,15 @@ def draft_sleepers(set_code: str, refresh: bool = False) -> dict:
 
     _guard(set_code)
     return D.draft_sleepers(set_code.upper(), refresh=refresh)
+
+
+def pool_luck(set_code: str, fmt: str = "bo1", refresh: bool = False) -> dict:
+    """Descriptive 'Pool luck' analysis for a Sealed format: 5-fold out-of-fold pool strength by fifth,
+    skill-adjusted best vs worst fifth with 95% range, and 100+-game player comparison when enough events exist."""
+    from sealed_lab import pool_luck as PL
+
+    _guard(set_code)
+    return PL.pool_luck(set_code.upper(), fmt, refresh=refresh)
 
 
 def splash_economics(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:

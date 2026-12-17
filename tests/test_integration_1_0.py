@@ -55,11 +55,12 @@ def test_report_tab_never_computes_on_gui_thread_and_orders_sealed_before_draft(
         _wait_until(app, lambda: rt.current is not None and not rt.task.running, what="TST report")
 
         # 1) Limited Lab: the Report shows the Sealed sections in Sealed mode and the Drafting ones in Draft mode, notes last in both
-        sealed_keys = ["summary", "glance", "pairs", "cards", "archetypes", "archetype_wins", "shape", "splash_economics", "mulligans", "evolution", "compare"]
+        sealed_keys = ["summary", "glance", "pairs", "cards", "archetypes", "archetype_wins", "shape", "pool_luck", "splash_economics", "mulligans", "evolution", "compare"]
         draft_keys = ["draft_sleepers", "commitment", "draft_ranks"]
         keys = list(rt._secs.keys())
         for k in sealed_keys + ["notes"]:
             assert k in keys, f"missing section {k} in {keys}"
+        assert keys.index("pool_luck") + 1 == keys.index("splash_economics"), f"pool_luck must precede splash_economics: {keys}"
         assert not set(draft_keys) & set(keys) and keys[-1] == "notes", f"bad Sealed page: {keys}"
         for r in range(rt.nav.count()):                                   # nav short names stay concise
             assert len(rt.nav.item(r).text()) <= 18, rt.nav.item(r).text()
@@ -71,19 +72,20 @@ def test_report_tab_never_computes_on_gui_thread_and_orders_sealed_before_draft(
         rt.set_mode("sealed")
 
         # 2) Verify rendering with missing per-section caches NEVER calls API on the GUI thread
-        for fn_name in ("mulligan_summary", "splash_economics", "archetype_wins", "draft_sleepers", "color_commitment", "draft_rank_picks"):
+        for fn_name in ("mulligan_summary", "pool_luck", "splash_economics", "archetype_wins", "draft_sleepers", "color_commitment", "draft_rank_picks"):
             monkeypatch.setattr(
                 fake_api,
                 fn_name,
                 lambda *a, _n=fn_name, **k: pytest.fail(f"{_n} must never be called on the GUI thread"),
             )
         rt.mulligans.clear()
+        rt.pool_luck_data.clear()
         rt.splash_econ.clear()
         rt.arch_wins.clear()
         rt.draft_sleepers.clear()
         rt.commitments.clear()
         rt.draft_ranks.clear()
-        for mode, sec_keys in (("sealed", ("mulligans", "splash_economics", "archetype_wins")),
+        for mode, sec_keys in (("sealed", ("mulligans", "pool_luck", "splash_economics", "archetype_wins")),
                                ("draft", ("draft_sleepers", "commitment", "draft_ranks"))):
             rt.set_mode(mode)
             rt.render()

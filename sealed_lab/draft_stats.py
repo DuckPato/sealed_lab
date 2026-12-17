@@ -35,11 +35,13 @@ from sealed_lab import config
 
 log = logging.getLogger(__name__)
 
-DRAFT_STATS_VERSION = 2
+DRAFT_STATS_VERSION = 3
 CACHE_FILENAME = "draft_stats.json"
 SLEEPERS_FILENAME = "draft_sleepers.json"
 FORMATS = ("bo1", "bo3")
 PP = 24.75  # percentage points per logit at ~55% deck win rate (same scale as scripts/draft_sleepers.py)
+COMEBACK_PICKS = 6       # 0-based picks 0..5 (1-based picks 1..6) can come back 8 picks later in a 14-card pack
+COMEBACK_MIN_SEEN = 200  # minimum sightings at a pick to report its comeback share
 
 # Eligibility and flagging thresholds (matching scripts/draft_sleepers.py)
 MIN_EXPO = 2000.0
@@ -555,6 +557,14 @@ def aggregate_pick_files(
         n_opened = int(smap.get(0, 0))
         n_wheeled = int(smap.get(8, 0))
         wheel_prob = _ratio(n_wheeled, n_opened, cap=1.0)
+        comeback: list[float | None] = []
+        for k in range(COMEBACK_PICKS):
+            seen_k = int(smap.get(k, 0))
+            if seen_k < COMEBACK_MIN_SEEN:
+                comeback.append(None)
+            else:
+                cb = _ratio(int(smap.get(k + 8, 0)), seen_k, cap=1.0)
+                comeback.append(round(cb, 4) if cb is not None else None)
 
         meta = meta_by_name.get(name) or dict(
             card_id=None,
@@ -592,6 +602,7 @@ def aggregate_pick_files(
                 n_opened=n_opened,
                 n_wheeled=n_wheeled,
                 wheel_prob=round(wheel_prob, 4) if wheel_prob is not None else None,
+                comeback=comeback,
             )
         )
 
@@ -706,12 +717,18 @@ def _signature(pfiles: list, model_built_at: str, sleepers_stamp: str) -> str:
     )
 
 
-def _read_cache(path: Path, expected_sig: str | None) -> dict | None:
+def _read_cache(path: Path, expected_sig: str | None, *, allow_older: bool = False) -> dict | None:
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(d, dict) or d.get("version") != DRAFT_STATS_VERSION:
+    if not isinstance(d, dict):
+        return None
+    ver = d.get("version")
+    if allow_older:
+        if not isinstance(ver, int) or isinstance(ver, bool) or not (1 <= ver <= DRAFT_STATS_VERSION):
+            return None
+    elif ver != DRAFT_STATS_VERSION:
         return None
     if expected_sig is not None and d.get("signature") != expected_sig:
         return None
@@ -838,7 +855,7 @@ def draft_stats(
                 mem = _MEM_CACHE.get(sc)
                 if mem is not None and mem[0] is None and mem[1].get("available"):
                     return _project_format(mem[1], fmt)
-            hit = _read_cache(cpath, expected_sig=None)
+            hit = _read_cache(cpath, expected_sig=None, allow_older=True)
             if hit is not None and hit.get("set_code") == sc and hit.get("available"):
                 with _LOCK:
                     _MEM_CACHE[sc] = (None, hit)

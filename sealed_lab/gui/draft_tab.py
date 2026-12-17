@@ -115,7 +115,7 @@ HEADER_TIPS = [
     "Taken-when-seen rate during picks 1–5 (taken / seen)",
     "Taken-when-seen rate during picks 6–9 (taken / seen)",
     "Taken-when-seen rate during picks 10–14 (taken / seen)",
-    "Wheel probability: share of packs opening the card at pick 1 where it is still there at pick 9",
+    "Wheel probability when seen at a pack's first pick: share of packs with the card at pick 1 where it is still there at pick 9 (does not apply to later picks).",
     "Flagged when model value clearly differs from the within-rarity isotonic value-vs-ATA curve",
 ]
 
@@ -294,7 +294,7 @@ class DraftTableModel(QAbstractTableModel):
             return f"Picks 10–14: {t:,} taken / {s:,} seen ({_pct(r.get('tws_p10_14'), 1)})"
         if c == COL_WHEEL:
             w, o = int(r.get("n_wheeled") or 0), int(r.get("n_opened") or 0)
-            return f"Wheeled in {w:,} of {o:,} opened packs ({_pct(r.get('wheel_prob'), 1)})"
+            return f"Seen at a pack's first pick: wheeled in {w:,} of {o:,} opened packs ({_pct(r.get('wheel_prob'), 1)}, pick 1 to pick 9)"
         if c == COL_FLAG:
             flag = str(r.get("pick_flag") or "")
             exp = r.get("expected_pp")

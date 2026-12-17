@@ -11,11 +11,13 @@ color fit: a guide, tested in simulated drafts only.
 from __future__ import annotations
 
 import logging
+import math
 from html import escape
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -52,10 +54,12 @@ from .widgets import (
     WarningBox,
     apply_page_layout,
     heading_font,
+    is_dark,
     muted,
     new_settings,
     primary_button,
     remember_splitter,
+    semantic,
     short_error,
     sized_font,
 )
@@ -81,8 +85,60 @@ WINRATE_ORDER = "winrate"
 WINRATE_NOTE = ("Ordered by 17Lands win rate, without your colors.",
                 "This order was not tested. Better players and stronger decks raise a card's win rate too.")
 LOW_DATA = "\u26a0 Low data (< 2,000 card-games): its value is pulled toward average."
+CLOSE_CALL_CARD_NOTE = "Close call: one of the top cards too close to separate by score alone."
 PREVIEW_MIN_SIDE = 430                       # a lower details panel leaves the picture out: the chart needs the room, and the pack shows the card
 FIT_TONE = {"On-color": "good", "Colorless / Land": "accent", "Partial / Splash": "warn", "Off-color": "muted"}
+
+
+def _extract_comeback_index(payload: Any) -> dict[str, dict[Any, Any]] | None:
+    """Index `comeback` lists and card nonland colors from a `draft_stats` payload."""
+    if not isinstance(payload, dict) or not payload.get("available"):
+        return None
+    by_id: dict[int, list[float | None]] = {}
+    by_name: dict[str, list[float | None]] = {}
+    comeback_map: dict[Any, list[float | None]] = {}
+    colors_map: dict[Any, str] = {}
+    for c in payload.get("cards") or []:
+        if not isinstance(c, dict):
+            continue
+        cid = c.get("card_id")
+        cid_int: int | None = None
+        if cid is not None and not isinstance(cid, bool):
+            try:
+                cid_int = int(cid)
+            except (TypeError, ValueError):
+                cid_int = None
+        nm = str(c.get("name") or "").strip()
+        col = "" if bool(c.get("is_land")) else str(c.get("colors") or "")
+        if cid_int is not None:
+            colors_map[cid_int] = col
+        if nm:
+            colors_map[nm] = col
+            colors_map[nm.casefold()] = col
+            if " // " in nm:
+                front = nm.split(" // ", 1)[0].strip()
+                colors_map.setdefault(front, col)
+                colors_map.setdefault(front.casefold(), col)
+
+        cb = c.get("comeback")
+        if not isinstance(cb, (list, tuple)) or not any(x is not None for x in cb):
+            continue
+        cb_list = list(cb)
+        if cid_int is not None:
+            by_id[cid_int] = cb_list
+            comeback_map[cid_int] = cb_list
+        if nm:
+            by_name[nm.casefold()] = cb_list
+            comeback_map[nm] = cb_list
+            comeback_map[nm.casefold()] = cb_list
+            if " // " in nm:
+                front = nm.split(" // ", 1)[0].strip()
+                by_name.setdefault(front.casefold(), cb_list)
+                comeback_map.setdefault(front, cb_list)
+                comeback_map.setdefault(front.casefold(), cb_list)
+    if not (by_id or by_name):
+        return None
+    return dict(by_id=by_id, by_name=by_name, comeback_map=comeback_map, colors_map=colors_map)
 
 
 class PickedColorBar(QFrame):
@@ -112,9 +168,14 @@ class PickedColorBar(QFrame):
         self.summary_label = ElidedLabel("No picks recorded yet — pool is open", min_chars=16)
         self.summary_label.setFont(sized_font(self.font(), 0, bold=False))
         lay.addWidget(self.summary_label, 1)
+        self._last_summary: dict[str, Any] | None = None
         self.set_summary(None)
 
+    def _on_theme_changed(self) -> None:
+        self.set_summary(self._last_summary)
+
     def set_summary(self, pool_summary: dict[str, Any] | None) -> None:
+        self._last_summary = pool_summary
         if not pool_summary:
             for c, chip in self._chips.items():
                 chip.setText(f"{c} 0")
@@ -192,6 +253,14 @@ class LivePickPanel(QWidget):
         self._followed_draft = ""                               # the draft whose format was already chosen (standalone panel)
         self._winrates: dict[str, Any] = {}                      # the `card_winrates` payload of the pack shown
         self._shown: dict[str, Any] | None = None                # the card in the details panel
+        self._shown_cards: list[dict[str, Any]] = []             # pack cards currently rendered in `self.grid`
+        self._close_call_ids: set[int] = set()                   # `id(card)` for firm close-call cards (thin mark)
+        self._unsure_ids: set[int] = set()                       # `id(card)` for "too few games to judge" cards (warn score line)
+        self._close_call_msg: str = ""
+        self._has_lane_tag: bool = False
+        self._comeback_by_set: dict[str, dict[str, dict[Any, Any]] | None] = {}
+        self._stats_want: tuple[str, tuple[Any, ...]] | None = None
+        self._stats_req_key: tuple[Any, ...] | None = None
         self._help_set: str | None = None                        # set whose deck_help background job is running
         self._help_want: str | None = None                       # next set to compute deck_help for once current job ends
         self._help_failed: set[str] = set()
@@ -211,6 +280,11 @@ class LivePickPanel(QWidget):
         self.help_task.result.connect(self._on_help_result)
         self.help_task.error.connect(self._on_help_error)
         self.help_task.ended.connect(self._on_help_ended)
+
+        self.stats_task = TaskController(self)
+        self.stats_task.result.connect(self._on_stats_result)
+        self.stats_task.error.connect(self._on_stats_error)
+        self.stats_task.ended.connect(self._on_stats_ended)
 
         self.watch_timer = QTimer(self)
         self.watch_timer.setInterval(WATCH_POLL_MS)
@@ -324,6 +398,7 @@ class LivePickPanel(QWidget):
         store = ImageStore.for_api(self.api)
         self.grid = CardGrid(store, "livepick/card_w", 130)
         self.grid.hovered.connect(self._on_card_hovered)
+        self.grid.widthChanged.connect(self._on_grid_size_changed)
         head = QHBoxLayout()
         head.setSpacing(10)
         head.addWidget(self.pack_header, 1)
@@ -378,11 +453,22 @@ class LivePickPanel(QWidget):
         self.vsplit.addWidget(self.missing_box)
         root.addWidget(self.vsplit, 1)
 
-        # Main splitter: the pack's pictures + the details of one card
+        # Main splitter: the pack's pictures (with optional close-call line above) + the details of one card
+        pack_pane = QWidget()
+        ppl = QVBoxLayout(pack_pane)
+        ppl.setContentsMargins(0, 0, 0, 0)
+        ppl.setSpacing(4)
+        self.close_call_label = QLabel("")
+        self.close_call_label.setWordWrap(True)
+        self.close_call_label.setVisible(False)
+        self._style_close_call_label()
+        ppl.addWidget(self.close_call_label)
+        ppl.addWidget(self.grid, 1)
+
         split = Splitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
         self.split = split
-        split.addWidget(self.grid)
+        split.addWidget(pack_pane)
         split.addWidget(self._build_details(store))
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 1)
@@ -472,6 +558,23 @@ class LivePickPanel(QWidget):
         self._side = side
         side.installEventFilter(self)
         return side
+
+    def _style_close_call_label(self) -> None:
+        warn = semantic()["warn"]
+        bg = QColor(warn)
+        bg.setAlpha(36 if is_dark() else 26)
+        self.close_call_label.setStyleSheet(
+            f"QLabel {{ background-color: rgba({bg.red()}, {bg.green()}, {bg.blue()}, {bg.alpha()}); "
+            f"border-left: 3px solid {warn.name()}; border-radius: 3px; padding: 4px 8px; }}"
+        )
+
+    def _on_theme_changed(self) -> None:
+        self._style_close_call_label()
+        self.grid._on_theme_changed()
+        self.missing_grid._on_theme_changed()
+        for lbl in (self.disclaimer_detail, self.help_label, self.missing_colors_label, self.chart_note):
+            muted(lbl)
+            lbl.update()
 
     def eventFilter(self, obj, event) -> bool:
         if obj is getattr(self, "_side", None) and event.type() == QEvent.Type.Resize:
@@ -575,6 +678,15 @@ class LivePickPanel(QWidget):
     def _clear_rank_state(self) -> None:
         self._rank_key = None
         self._pending_rank = None
+        self._shown_cards = []
+        self._close_call_ids = set()
+        self._unsure_ids = set()
+        self._close_call_msg = ""
+        self._has_lane_tag = False
+        self.close_call_label.setText("")
+        self.close_call_label.setVisible(False)
+        self._stats_want = None
+        self._stats_req_key = None
         self.help_label.setVisible(False)
         if self.rank_task.running:
             self.rank_task.cancel()
@@ -591,6 +703,7 @@ class LivePickPanel(QWidget):
         self.statuses = {s.set_code: s for s in statuses if getattr(s, "has_model", False)}
         self._help_busy.clear()
         self._help_failed.clear()
+        self._comeback_by_set.clear()
         cur = self.selected_set()
         self.set_combo.set_codes(list(self.statuses), keep=cur, default_index=0 if self.statuses else None)
         self._sync_format_buttons()
@@ -793,8 +906,20 @@ class LivePickPanel(QWidget):
             missing_copy = list(self.draft_state.get("missing_cards") or [])
             seen_pick = int(self.draft_state.get("missing_seen_pick") or 0)
         own_known = bool((self.draft_state or {}).get("missing_own_pick_known", True))
+        ds = self.draft_state if (self._active_source == "arena" and self.draft_state) else {}
+        pack_ctx = (
+            self._active_source,
+            str(ds.get("draft_id") or ""),
+            int(ds.get("pack_number") or 0),
+            int(ds.get("pick_number") or 0),
+            str(ds.get("event_name") or ""),
+            str(ds.get("kind") or ""),
+            len(ds.get("pack_grp_ids") or ds.get("pack_cards") or []),
+            len(ds.get("pick_history") or []),
+            bool(ds.get("completed")),
+        )
         req_key = (set_code, fmt, sort_mode, tuple(pack_copy), tuple(picked_copy), tuple(missing_copy), seen_pick, own_known,
-                   rates_fmt)
+                   rates_fmt, pack_ctx)
         self._rank_key = req_key
         if self.rank_task.running:
             self._pending_rank = (set_code, pack_copy, picked_copy)
@@ -879,6 +1004,41 @@ class LivePickPanel(QWidget):
                 warns.append("No win rates for this set and format: the cards are ordered by Score (recommended).")
         self.warn_box.set_lines(warns)
 
+        by_score = (self.last_result or {}).get("sort") == live_pick.SORT_DEFAULT and not self._ordered_by_rate()
+        if by_score:
+            groups = live_pick.close_call_groups(
+                {
+                    "sort": live_pick.SORT_DEFAULT,
+                    "cards": cards,
+                    "typical_se_pp": (self.last_result or {}).get("typical_se_pp"),
+                }
+            )
+            firm_ids = {id(c) for c in groups["firm"]}
+            unsure_ids: set[int] = set()
+            if groups["unsure"]:
+                if groups["first_unsure"] and cards:
+                    unsure_ids.add(id(cards[0]))
+                    typ = live_pick._finite_float((self.last_result or {}).get("typical_se_pp"))
+                    first_ss = live_pick._card_score_se(cards[0])
+                    if typ is not None and typ > 0.0 and first_ss is not None:
+                        s0, se0 = first_ss
+                        se0_cap = min(se0, typ)
+                        for c in groups["unsure"]:
+                            ss = live_pick._card_score_se(c)
+                            if ss is not None and abs(s0 - ss[0]) / math.hypot(se0_cap, ss[1]) < live_pick.CLOSE_CALL_Z:
+                                unsure_ids.add(id(c))
+                else:
+                    unsure_ids = {id(c) for c in groups["unsure"]}
+            self._unsure_ids = unsure_ids
+            self._close_call_ids = firm_ids - unsure_ids
+            self._close_call_msg = live_pick.close_call_text(groups, cards)
+        else:
+            self._close_call_ids = set()
+            self._unsure_ids = set()
+            self._close_call_msg = ""
+        self.close_call_label.setText(self._close_call_msg)
+        self.close_call_label.setVisible(bool(self._close_call_msg))
+
         self._show_cards(cards)
         if missing_res and self._active_source == "arena":
             self._populate_missing(missing_res, missing_info[0], missing_info[1])
@@ -887,6 +1047,8 @@ class LivePickPanel(QWidget):
         if self.grid.tiles:
             self._on_card_hovered(self.grid.tiles[0].card)
         self.packUpdated.emit(self.last_result)
+        if sc and cards and self._comeback_context() is not None and sc not in self._comeback_by_set:
+            self._start_comeback_load(sc, self._rank_key)
 
     def _on_rank_ended(self) -> None:
         self._update_controls()
@@ -964,6 +1126,155 @@ class LivePickPanel(QWidget):
             self._help_want = None
             self._start_deck_help(nxt)
 
+    # ------------------------------------------------------------------ background comeback statistics job
+    def _comeback_context(self) -> tuple[int, int, int, str, str] | None:
+        """Return `(pack_number, raw_pack_size, pick_number, event_name, kind)` when comeback stats apply."""
+        if self._active_source != "arena" or not isinstance(self.draft_state, dict):
+            return None
+        if not self.draft_state.get("available") or self.draft_state.get("completed"):
+            return None
+        raw_pack = self.draft_state.get("pack_grp_ids") or self.draft_state.get("pack_cards") or []
+        pnum = int(self.draft_state.get("pack_number") or 0)
+        ps = len(raw_pack)
+        pk = int(self.draft_state.get("pick_number") or 0)
+        ev = str(self.draft_state.get("event_name") or "")
+        kind = str(self.draft_state.get("kind") or "")
+        if not live_pick.comeback_eligible(ps, pk, event_name=ev, kind=kind):
+            return None
+        return pnum, ps, pk, ev, kind
+
+    def _current_lanes(self, set_code: str) -> dict[str, float]:
+        ctx = self._comeback_context()
+        if ctx is None or ctx[0] not in live_pick.LANE_WEIGHTS:
+            return {}
+        idx = self._comeback_by_set.get(str(set_code or "").upper())
+        if not idx:
+            return {}
+        history = (self.draft_state or {}).get("pick_history") or []
+        if not history:
+            return {}
+        return live_pick.open_lanes(history, idx["comeback_map"], idx["colors_map"], pack_number=ctx[0])
+
+    def _card_comeback_info(
+        self,
+        set_code: str,
+        card: dict[str, Any],
+        *,
+        lanes: dict[str, float] | None = None,
+    ) -> tuple[float | None, float | None, float | None, str]:
+        ctx = self._comeback_context()
+        if ctx is None:
+            return None, None, None, ""
+        idx = self._comeback_by_set.get(str(set_code or "").upper())
+        if not idx:
+            return None, None, None, ""
+        by_id, by_name = idx["by_id"], idx["by_name"]
+        cb = None
+        cid = card.get("card_id")
+        if cid is not None and not isinstance(cid, bool):
+            try:
+                cb = by_id.get(int(cid))
+            except (TypeError, ValueError):
+                cb = None
+        if cb is None:
+            nm = str(card.get("name") or "").strip()
+            if nm:
+                cb = by_name.get(nm.casefold())
+                if cb is None and " // " in nm:
+                    cb = by_name.get(nm.split(" // ", 1)[0].strip().casefold())
+        use_lanes = self._current_lanes(set_code) if lanes is None else lanes
+        return live_pick.comeback_with_lane(
+            cb,
+            ctx[1],
+            ctx[2],
+            pack_number=ctx[0],
+            colors=card.get("colors") or "",
+            is_land=bool(card.get("is_land")),
+            lanes=use_lanes,
+            event_name=ctx[3],
+            kind=ctx[4],
+        )
+
+    def _card_comeback_prob(self, set_code: str, card: dict[str, Any]) -> float | None:
+        return self._card_comeback_info(set_code, card)[0]
+
+    def _comeback_tile_lines(self, cb_line: str, lane_tag: str) -> list[tuple[str, str]]:
+        if not cb_line:
+            return []
+        if not lane_tag:
+            return [(cb_line, "muted")]
+        combined = f"{cb_line}, {lane_tag}"
+        if self.grid.fontMetrics().horizontalAdvance(combined) <= self.grid.card_w - 2:
+            return [(combined, "muted")]
+        return [(cb_line, "muted"), (lane_tag, "muted")]
+
+    def _on_grid_size_changed(self, *_a) -> None:
+        if self._shown_cards:
+            prev = self._shown
+            self._show_cards(self._shown_cards, keep_scroll=True)
+            if prev is not None and any(t.card is prev for t in self.grid.tiles):
+                self.grid.set_active(prev)
+
+    def _start_comeback_load(self, set_code: str, rank_key: tuple[Any, ...] | None) -> None:
+        sc = str(set_code or "").upper()
+        fn = getattr(self.api, "draft_stats", None)
+        if not sc or fn is None or rank_key is None or sc in self._comeback_by_set:
+            return
+        if self.stats_task.running:
+            self._stats_want = (sc, rank_key)
+            return
+        self._stats_want = None
+        self._stats_req_key = rank_key
+
+        def job(progress=None, cancel=None):
+            try:
+                payload = fn(sc, "bo1")
+                return dict(set_code=sc, rank_key=rank_key, payload=payload, busy=False)
+            except SetBusy:
+                return dict(set_code=sc, rank_key=rank_key, payload=None, busy=True)
+
+        self.stats_task.run(job, label=f"draft stats {sc}")
+
+    def _on_stats_result(self, res: Any) -> None:
+        if not isinstance(res, dict):
+            return
+        if res.get("rank_key") != self._rank_key:
+            return  # late result for an earlier pack dropped
+        if res.get("busy"):
+            return
+        sc = str(res.get("set_code") or "").upper()
+        if not sc:
+            return
+        idx = _extract_comeback_index(res.get("payload"))
+        self._comeback_by_set[sc] = idx
+        if idx is None or not self._shown_cards or self._comeback_context() is None:
+            return
+        lanes = self._current_lanes(sc)
+        if not any(self._card_comeback_info(sc, c, lanes=lanes)[0] is not None for c in self._shown_cards):
+            return
+        prev = self._shown
+        self._show_cards(self._shown_cards, keep_scroll=True)
+        if prev is not None and any(t.card is prev for t in self.grid.tiles):
+            self._shown = None
+            self._on_card_hovered(prev)
+        elif prev is not None and any(t.card is prev for t in self.missing_grid.tiles):
+            self._shown = None
+            self._on_missing_hovered(prev)
+        elif self.grid.tiles:
+            self._shown = None
+            self._on_card_hovered(self.grid.tiles[0].card)
+
+    def _on_stats_error(self, tb: str) -> None:
+        log.warning("draft stats for live pick comeback failed: %s", tb)
+
+    def _on_stats_ended(self) -> None:
+        self._stats_req_key = None
+        if self._stats_want is not None:
+            sc, rk = self._stats_want
+            self._stats_want = None
+            if rk == self._rank_key and self._comeback_context() is not None and sc not in self._comeback_by_set:
+                self._start_comeback_load(sc, rk)
+
     # ------------------------------------------------------------------ pictures and their lines
     def _rec(self, card: dict[str, Any] | None) -> dict | None:
         cid = (card or {}).get("card_id")
@@ -1008,22 +1319,123 @@ class LivePickPanel(QWidget):
             tip += f" \u26a0 Fewer than {CW.FEW_GAMES}: luck can move it by several points."
         return tip
 
-    def _show_cards(self, cards: list[dict[str, Any]]) -> None:
+    def _unsure_card_note(self, card: dict[str, Any]) -> str:
+        rng = live_pick.score_range_text(card, decimals=1)
+        if not rng:
+            return ""
+        return f"Too few games to judge: its score could be anywhere from {rng}, so it may be better or worse than its place."
+
+    def _few_games_note(self, card: dict[str, Any]) -> str:
+        if not card.get("low_data"):
+            return ""
+        fmt = str((self.last_result or {}).get("fmt") or self.fmt() or "bo1").lower()
+        queue = "Draft" if fmt.startswith("d") else "Sealed"
+        fmt_lbl = "Bo3" if fmt.endswith("3") else "Bo1"
+        expo = live_pick._finite_float(card.get("exposure"))
+        if expo is None or expo <= 0.0:
+            if card.get("value_pp") is None:
+                return ""
+            return f"Few games: fewer than 10 {queue} card-games in {fmt_lbl}, so its value is pulled toward average."
+        rounded = int(round(expo / 10.0) * 10)
+        if rounded < 10:
+            return f"Few games: fewer than 10 {queue} card-games in {fmt_lbl}, so its value is pulled toward average."
+        return f"Few games: about {rounded:,} {queue} card-games in {fmt_lbl}, so its value is pulled toward average."
+
+    def _score_tile_lines(
+        self,
+        word: str,
+        v: Any,
+        hw: float | None,
+        *,
+        tone: str = "",
+        show_pm: bool = True,
+    ) -> list[tuple[str, str]]:
+        """Format the Score/Value line (with optional `±` half-width), wrapping cleanly before elision."""
+        if v is None:
+            return [(f"{word} \u2014", tone)]
+        val_s = f"{float(v):+.2f}"
+        pm_s = f"\u00b1{hw:.2f}" if (show_pm and hw is not None) else ""
+        fm = self.grid.fontMetrics()
+        avail = self.grid.card_w
+        if pm_s:
+            one = f"{word} {val_s} {pm_s}"
+            if fm.horizontalAdvance(one) <= avail:
+                return [(one, tone)]
+            left = f"{word} {val_s}"
+            if fm.horizontalAdvance(left) <= avail and fm.horizontalAdvance(pm_s) <= avail:
+                return [(left, tone), (pm_s, tone)]
+            right = f"{val_s} {pm_s}"
+            if fm.horizontalAdvance(word) <= avail and fm.horizontalAdvance(right) <= avail:
+                return [(word, tone), (right, tone)]
+            return [(word, tone), (val_s, tone), (pm_s, tone)]
+        one = f"{word} {val_s}"
+        if fm.horizontalAdvance(one) <= avail:
+            return [(one, tone)]
+        return [(word, tone), (val_s, tone)]
+
+    def _show_cards(self, cards: list[dict[str, Any]], *, keep_scroll: bool = False) -> None:
         """The pack as pictures, in the given order."""
+        scroll_v = self.grid.verticalScrollBar().value() if keep_scroll else 0
         sc = str((self.last_result or {}).get("set_code") or self.selected_set() or "")
         cards = [c for c in cards if not live_pick.is_basic_land(c, str(c.get("name") or ""))]
-        by_score = (self.last_result or {}).get("sort") == "color_penalty" and not self._ordered_by_rate()
+        self._shown_cards = list(cards)
+        if not cards:
+            self._close_call_ids = set()
+            self._unsure_ids = set()
+            self._close_call_msg = ""
+            self.close_call_label.setText("")
+            self.close_call_label.setVisible(False)
+        ordered_by_rate = self._ordered_by_rate()
+        by_score = (self.last_result or {}).get("sort") == "color_penalty" and not ordered_by_rate
+        lanes = self._current_lanes(sc)
+        self._has_lane_tag = False
         items = []
         for i, c in enumerate(cards, 1):
             v = c.get("rank_value_pp") if by_score else c.get("value_pp")
             word = "Score" if by_score else "Value"
             fit = str(c.get("color_fit") or "")
-            low = " \u26a0" if c.get("low_data") else ""
-            lines = self._rate_lines(c) + [(f"{word} \u2014" if v is None else f"{word} {v:+.2f}{low}", ""), (fit, FIT_TONE.get(fit, "muted"))]
-            tip = (str(c.get("name") or ""), self._rate_tip(c), str(c.get("rank_note") or "") if by_score else "",
-                   LOW_DATA if low else "", str(c.get("color_fit_detail") or ""), "Click to see the card full size.")
-            items.append(dict(card=c, lines=lines, badge=str(c.get("rank", i)), tooltip="\n".join(x for x in tip if x)))
+            is_close = id(c) in self._close_call_ids
+            is_unsure = id(c) in self._unsure_ids
+            hw = None if ordered_by_rate else live_pick.card_half_width_pp(c)
+            score_lines = self._score_tile_lines(
+                word,
+                v,
+                hw,
+                tone="warn" if is_unsure else "",
+                show_pm=not ordered_by_rate,
+            )
+            lines = self._rate_lines(c) + score_lines + [(fit, FIT_TONE.get(fit, "muted"))]
+            shown_p, old_p, lane_v, pair = self._card_comeback_info(sc, c, lanes=lanes)
+            cb_line, lane_tag, cb_tip = live_pick.format_comeback_with_lane(shown_p, old_p, lane_v, pair)
+            if lane_tag:
+                self._has_lane_tag = True
+            lines.extend(self._comeback_tile_lines(cb_line, lane_tag))
+            close_tip = CLOSE_CALL_CARD_NOTE if is_close else ""
+            unsure_tip = self._unsure_card_note(c) if is_unsure else ""
+            few_tip = self._few_games_note(c)
+            tip = (
+                str(c.get("name") or ""),
+                self._rate_tip(c),
+                str(c.get("rank_note") or "") if by_score else "",
+                close_tip,
+                unsure_tip,
+                cb_tip,
+                few_tip,
+                str(c.get("color_fit_detail") or ""),
+                "Click to see the card full size.",
+            )
+            items.append(
+                dict(
+                    card=c,
+                    lines=lines,
+                    badge=str(c.get("rank", i)),
+                    tooltip="\n".join(x for x in tip if x),
+                    border_tone="warn" if is_close else "",
+                )
+            )
         self.grid.set_tiles(sc, items)
+        if keep_scroll:
+            self.grid.verticalScrollBar().setValue(scroll_v)
         if not cards:
             self._clear_details()
 
@@ -1129,7 +1541,7 @@ class LivePickPanel(QWidget):
         for c in cards:
             v = c.get("value_pp")
             lines = self._rate_lines(c)[:1] + [("Value \u2014" if v is None else f"Value {v:+.2f}", "")]
-            tip = (str(c.get("name") or ""), self._rate_tip(c), "Taken by another drafter.")
+            tip = (str(c.get("name") or ""), self._rate_tip(c), self._few_games_note(c), "Taken by another drafter.")
             items.append(dict(card=c, lines=lines, tooltip="\n".join(x for x in tip if x)))
         self.missing_grid.set_tiles(str((self.last_result or {}).get("set_code") or self.selected_set() or ""), items)
         was_hidden = self.missing_box.isHidden()
@@ -1140,10 +1552,19 @@ class LivePickPanel(QWidget):
 
     # ------------------------------------------------------------------ details of one card
     def _on_missing_hovered(self, card: dict[str, Any]) -> None:
-        self._show_details(card, ["Taken by another drafter"])
+        parts = ["Taken by another drafter"]
+        few = self._few_games_note(card)
+        if few:
+            parts.append(escape(few))
+        self._show_details(card, parts)
 
     def _on_card_hovered(self, card: dict[str, Any]) -> None:
         parts = []
+        by_score = (self.last_result or {}).get("sort") == live_pick.SORT_DEFAULT and not self._ordered_by_rate()
+        if by_score:
+            sr = live_pick.score_range_text(card, decimals=1)
+            if sr:
+                parts.append(escape(f"Score range {sr}"))
         has_adj = (
             card.get("rank_value_pp") not in (None, card.get("value_pp"))
             or abs(float(card.get("help_pp") or 0.0)) >= 0.005
@@ -1151,12 +1572,25 @@ class LivePickPanel(QWidget):
         )
         if not self._ordered_by_rate() and has_adj and card.get("rank_note"):
             parts.append(escape(str(card.get("rank_note") or "")))             # (how the score differs from the value)
+        if id(card) in self._close_call_ids:
+            parts.append(escape(CLOSE_CALL_CARD_NOTE))
+        if id(card) in self._unsure_ids:
+            unote = self._unsure_card_note(card)
+            if unote:
+                parts.append(escape(unote))
+        sc = str((self.last_result or {}).get("set_code") or self.selected_set() or "")
+        shown_p, old_p, lane_v, pair = self._card_comeback_info(sc, card)
+        cb_line, lane_tag, cb_tip = live_pick.format_comeback_with_lane(shown_p, old_p, lane_v, pair)
+        if cb_tip:
+            head_cb = f"{cb_line}, {lane_tag}" if lane_tag else cb_line
+            parts.append(escape(f"{head_cb} \u2014 {cb_tip}"))
         fit = escape(str(card.get("color_fit") or ""))
         if card.get("color_fit_detail"):
             fit += ": " + escape(str(card["color_fit_detail"]))
         parts.append(fit)
-        if card.get("low_data"):
-            parts.append(escape(LOW_DATA))
+        few = self._few_games_note(card)
+        if few:
+            parts.append(escape(few))
         self._show_details(card, parts)
 
     def _show_details(self, card: dict[str, Any], parts: list[str]) -> None:
@@ -1177,6 +1611,7 @@ class LivePickPanel(QWidget):
         self.log_task.wait(ms)
         self.rank_task.wait(ms)
         self.help_task.wait(ms)
+        self.stats_task.wait(ms)
 
 
 class LivePickHelperDialog(QDialog):

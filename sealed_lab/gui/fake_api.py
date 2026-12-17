@@ -418,6 +418,67 @@ def draft_sleepers(set_code: str, refresh: bool = False) -> dict:
     )
 
 
+def pool_luck(set_code: str, fmt: str = "bo1", refresh: bool = False) -> dict:
+    """Synthetic descriptive Pool luck summary for fake_api (TST Bo1 available with skill comparison; Bo3 available without 100+ skill)."""
+    from sealed_lab import pool_luck as PL
+
+    sc = set_code.upper()
+    _guard(sc)
+    if fmt not in PL.FORMATS:
+        raise ValueError(f"format must be one of {PL.FORMATS}")
+    if fmt == "bo1":
+        by_fifth = [53.2, 55.1, 56.7, 58.3, 60.8]
+        n_games_each = [8240, 8310, 8450, 8620, 8880]
+        n_events_each = [1560, 1560, 1560, 1560, 1560]
+        est, se = 5.20, 0.56
+        f100 = dict(
+            events=1620,
+            games=9100,
+            pool=[6.10, 1.35],
+            pool_lo=6.10 - 1.96 * 1.35,
+            pool_hi=6.10 + 1.96 * 1.35,
+            skill=[17.20, 1.45],
+            skill_lo=17.20 - 1.96 * 1.45,
+            skill_hi=17.20 + 1.96 * 1.45,
+            pool_steps=[[1.2, 1.4], [2.8, 1.4], [4.3, 1.4], [6.10, 1.35]],
+        )
+    else:
+        by_fifth = [54.6, 55.9, 56.8, 58.0, 59.1]
+        n_games_each = [3210, 3290, 3340, 3410, 3490]
+        n_events_each = [440, 440, 440, 440, 440]
+        est, se = 3.10, 0.98
+        f100 = None
+    fifths = [
+        dict(fifth=i + 1, label=PL.FIFTH_LABELS[i], wr_pct=by_fifth[i], n_games=n_games_each[i], n_events=n_events_each[i])
+        for i in range(5)
+    ]
+    return dict(
+        version=PL.POOL_LUCK_VERSION,
+        stamp=f"fake|c|{fmt}",
+        available=True,
+        too_few=False,
+        set_code=sc,
+        fmt=fmt,
+        reason="",
+        n_games=sum(n_games_each),
+        n_events=sum(n_events_each),
+        n_pool_games=sum(n_games_each),
+        n_pool_events=sum(n_events_each),
+        wr_pct=float(sum(w * n for w, n in zip(by_fifth, n_games_each)) / sum(n_games_each)),
+        pool_cuts=[8.6, 10.0, 11.3, 12.8],
+        by_fifth=by_fifth,
+        fifths=fifths,
+        pool_top_bottom=[est, se],
+        pool_top_bottom_lo=est - 1.96 * se,
+        pool_top_bottom_hi=est + 1.96 * se,
+        fifths_100=f100,
+        min_events=PL.MIN_EVENTS,
+        min_skill_100_events=PL.MIN_SKILL_100_EVENTS,
+        note=PL.POOL_LUCK_NOTE,
+        cached=False,
+    )
+
+
 def splash_economics(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:
     """Synthetic splash economics by fixer count for fake_api."""
     from sealed_lab import report as R
@@ -1247,6 +1308,10 @@ def draft_stats(set_code: str, fmt: str = "bo1", refresh: bool = False) -> dict:
         wheel_prob = max(0.01, min(0.95, (ata - 1.5) / 11.5 + rng.gauss(0.0, 0.05)))
         n_wheeled = min(n_opened, max(0, int(round(n_opened * wheel_prob))))
         wheel_prob = round(n_wheeled / n_opened, 4)
+        comeback = [wheel_prob] + [
+            round(max(0.004, min(0.996, wheel_prob * (0.90 ** k) + (0.04 if ata > 9.0 else 0.0) * k)), 4)
+            for k in range(1, 6)
+        ]
         s1 = rng.randint(600, 3500)
         t1 = min(s1, max(1, int(round(s1 * max(0.03, min(0.95, (10.0 - ata) / 11.0))))))
         s2 = rng.randint(500, 3000)
@@ -1281,6 +1346,7 @@ def draft_stats(set_code: str, fmt: str = "bo1", refresh: bool = False) -> dict:
                 n_opened=n_opened,
                 n_wheeled=n_wheeled,
                 wheel_prob=wheel_prob,
+                comeback=comeback,
                 value_pp=v_pp,
                 se_pp=se_pp,
                 exposure=expo,
@@ -1851,10 +1917,16 @@ calc_options: list[dict] = []              # tests: the keyword arguments of eve
 _live_wheel = False                        # tests: True -> the synthetic live read is a wheel pick (Pack 1 Pick 9) with missing cards
 
 
+fake_deck_draft_missing: set[str] = set()
+fake_deck_draft_delay: float = 0.0
+
+
 def reset() -> None:
     """Restore the initial fake state (tests)."""
-    global _live_wheel
+    global _live_wheel, fake_deck_draft_delay
     _live_wheel = False
+    fake_deck_draft_delay = 0.0
+    fake_deck_draft_missing.clear()
     with _lock:
         _anchors.clear()
         _files.clear()
@@ -3710,6 +3782,142 @@ def deck_search_text(set_code: str, result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def deck_draft_availability(set_code: str, event: str) -> tuple[bool, str]:
+    from sealed_lab import config as _cfg, deck_draft as _dd
+
+    sc = str(set_code or "").strip().upper()
+    ev = str(event or "").strip()
+    if not sc:
+        return False, "No set selected."
+    if not ev:
+        return False, "The event of this deck is not known."
+    if _dd.is_sealed_event(ev):
+        return False, _dd.SEALED_REASON
+    with _lock:
+        dfiles = [f for f in _files.get(sc, []) if f.kind == "draft"]
+    canon = _cfg.canonical_event(ev) or ev
+    if any((_cfg.canonical_event(f.event) or f.event) == canon for f in dfiles):
+        return True, ""
+    if canon == "ContenderDraft" and any(
+        (_cfg.canonical_event(f.event) or f.event) == "PremierDraft" and _cfg.is_combined_file(f.path)
+        for f in dfiles
+    ):
+        return True, ""
+    return False, _dd.NO_PICK_FILE_REASON
+
+
+def deck_draft(set_code: str, event: str, draft_id: str, *, cancel=None) -> dict:
+    """Fake Deck Search 'Show draft' backend (deterministic TST packs & picks, supports 1-pick, Pick Two, cancel)."""
+    from sealed_lab import deck_draft as _dd, live_pick
+    from sealed_lab.types import Cancelled
+
+    _guard(set_code)
+    sc = str(set_code or "").strip().upper()
+    ev = str(event or "").strip()
+    did = str(draft_id or "").strip()
+    ok, reason = deck_draft_availability(sc, ev)
+    if not ok:
+        return _dd._empty_result(sc, ev, did, reason)
+    wait_s = max(_delay(), float(fake_deck_draft_delay or 0.0))
+    steps = max(1, int(round(wait_s / 0.01)))
+    for _ in range(steps):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
+        time.sleep(wait_s / steps)
+    if cancel is not None and cancel.is_set():
+        raise Cancelled()
+    if not did or did in fake_deck_draft_missing:
+        return _dd._empty_result(sc, ev, did, _dd.NOT_FOUND_REASON)
+
+    info = card_info(sc)
+    rows = [
+        dict(
+            card_id=cid,
+            name=d["name"],
+            colors=d["colors"],
+            mana_value=float(d["mana_value"]),
+            rarity=d["rarity"],
+            is_land=bool(d["is_land"]),
+            is_basic=bool(d["is_basic"]),
+            produces=d.get("produces") or "",
+            beta=_beta(cid),
+            se=0.011,
+            exposure=4800.0,
+        )
+        for cid, d in info.items()
+    ]
+    spells = sorted(cid for cid, d in info.items() if not d["is_land"])
+    is_pick_two = "picktwo" in ev.lower() or did.lower().startswith("picktwo")
+    picks: list[dict] = []
+    if is_pick_two:
+        for p in (1, 2, 3):
+            for k in range(1, 8):
+                rng = random.Random(f"fakedeckdraft-{did}-{p}-{k}")
+                n_pack = max(2, 16 - 2 * k)
+                pack_ids = rng.sample(spells, min(n_pack, len(spells)))
+                pack_names = [info[c]["name"] for c in pack_ids]
+                by_val = sorted(pack_ids, key=lambda c: -_beta(c))
+                p1 = info[by_val[0]]["name"]
+                p2 = info[by_val[min(len(by_val) - 1, 2 if k % 3 == 0 else 1)]]["name"]
+                picks.append(dict(pack=p, pick=k, pack_cards=pack_names, picked=p1, pick_2=p2, picked_all=[p1, p2], time=""))
+    else:
+        for p in (1, 2, 3):
+            for k in range(1, 15):
+                rng = random.Random(f"fakedeckdraft-{did}-{p}-{k}")
+                pack_ids = rng.sample(spells, min(15 - k, len(spells)))
+                pack_names = [info[c]["name"] for c in pack_ids]
+                if k == 2 and p == 1:
+                    pack_names.append("Mystery Preview Card")
+                by_val = sorted(pack_ids, key=lambda c: -_beta(c))
+                picked = info[by_val[min(len(by_val) - 1, 2 if k % 4 == 0 else 0)]]["name"]
+                picks.append(dict(pack=p, pick=k, pack_cards=pack_names, picked=picked, time=""))
+
+    fmt_req = _dd.review_format(ev)
+    m_fmts = (_models.get(sc) or {}).get("formats") or []
+    used_fmt = fmt_req if fmt_req in m_fmts else fmt_req[1:]
+    from_label = ("Draft " if used_fmt.startswith("d") else "Sealed ") + f"Bo{used_fmt[-1]}" + ("" if used_fmt.startswith("d") else " (no draft model)")
+    pending = sc in _deck_help_pending
+    help_map = None if pending else _fake_deck_help(sc, used_fmt)
+    rev = live_pick.pick_review_from_rows(
+        sc, used_fmt, picks, rows, floor_pp=-1.5, help_pp=help_map, include_pack=True,
+    )
+    known_names = {d["name"] for d in info.values()}
+    for r, e in zip(rev, picks):
+        pc = list(e["pack_cards"])
+        r["pack_cards"] = pc
+        r["picks"] = [n for n in (r.get("picked_names") or []) if n] if r.get("pick_two") else ([r["picked_name"]] if r.get("picked_name") else [])
+        r["pack_ranked"] = _dd._append_pack_basics(pc, list(r.get("pack_ranked") or []))
+        r["n_known"] = sum(1 for c in pc if c in known_names)
+        r["n_unknown"] = len(pc) - r["n_known"]
+        r["values_from"] = from_label
+        r["values_fmt"] = used_fmt
+
+    rng_meta = random.Random(f"fakedeckdraft-meta-{did}")
+    wins = rng_meta.choice([5, 6, 7])
+    losses = rng_meta.choice([1, 2, 3]) if wins < 7 else rng_meta.choice([0, 1, 2])
+    wr_b = rng_meta.choice([0.56, 0.58, 0.60, 0.62])
+    return {
+        "available": True,
+        "reason": "",
+        "rows": rev,
+        "values_from": from_label,
+        "values_fmt": used_fmt,
+        "note": live_pick.PICK_REVIEW_NOTE,
+        "disclaimer": _dd.DECK_DRAFT_DISCLAIMER,
+        "set_code": sc,
+        "event": ev,
+        "draft_id": did,
+        "deck_help_pending": pending,
+        "rank": rng_meta.choice(["Gold", "Platinum", "Diamond", "Mythic"]),
+        "wins": wins,
+        "losses": losses,
+        "record": f"{wins}\u2013{losses}",
+        "win_rate_bucket": wr_b,
+        "win_rate_range": _dd.format_win_rate_range(wr_b),
+        "pick_two": is_pick_two,
+    }
+
+
 def deck_logit_draws(set_code: str, deck: dict[int, int], fmt: str = "bo3") -> list[float]:
     """Deterministic 17-element [draw0, draw1..draw16] logit vector for fake_api Pool Trainer draw-based grading."""
     _guard(set_code)
@@ -3823,6 +4031,7 @@ def live_draft_state(log_path: str | None = None) -> dict:
         "source": "fake://Player.log",
         "detailed_logs": True,
         "event_name": "PremierDraft_TST_20260625",
+        "kind": "human",
         "set_code": "TST",
         "draft_id": "fake-draft-001",
         "pack_number": 1,
@@ -3835,6 +4044,7 @@ def live_draft_state(log_path: str | None = None) -> dict:
         "missing_own_pick_known": True,
         "picked_grp_ids": [90000 + i for i in picked_ids],
         "picked_cards": [_CARDS[i]["name"] for i in picked_ids],
+        "pick_history": [],
         "unknown_ids": [],
         "completed": False,
         "timestamp": "2026-06-25T19:14:00",

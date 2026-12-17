@@ -31,10 +31,11 @@ class CardTile(QWidget):
     hovered = Signal(object)                 # the card's dict itself (a Signal(dict) would hand over a copy)
 
     def __init__(self, store: ImageStore, set_code: str, card: dict[str, Any], width: int, lines: list[tuple[str, str]], badge: str = "",
-                 tooltip: str = "", parent: QWidget | None = None):
+                 tooltip: str = "", parent: QWidget | None = None, border_tone: str = ""):
         super().__init__(parent)
         self.store, self.set_code, self.card, self.badge = store, set_code, card, badge
         self.lines = list(lines)
+        self.border_tone = border_tone
         self.active = False
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -99,6 +100,13 @@ class CardTile(QWidget):
             p.setPen(QPen(sem["accent"], 3))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), corner, corner)
+            if self.border_tone and sem.get(self.border_tone) is not None and self.border_tone != "accent":
+                p.setPen(QPen(sem[self.border_tone], 2))
+                p.drawRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), max(1.0, corner - 1.5), max(1.0, corner - 1.5))
+        elif self.border_tone and sem.get(self.border_tone) is not None:
+            p.setPen(QPen(sem[self.border_tone], 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), corner, corner)
         if self.badge:
             f = sized_font(self.font(), 1, bold=True)
             p.setFont(f)
@@ -123,6 +131,7 @@ class CardGrid(QScrollArea):
     """Tiles in reading order that wrap to the width and scroll; `size_control()` is the slider that sets and remembers their size."""
 
     hovered = Signal(object)                 # the card's dict itself (a Signal(dict) would hand over a copy)
+    widthChanged = Signal(int)               # emitted after `card_w` changes (slider or `set_card_width`)
 
     def __init__(self, store: ImageStore, key: str, default_w: int, parent: QWidget | None = None):
         super().__init__(parent)
@@ -175,13 +184,20 @@ class CardGrid(QScrollArea):
         self.tiles = []
         self.store.prefetch(set_code, [str(i["card"].get("name") or "") for i in items])
         for i in items:
-            t = CardTile(self.store, set_code, i["card"], self.card_w, i["lines"], i.get("badge", ""), i.get("tooltip", ""), self.host)
+            t = CardTile(
+                self.store, set_code, i["card"], self.card_w, i["lines"], i.get("badge", ""), i.get("tooltip", ""),
+                self.host, border_tone=str(i.get("border_tone") or ""),
+            )
             t.hovered.connect(self.hovered)
             self.flow.addWidget(t)
             t.show()
             self.tiles.append(t)
         self.verticalScrollBar().setValue(0)
         self._relayout()
+
+    def _on_theme_changed(self) -> None:
+        for t in self.tiles:
+            t.update()
 
     def set_active(self, card: dict[str, Any] | None) -> None:
         for t in self.tiles:
@@ -198,11 +214,19 @@ class CardGrid(QScrollArea):
         return max([t.sizeHint().height() for t in self.tiles] + [0]) + 4
 
     def set_card_width(self, w: int) -> None:
-        self.card_w = min(max(int(w), CARD_W_MIN), CARD_W_MAX)
+        new_w = min(max(int(w), CARD_W_MIN), CARD_W_MAX)
+        changed = new_w != self.card_w
+        self.card_w = new_w
+        if self.slider.value() != self.card_w:
+            self.slider.blockSignals(True)
+            self.slider.setValue(self.card_w)
+            self.slider.blockSignals(False)
         new_settings().setValue(self.key, self.card_w)
         for t in self.tiles:
             t.set_width(self.card_w)
         self._relayout()
+        if changed:
+            self.widthChanged.emit(self.card_w)
 
     def _relayout(self) -> None:
         self.flow.invalidate()

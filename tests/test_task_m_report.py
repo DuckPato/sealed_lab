@@ -139,7 +139,7 @@ def test_item14_dossier_single_model_no_fallback_ci():
 # ---------------------------------------------------------------------------------------------
 
 def test_item15_public_draft_stats_and_provisional_agree_with_and_without_sleepers(tmp_path, monkeypatch):
-    assert DS.DRAFT_STATS_VERSION == 2
+    assert DS.DRAFT_STATS_VERSION >= 2
     monkeypatch.setenv("SEALED_LAB_HOME", str(tmp_path / "home"))
     sc = "AGR"
     from tests.test_draft_provisional import _register_pick_file, _synthetic_set_data, _write_model, _write_pick_csv
