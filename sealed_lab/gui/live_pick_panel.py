@@ -1201,12 +1201,14 @@ class LivePickPanel(QWidget):
     def _comeback_tile_lines(self, cb_line: str, lane_tag: str) -> list[tuple[str, str]]:
         if not cb_line:
             return []
-        if not lane_tag:
-            return [(cb_line, "muted")]
-        combined = f"{cb_line}, {lane_tag}"
-        if self.grid.fontMetrics().horizontalAdvance(combined) <= self.grid.card_w - 2:
-            return [(combined, "muted")]
-        return [(cb_line, "muted"), (lane_tag, "muted")]
+        fm, avail = self.grid.fontMetrics(), self.grid.card_w - 2
+        if lane_tag:
+            combined = f"{cb_line}, {lane_tag}"
+            if fm.horizontalAdvance(combined) <= avail:
+                return [(combined, "muted")]
+        head, _sep, pct = cb_line.partition(": ")
+        base = [(cb_line, "muted")] if (fm.horizontalAdvance(cb_line) <= avail or not pct) else [(head + ":", "muted"), (pct, "muted")]
+        return base + ([(lane_tag, "muted")] if lane_tag else [])     # a wide font (Linux, 1.25x) wraps rather than cuts the line
 
     def _on_grid_size_changed(self, *_a) -> None:
         if self._shown_cards:
@@ -1467,6 +1469,10 @@ class LivePickPanel(QWidget):
         self.chart = WinrateChart(*got)
         self.chart.setAccessibleName("; ".join(f"{ln['label']} {ln['text']}" for ln in got[0]))
         self._info_lay.insertWidget(2, self.chart)
+        # the chart's least width grows with the font (Linux, 1.25x): widen the panel so nothing in it is cut off
+        m = self._info_lay.contentsMargins()
+        need = self.chart.minimumWidth() + m.left() + m.right() + self.info_scroll.verticalScrollBar().sizeHint().width()
+        self._side.setMinimumWidth(max(328, need + self._side.layout().contentsMargins().left()))
         self.chart_note.setText(
             f"Number under each bar: {'times drawn' if drawn else 'games'}. Grey dot: all decks of those colors. \u201c+\u201d: with a splash. "
             f"17Lands public data, {CW.EVENT_LABEL.get(str(data.get('event')), 'Draft')}, {data.get('games', 0):,} games.")
