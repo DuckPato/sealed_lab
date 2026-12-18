@@ -14,6 +14,7 @@ import scipy.sparse as sp
 
 from sealed_lab.model import pipeline
 from sealed_lab.model import playdraw as pdm
+from tests._lean import LEAN
 
 BASICS = {"Plains", "Island", "Swamp", "Mountain", "Forest"}
 
@@ -52,7 +53,7 @@ def run_on(synth_dir, tmp_path_factory):
 
     api.add_files([str(synth_dir)])
     build_corpus("TST", n_jobs=2, fetch_scryfall=False)
-    meta = pipeline.calculate("TST", n_jobs=2, n_boot=3, n_rep=60, playdraw="on", matchups="off", synergy="off", archcond="off")
+    meta = pipeline.calculate("TST", n_jobs=2, n_boot=3, n_rep=60, playdraw="on", matchups="off", synergy="off", archcond="off", **LEAN)
     model = builder.load_model("TST")
     held = json.loads((synth_dir / "heldout_pools.json").read_text(encoding="utf-8"))
     n2i = {n: i for i, n in enumerate(model.cards.sort("card_id")["name"].to_list())}
@@ -101,7 +102,7 @@ def test_q_is_identical_with_the_layer_off(run_on):
 
     model_on = run_on["model"]
     beta_on = {f: model_on._draws[f]["beta"].copy() for f in model_on.formats}
-    meta_off = pipeline.calculate("TST", n_jobs=2, n_boot=3, n_rep=60, playdraw="off", matchups="off", synergy="off", archcond="off")
+    meta_off = pipeline.calculate("TST", n_jobs=2, n_boot=3, n_rep=60, playdraw="off", matchups="off", synergy="off", archcond="off", **LEAN)
     assert not meta_off["playdraw"]["applied"] and meta_off["playdraw"]["reason"] == "switched off by the user"
     model_off = builder.load_model("TST")
     assert model_off.playdraw is None

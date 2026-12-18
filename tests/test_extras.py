@@ -13,6 +13,7 @@ from scipy.special import expit
 from sealed_lab.model import archetypes as arch_mod
 from sealed_lab.model import cardvalue, design, glm, opponent as om, pipeline, synergy
 from tests.test_attributes import _toy_space
+from tests._lean import LEAN
 
 BASICS = ("Plains", "Island", "Swamp", "Mountain", "Forest")
 
@@ -179,7 +180,7 @@ def calc_x(synth_dir, tmp_path_factory):
 
     api.add_files([str(synth_dir)])
     build_corpus("TST", n_jobs=2, fetch_scryfall=False)
-    meta = pipeline.calculate("TST", n_jobs=2, n_boot=3, n_rep=60, synergy="on", archcond="on", matchups="on", min_pair_games=150)
+    meta = pipeline.calculate("TST", n_jobs=2, n_boot=3, n_rep=60, synergy="on", archcond="on", matchups="on", min_pair_games=150, **LEAN)
     yield dict(home=home, meta=meta, synth=synth_dir)
     mp.undo()
 

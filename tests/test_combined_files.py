@@ -14,6 +14,7 @@ from sealed_lab import api, config
 from sealed_lab.ingest import datasets, game_data, registry
 from sealed_lab.ingest.datasets import RemoteFile
 from sealed_lab.ingest.detect import detect_file, open_binary
+from tests._lean import LEAN
 
 
 def test_event_names():
@@ -226,7 +227,7 @@ def test_no_model_value_changes_when_the_extra_events_are_in_the_file(two_homes,
     vals = {}
     for name in ("with", "without"):
         monkeypatch.setenv("SEALED_LAB_HOME", str(two_homes[name]))
-        meta = pipeline.calculate("TST", n_jobs=2, n_boot=2, quick=True, **pipeline.QUICK_OPTIONS)
+        meta = pipeline.calculate("TST", n_jobs=2, n_boot=2, quick=True, **{**pipeline.QUICK_OPTIONS, **LEAN})
         vals[name] = (pl.read_parquet(config.model_dir("TST") / "cards.parquet"), meta)
         assert "bo1x" not in meta["formats"] and "bo1x" not in (meta.get("n_games") or {})
     assert vals["with"][0].equals(vals["without"][0])

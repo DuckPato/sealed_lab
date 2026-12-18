@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, 
 
 from sealed_lab.attribution import CREDIT_TEXT, credit_html
 
+from . import helptext as H
 from .datasets_ui import DatasetPanel
 from .deck_search_tab import DeckSearchTab
 from .draft_assistant_tab import DraftAssistantTab
@@ -158,7 +159,8 @@ class MainWindow(QMainWindow):
         self.draft_assistant_tab = DraftAssistantTab(self.api)
         self.tabs.insertTab(self.tabs.indexOf(self.pool_tab) + 1, self.draft_assistant_tab, "Draft Assistant")   # live pick, pick list, colors so far
         self.format_explorer_tab = FormatExplorerTab(self.api, self.deck_search_tab)
-        self.tabs.addTab(self.format_explorer_tab, "Format Explorer")      # cards by color pair, and the Deck Search page (real decks that played a card)
+        fd_idx = self.tabs.addTab(self.format_explorer_tab, "Format Discovery")
+        self.tabs.setTabToolTip(fd_idx, H.FORMAT_DISCOVERY_TIP)
         self.my_events_tab = MyEventsTab(self.api)
         self.tabs.addTab(self.my_events_tab, "My Events")          # your own Sealed and Draft events, from the Arena log
         self.mode_switch = _ModeSwitch(self.tabs.tabBar())
@@ -219,10 +221,11 @@ class MainWindow(QMainWindow):
         self.sets_tab.setsChanged.connect(self.pool_tab.refresh_sets)
         self.sets_tab.setsChanged.connect(self.report_tab.refresh_sets)
         self.sets_tab.setsChanged.connect(self.deck_search_tab.refresh_sets)
-        self.sets_tab.setsChanged.connect(self.format_explorer_tab.pair_page.refresh_sets)
+        self.sets_tab.setsChanged.connect(self.format_explorer_tab.refresh_sets)
         self.pool_tab.modeRequested.connect(self.set_mode)
         self.sets_tab.setsChanged.connect(self.draft_assistant_tab.refresh_sets)
         self.pool_tab.archetypeRequested.connect(self.show_archetype)
+        self.report_tab.profileRequested.connect(self.show_discovery_profile)
         self.pool_tab.similarPoolsRequested.connect(self.show_similar_pools)
         self.pool_tab.livePickRequested.connect(self.open_live_pick)
         self.pool_tab.poolChanged.connect(self.report_tab.set_pool)            # the Report tab shows what applies to the pool (a section and marks)
@@ -331,7 +334,7 @@ class MainWindow(QMainWindow):
         self._mode = mode
         self.pool_tab.set_mode(mode)
         self.report_tab.set_mode(mode)
-        self.format_explorer_tab.pair_page.set_mode(mode)      # (the Deck Search page does not follow it)
+        self.format_explorer_tab.set_mode(mode)                # (the Deck Search page does not follow it)
         self.modeChanged.emit(mode)
 
     # ------------------------------------------------------------------ new 17lands data
@@ -355,7 +358,7 @@ class MainWindow(QMainWindow):
         self.pool_tab.set_calculating(sets)
         self.report_tab.set_calculating(sets)
         self.deck_search_tab.set_calculating(sets)
-        self.format_explorer_tab.pair_page.set_calculating(sets)
+        self.format_explorer_tab.set_calculating(sets)
         self.draft_assistant_tab.set_calculating(sets)
         self.datasets.set_locked_sets(sets)
 
@@ -364,6 +367,12 @@ class MainWindow(QMainWindow):
         self.set_mode("sealed")                  # (the archetype blocks are Sealed sections)
         self.tabs.setCurrentWidget(self.report_tab)
         self.report_tab.show_pair(code, fmt, pair)
+
+    def show_discovery_profile(self, code: str, fmt: str, key: str) -> None:
+        """The Report's archetype link: Format Discovery, that set and format, that archetype's profile."""
+        self.tabs.setCurrentWidget(self.format_explorer_tab)
+        self.format_explorer_tab.discovery_ctrl.set_choice(code, fmt)
+        self.format_explorer_tab.show_archetype(key)
 
     def show_deck_search_tab(self) -> None:
         """The Format Explorer tab, on its Deck Search page."""

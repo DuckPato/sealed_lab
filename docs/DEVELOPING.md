@@ -87,6 +87,17 @@ hold-out tests that never changed a model; about 40% faster) and stores `quick: 
 (the default for the API, CLI and research scripts) nothing changes.
 
 ## Tests and fake data
-`python -m pytest -q` (Linux or Windows). `python -m sealed_lab cli synth OUTDIR --scale 0.3` writes a synthetic
-set in exact 17lands format with known card strengths, used by the tests. `SEALED_LAB_FAKE_API=1 python -m
-sealed_lab` runs the GUI on fake data.
+`python -m pytest -q` (Linux or Windows) runs the suite sequentially (one process, the default — and what GitHub CI uses).
+
+For faster local runs you can **optionally** run test files side by side with `scripts/run_tests.py`:
+
+```
+python scripts/run_tests.py [--jobs N] [--quick] [pytest args...]
+```
+
+- `--jobs 1` (the default) runs plain sequential pytest, identical to `python -m pytest`.
+- `--jobs N` (`N > 1`) runs `pytest -n N --dist loadfile` (requiring `uv sync --frozen --extra dev` for `pytest-xdist`). **2–3 workers is the advice**: higher values can put heavy load on the PC, so `--jobs` is capped at 4 and prints a warning above 3.
+- `--quick` sets `SEALED_LAB_QUICK_TESTS=1` (the quick subset run on GitHub).
+- When the run finishes, `run_tests.py` restores `docs/screenshots` and prints the wall time.
+
+`python -m sealed_lab cli synth OUTDIR --scale 0.3` writes a synthetic set in exact 17lands format with known card strengths, used by the tests. `SEALED_LAB_FAKE_API=1 python -m sealed_lab` runs the GUI on fake data.

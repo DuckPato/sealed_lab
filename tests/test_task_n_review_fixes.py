@@ -52,6 +52,7 @@ def test_show_after_hide_reads_changes_made_while_hidden(tmp_path):
     tab.show()                                      # nothing changed this time: no extra read
     app.processEvents()
     assert len(reads) == n0 + 1
+    tab.wait(2000)
     tab.close()
 
 

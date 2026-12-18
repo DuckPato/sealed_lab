@@ -174,6 +174,9 @@ def test_plugin_works_in_real_pytest_run_and_cli_prints_it(tmp_path):
     env[prog.ENV_VAR] = str(prog_file)
     env["PYTHONPATH"] = str(ROOT)
     env.pop("SEALED_LAB_QUICK_TESTS", None)                  # (the GitHub workflow sets it; the inner run counts all 3 tests)
+    for k in list(env):                                      # inner pytest is a fresh top-level run, not an xdist worker
+        if k.startswith("PYTEST_XDIST_"):
+            env.pop(k, None)
     r = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", f"--junitxml={xml_file}", "tests/test_setinfo.py"],
         cwd=str(ROOT),

@@ -3,6 +3,27 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 0.2.17 (2026-12-18)
+
+- **Format Discovery** replaces the Format Explorer tab (information only; the model, the builder and the pick advice are unchanged):
+  - **Meta map:** every archetype by how it wins against the format's average deck (players of the same skill) and how popular it
+    is, with ranges, sorted into popular / niche and strong / weak only when the numbers are clear.
+  - **Archetypes:** one archetype's deck structure, core, signature and best cards, cards that lose value, what winning decks do
+    differently, how it wins, its sub-archetypes when the data shows them, and its week-by-week share and effect. The Report's
+    archetype blocks link here.
+  - **Card relations:** a card's effect in each color pair, the cards it is most often played with, and whether any pair with it
+    does better than the two cards on their own (with a plain note when no pair stands out, the usual case).
+  - **Over time:** share and effect week by week, with each week's player skill, rising / falling / steady verdicts and the cards
+    whose play rate changed most.
+  - Draft (Premier Draft), Sealed Bo1 and Sealed Bo3 are never mixed. No matchup table: 17Lands records only the colors an
+    opponent showed, which depends on how long the game lasted.
+  - Made to read at a glance: each page opens with a short line and an ⓘ for the details, key numbers as tiles, bars instead
+    of number columns, card pictures in the card lists, and week-by-week lines.
+  - Works for every set: when a set has no Draft model (the Sets tab's "Also build draft models" is off), Draft pages use the
+    games themselves, with a note on how to get the full numbers.
+- **Ready-made sets** (TRK FRA HOB MSH SOS): same 17Lands data as 0.2.16 (no new files), now with their Format Discovery pages
+  ready to open.
+
 ## 0.2.16 (2026-12-17)
 
 - **Live pick shows how sure each score is** (information only; the order of the cards is unchanged):

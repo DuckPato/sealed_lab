@@ -1015,12 +1015,32 @@ def pair_cards(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict
 
 def pair_specialists(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict:
     """Single-color and colorless cards that do clearly better in some two-color pairs than in others ("Pair specialists" page of the
-    Format Explorer), with a certainty that allows for many cards being tested at once (see `sealed_lab.pair_specialists`).  Built from
+    Format Discovery tab), with a certainty that allows for many cards being tested at once (see `sealed_lab.pair_specialists`).  Built from
     `pair_cards`; purely descriptive.  `available=False` with a plain `reason` when that data is missing for the format."""
     from sealed_lab import pair_specialists as PS
 
     _guard(set_code)
     return PS.pair_specialists(set_code.upper(), fmt, refresh=refresh)
+
+
+def discovery(set_code: str, fmt: str = "draft", refresh: bool = False, progress: Progress | None = None) -> dict:
+    """The Format Discovery pages' data for one set and format ("draft" = Premier Draft, "bo1" / "bo3" = Sealed): archetypes with
+    skill-adjusted effects, popularity and trend, weekly history, archetype profiles and play-rate movers (see
+    `sealed_lab.discovery` and docs/format_discovery/PLAN.md).  Purely descriptive; computed once and cached in the set's cache folder.
+    `available=False` with a plain `reason` when the format has no model or too few games."""
+    from sealed_lab import discovery as DI
+
+    _guard(set_code)
+    return DI.discovery(set_code.upper(), fmt, refresh=refresh, progress=progress)
+
+
+def card_relations(set_code: str, fmt: str, name: str) -> dict:
+    """One card in one format: its effect in each color pair, the cards it is most often played with (habit, not strength) and pair
+    estimates beyond the two cards' own values, with intervals and a plain note on whether any pair beats chance."""
+    from sealed_lab import discovery as DI
+
+    _guard(set_code)
+    return DI.card_relations(set_code.upper(), fmt, name)
 
 
 def archetype_wins(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:

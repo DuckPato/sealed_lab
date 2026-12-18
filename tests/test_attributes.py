@@ -15,6 +15,7 @@ from sealed_lab.ingest import scryfall as S
 from sealed_lab.model import attributes as at
 from sealed_lab.model import cardvalue, crossset, design, glm, pipeline, structure
 from tests.test_cards_scryfall import FakeSession
+from tests._lean import LEAN
 
 
 # ---------------------------------------------------------------------------------------------
@@ -315,7 +316,7 @@ def attr_calc(tmp_path_factory):
         build_corpus("TST", n_jobs=2, fetch_scryfall=False)
         rng = np.random.default_rng(5)
         _fake_set(home, "OTH", {"bo3": rng.normal(size=structure.N_FEATURES) * 0.05}, rng.uniform(0.5, 2, structure.N_FEATURES))
-        meta = pipeline.calculate("TST", n_jobs=2, n_boot=2, recency="off", attributes="on", crossset="on")
+        meta = pipeline.calculate("TST", n_jobs=2, n_boot=2, recency="off", attributes="on", crossset="on", **LEAN)
         from sealed_lab.model.artifact import SetModel
 
         mdir = home / "sets" / "TST" / "model"

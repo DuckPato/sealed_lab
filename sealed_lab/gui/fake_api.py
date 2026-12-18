@@ -712,6 +712,554 @@ def pair_specialists(set_code: str, fmt: str = "draft", refresh: bool = False) -
     return PS.compute(pc, sc, fmt)
 
 
+# --------------------------------------------------------------------------- Format Discovery (PLAN.md section 5)
+
+_DISCOVERY_LABELS: list[tuple[str, str, str, str]] = [
+    ("WU", "WU (Azorius)", "WU", "pair"),
+    ("WB", "WB (Orzhov)", "WB", "pair"),
+    ("WR", "WR (Boros)", "WR", "pair"),
+    ("WG", "WG (Selesnya)", "WG", "pair"),
+    ("UB", "UB (Dimir)", "UB", "pair"),
+    ("UR", "UR (Izzet)", "UR", "pair"),
+    ("UG", "UG (Simic)", "UG", "pair"),
+    ("BR", "BR (Rakdos)", "BR", "pair"),
+    ("BG", "BG (Golgari)", "BG", "pair"),
+    ("RG", "RG (Gruul)", "RG", "pair"),
+    ("WUB", "WUB (Esper)", "WUB", "triad"),
+    ("UBR", "UBR (Grixis)", "UBR", "triad"),
+    ("WBG", "WBG (Abzan)", "WBG", "triad"),
+]
+
+_FAKE_ROLE_POOL = ("removal", "card_advantage", "flyer", "offense_early", "defense_early", "late_payoff", "trick", "token_maker")
+
+
+def _fake_card_roles(cid: int, d: dict) -> list[str]:
+    if d.get("is_land"):
+        return []
+    roles: list[str] = []
+    mv = float(d.get("mana_value") or 0)
+    if d.get("is_creature"):
+        roles.append("creature")
+        if mv <= 2:
+            roles.append("offense_early" if cid % 2 == 0 else "defense_early")
+        elif mv >= 5:
+            roles.append("late_payoff")
+        if cid % 3 == 0:
+            roles.append("flyer")
+        if cid % 5 == 0:
+            roles.append("token_maker")
+    else:
+        roles.append("removal" if cid % 2 == 0 else "trick")
+        if cid % 4 == 1:
+            roles.append("card_advantage")
+    return roles[:4]
+
+
+def _discovery_fmt_label(fmt: str) -> str:
+    return {"draft": "Premier Draft", "bo1": "Sealed Bo1", "bo3": "Sealed Bo3"}.get(fmt, fmt)
+
+
+def discovery(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict:
+    """Synthetic Format Discovery bundle implementing the exact contract in docs/format_discovery/PLAN.md section 5.
+
+    Includes 10 pairs + 3 triads, 6 weeks, profiles for every archetype, thin-week null effects,
+    WU with variants.found = True, WBG with winners = None, and realistic card movers.
+    """
+    sc = (set_code or "").upper()
+    _guard(sc)
+    time.sleep(max(0.0, _delay() * 1.5))
+    fmt = str(fmt or "draft").lower()
+    if fmt not in ("draft", "bo1", "bo3"):
+        raise ValueError(f"Unknown format: {fmt!r}")
+
+    if fmt in _no_sealed(sc):
+        return dict(
+            available=False,
+            reason=_no_sealed(sc)[fmt],
+            set_code=sc,
+            fmt=fmt,
+            fmt_label=_discovery_fmt_label(fmt),
+            stamp="",
+            n_games=0,
+            n_decks=0,
+            date_from="",
+            date_to="",
+            notes=[_no_sealed(sc)[fmt]],
+            archetypes=[],
+            weeks=[],
+            history={},
+            profiles={},
+            movers=[],
+        )
+    if _is_pick_set(sc) and fmt != "draft":
+        reason = f"Not enough games of this format: {sc} has only 17Lands pick files (Premier Draft) so far."
+        return dict(
+            available=False,
+            reason=reason,
+            set_code=sc,
+            fmt=fmt,
+            fmt_label=_discovery_fmt_label(fmt),
+            stamp="",
+            n_games=0,
+            n_decks=0,
+            date_from="",
+            date_to="",
+            notes=[reason],
+            archetypes=[],
+            weeks=[],
+            history={},
+            profiles={},
+            movers=[],
+        )
+
+    rng = random.Random(f"discovery_{sc}_{fmt}")
+    scale = {"draft": 1.0, "bo1": 0.42, "bo3": 0.16}[fmt]
+
+    # 6 weeks with realistic slight mean_skill drift upward over the set's life
+    week_dates = [
+        ("2026-10-01", "2026-10-07"),
+        ("2026-10-08", "2026-10-14"),
+        ("2026-10-15", "2026-10-21"),
+        ("2026-10-22", "2026-10-28"),
+        ("2026-10-29", "2026-11-04"),
+        ("2026-11-05", "2026-11-11"),
+    ]
+    week_weights = [0.24, 0.21, 0.18, 0.15, 0.12, 0.10]
+    base_decks = int(round(18500 * scale))
+    base_games = int(round(base_decks * (6.2 if fmt != "bo3" else 5.8)))
+    weeks: list[dict] = []
+    for wi, ((d0, d1), wt) in enumerate(zip(week_dates, week_weights)):
+        wd = max(80, int(round(base_decks * wt)))
+        wg = max(450, int(round(base_games * wt)))
+        weeks.append({
+            "from": d0,
+            "to": d1,
+            "n_games": wg,
+            "n_decks": wd,
+            "mean_skill": round(0.548 + 0.0036 * wi + rng.uniform(-0.001, 0.001), 4),
+        })
+
+    # Archetype base specs: (key, share_wt, effect_pp, se_pp, badge, category, trend_verdict)
+    # Exercises all 5 categories, filled vs hollow (badge=None), rising/falling/steady/too_few
+    specs = [
+        ("WU", 0.132, 1.9, 0.35, "strong", "popular_strong", "rising"),
+        ("BG", 0.124, 1.5, 0.38, "strong", "popular_strong", "steady"),
+        ("WR", 0.118, -1.6, 0.39, "strong", "popular_weak", "falling"),
+        ("UB", 0.106, 0.3, 0.42, None, "unclear", "steady"),
+        ("UR", 0.098, -1.3, 0.44, "likely", "popular_weak", "falling"),
+        ("WG", 0.091, 0.2, 0.45, None, "unclear", "steady"),
+        ("BR", 0.084, 1.4, 0.48, "likely", "niche_strong", "rising"),
+        ("WB", 0.075, -0.4, 0.51, "weak", "unclear", "steady"),
+        ("UG", 0.064, 1.2, 0.52, "likely", "niche_strong", "rising"),
+        ("RG", 0.052, -1.8, 0.56, "strong", "niche_weak", "falling"),
+        ("WUB", 0.024, 1.1, 0.72, "likely", "niche_strong", "too_few"),
+        ("UBR", 0.018, -0.5, 0.88, None, "unclear", "too_few"),
+        ("WBG", 0.014, -2.1, 0.92, "likely", "niche_weak", "too_few"),
+    ]
+    fmt_shift = {"draft": 0.0, "bo1": 0.25, "bo3": -0.2}[fmt]
+    tot_wt = sum(s[1] for s in specs)
+    label_map = {k: (lbl, cols, kind) for k, lbl, cols, kind in _DISCOVERY_LABELS}
+    nonland_cards = [(cid, d) for cid, d in sorted(_CARDS.items()) if not d["is_land"]]
+
+    archetypes: list[dict] = []
+    history: dict[str, list[dict]] = {}
+    profiles: dict[str, dict] = {}
+
+    for key, swt, eff0, se0, badge, cat, tverdict in specs:
+        label, colors, kind = label_map[key]
+        share = swt / tot_wt
+        nd = max(45, int(round(base_decks * share)))
+        ng = max(250, int(round(nd * (6.2 if fmt != "bo3" else 5.8))))
+        share_se = math.sqrt(max(share * (1.0 - share), 1e-6) / max(base_decks, 1))
+        share_lo = max(0.0, round(share - 1.96 * share_se, 4))
+        share_hi = min(1.0, round(share + 1.96 * share_se, 4))
+
+        eff = round(eff0 + (fmt_shift if kind == "pair" else -fmt_shift), 2)
+        se = round(se0 / math.sqrt(max(scale, 0.2)), 2)
+        lo = round(eff - 1.96 * se, 2)
+        hi = round(eff + 1.96 * se, 2)
+        raw_wr = round(min(0.72, max(0.38, 0.554 + eff / 100.0 + rng.uniform(-0.004, 0.004))), 4)
+
+        if tverdict == "rising":
+            sch, ech = round(rng.uniform(1.6, 3.2), 2), round(rng.uniform(0.3, 1.2), 2)
+        elif tverdict == "falling":
+            sch, ech = round(-rng.uniform(1.5, 3.0), 2), round(-rng.uniform(0.3, 1.1), 2)
+        elif tverdict == "steady":
+            sch, ech = round(rng.uniform(-0.4, 0.4), 2), round(rng.uniform(-0.3, 0.3), 2)
+        else:
+            sch, ech = round(rng.uniform(-0.6, 0.6), 2), round(rng.uniform(-0.8, 0.8), 2)
+        s_hw = round(0.7 if kind == "pair" else 1.2, 2)
+        e_hw = round(0.9 if kind == "pair" else 1.8, 2)
+
+        archetypes.append({
+            "key": key,
+            "label": label,
+            "colors": colors,
+            "kind": kind,
+            "n_decks": nd,
+            "n_games": ng,
+            "share": round(share, 4),
+            "share_lo": share_lo,
+            "share_hi": share_hi,
+            "effect_pp": eff,
+            "lo_pp": lo,
+            "hi_pp": hi,
+            "badge": badge,
+            "raw_wr": raw_wr,
+            "category": cat,
+            "trend": {
+                "verdict": tverdict,
+                "share_change_pp": sch,
+                "share_lo_pp": round(sch - s_hw, 2),
+                "share_hi_pp": round(sch + s_hw, 2),
+                "effect_change_pp": ech,
+                "effect_lo_pp": round(ech - e_hw, 2),
+                "effect_hi_pp": round(ech + e_hw, 2),
+            },
+        })
+
+        # Weekly history (triads and late thin weeks intentionally include None effects)
+        hist_rows: list[dict] = []
+        slope_s = (sch / 100.0) / 5.0
+        slope_e = ech / 5.0
+        for wi, wk in enumerate(weeks):
+            w_share = max(0.005, share + slope_s * (wi - 2.5) + rng.uniform(-0.004, 0.004))
+            w_nd = max(8, int(round(wk["n_decks"] * w_share)))
+            w_se_s = math.sqrt(max(w_share * (1.0 - w_share), 1e-6) / max(wk["n_decks"], 1))
+            thin_week = (kind == "triad" and wi in (0, 4, 5)) or (key == "RG" and wi == 5)
+            if thin_week:
+                weff = wlo = whi = None
+            else:
+                weff = round(eff + slope_e * (wi - 2.5) + rng.uniform(-0.35, 0.35), 2)
+                whw = round(se * 1.45, 2)
+                wlo = round(weff - whw, 2)
+                whi = round(weff + whw, 2)
+            hist_rows.append({
+                "week": wi,
+                "share": round(w_share, 4),
+                "share_lo": max(0.0, round(w_share - 1.96 * w_se_s, 4)),
+                "share_hi": min(1.0, round(w_share + 1.96 * w_se_s, 4)),
+                "effect_pp": weff,
+                "lo_pp": wlo,
+                "hi_pp": whi,
+                "n_decks": w_nd,
+            })
+        history[key] = hist_rows
+
+        # Build profile for this archetype using real fake cards matching its colors
+        in_color = [
+            (cid, d) for cid, d in nonland_cards
+            if (not d["colors"]) or all(c in colors for c in d["colors"])
+        ]
+        rng_p = random.Random(f"profile_{sc}_{fmt}_{key}")
+        rng_p.shuffle(in_color)
+
+        has_model_vals = not (fmt == "draft" and "dbo1" not in ((_models.get(sc) or {}).get("formats") or []))
+        v_basis = "model" if has_model_vals else "pair"
+
+        def _card_entry(cid: int, d: dict, base_pr: float, base_val: float, base_lift: float) -> dict:
+            val = round(base_val + rng_p.uniform(-0.35, 0.35), 2)
+            hw = round(rng_p.uniform(0.45, 0.95), 2)
+            pr = round(min(0.96, max(0.08, base_pr + rng_p.uniform(-0.08, 0.08))), 3)
+            return {
+                "name": d["name"],
+                "play_rate": pr,
+                "n_decks": max(15, int(round(nd * pr))),
+                "value_basis": v_basis,
+                "value_pp": val,
+                "lo_pp": round(val - hw, 2),
+                "hi_pp": round(val + hw, 2),
+                "lift": round(base_lift + rng_p.uniform(-0.15, 0.25), 2),
+                "roles": _fake_card_roles(cid, d),
+            }
+
+        core_cards = [_card_entry(cid, d, 0.78 - 0.06 * i, 1.8 - 0.2 * i, 1.35) for i, (cid, d) in enumerate(in_color[:5])]
+        sig_cards = [_card_entry(cid, d, 0.62 - 0.05 * i, 1.3 - 0.15 * i, 2.4 - 0.2 * i) for i, (cid, d) in enumerate(in_color[3:8])]
+        best_cards = [_card_entry(cid, d, 0.55 - 0.04 * i, 2.7 - 0.3 * i, 1.5) for i, (cid, d) in enumerate(in_color[1:6])]
+        avoid_cards = [_card_entry(cid, d, 0.42 - 0.04 * i, -1.6 + 0.18 * i, 0.95) for i, (cid, d) in enumerate(in_color[-5:])]
+
+        # Deck structure: mix of clearly different (>=0.5 cards / >=0.1 MV) and close-to-average rows
+        aggro_bias = -0.35 if key in ("WR", "BR", "RG") else 0.30 if key in ("UB", "UG", "WUB", "UBR") else 0.0
+        wu_shift = 0.9 if key == "WU" else 0.0
+        struct_rows = [
+            {"name": "Creatures", "mean": round(15.1 + wu_shift - aggro_bias * 2.4, 2),
+             "p25": round(13.5 + wu_shift - aggro_bias * 2.4, 1),
+             "p75": round(17.0 + wu_shift - aggro_bias * 2.4, 1), "format_mean": 15.1},
+            {"name": "Lands", "mean": round(16.9 + aggro_bias * 0.4, 2), "p25": 16.0, "p75": 17.0, "format_mean": 16.9},
+            {"name": "Average mana value", "mean": round(3.08 - (0.18 if key == "WU" else 0.0) + aggro_bias * 0.55, 2),
+             "p25": round(2.8 - (0.18 if key == "WU" else 0.0) + aggro_bias * 0.5, 2),
+             "p75": round(3.3 - (0.18 if key == "WU" else 0.0) + aggro_bias * 0.5, 2), "format_mean": 3.08},
+            {"name": "Removal", "mean": round(4.4 + aggro_bias * 1.4, 2), "p25": 3.0, "p75": 6.0, "format_mean": 4.3},
+            {"name": "Card advantage", "mean": round(2.3 + aggro_bias * 1.6, 2), "p25": 1.0, "p75": 3.0, "format_mean": 2.2},
+            {"name": "Flyers", "mean": round(3.8 if "U" in colors or "W" in colors else 1.4, 2),
+             "p25": 2.0 if "U" in colors else 0.0, "p75": 5.0 if "U" in colors else 2.0, "format_mean": 2.5},
+        ]
+        fmt_curve = [("1", 1.8), ("2", 5.6), ("3", 5.4), ("4", 4.1), ("5", 2.7), ("6+", 1.6)]
+        curve_rows = [
+            {
+                "mv": mv_lbl,
+                "mean": round(max(0.4, fm + ((-aggro_bias) if mv_lbl in ("1", "2") else aggro_bias) * 1.1), 2),
+                "format_mean": fm,
+            }
+            for mv_lbl, fm in fmt_curve
+        ]
+
+        # Winners section: WBG intentionally has winners = None per contract/brief
+        if key == "WBG":
+            winners_obj = None
+        else:
+            n_strong = max(25, int(round(nd * 0.24)))
+            n_weak = max(25, int(round(nd * 0.28)))
+            more_list = [
+                {"name": in_color[i][1]["name"], "diff": round(18 - 3 * i, 1),
+                 "lo": round(8 - 2 * i, 1), "hi": round(28 - 3 * i, 1), "clear": True}
+                for i in range(min(3, len(in_color)))
+            ]
+            fewer_list = [
+                {"name": in_color[-1 - i][1]["name"], "diff": round(-16 + 3 * i, 1),
+                 "lo": round(-26 + 3 * i, 1), "hi": round(-6 + 2 * i, 1), "clear": True}
+                for i in range(min(3, len(in_color)))
+            ]
+            shape_list = [
+                {"key": "lands", "label": "Lands", "is_pct": False, "strong_mean": 16.55, "weak_mean": 16.92,
+                 "diff": -0.37, "ci_lo": -0.58, "ci_hi": -0.16, "clear": True},
+                {"key": "two_drops", "label": "2-drops", "is_pct": False, "strong_mean": 6.15, "weak_mean": 5.38,
+                 "diff": 0.77, "ci_lo": 0.34, "ci_hi": 1.20, "clear": True},
+                {"key": "creatures", "label": "Creatures", "is_pct": False, "strong_mean": 15.30, "weak_mean": 15.18,
+                 "diff": 0.12, "ci_lo": -0.35, "ci_hi": 0.59, "clear": False},
+                {"key": "avg_mv", "label": "Average mana value", "is_pct": False, "strong_mean": 3.01, "weak_mean": 3.05,
+                 "diff": -0.04, "ci_lo": -0.11, "ci_hi": 0.03, "clear": False},
+            ]
+            sd = "2+ match wins" if fmt == "bo3" else "5+ wins"
+            wd = "0 match wins" if fmt == "bo3" else "0-2 wins"
+            winners_obj = {
+                "n_strong": n_strong,
+                "n_weak": n_weak,
+                "strong_def": sd,
+                "weak_def": wd,
+                "more": more_list,
+                "fewer": fewer_list,
+                "shape": shape_list,
+            }
+
+        # How it wins: UBR intentionally has how_it_wins = None (no "Best in"); WU leans long, WR leans short, BG steady
+        if key == "UBR":
+            how_obj = None
+        else:
+            if key == "WU":
+                short_eff, long_eff = round(eff - 0.8, 2), round(eff + 0.9, 2)
+            else:
+                short_eff = round(eff + (-2.4 * aggro_bias), 2)
+                long_eff = round(eff + (2.4 * aggro_bias), 2)
+            how_obj = {
+                "short": {"effect_pp": short_eff, "lo_pp": round(short_eff - 1.1, 2), "hi_pp": round(short_eff + 1.1, 2),
+                          "n_games": max(80, int(round(ng * 0.30)))},
+                "long": {"effect_pp": long_eff, "lo_pp": round(long_eff - 1.1, 2), "hi_pp": round(long_eff + 1.1, 2),
+                         "n_games": max(80, int(round(ng * 0.28)))},
+            }
+
+        # Variants: WU has variants.found = True with 2 clear clusters; others found = False
+        if key == "WU":
+            c_names = [d["name"] for _, d in in_color[:6]]
+            variants_obj = {
+                "found": True,
+                "text": "Two repeatable sub-styles split WU decks cleanly across random halves of the data.",
+                "clusters": [
+                    {
+                        "name": "Tempo Flyers",
+                        "share": 0.58,
+                        "effect_pp": round(eff + 0.7, 2),
+                        "lo_pp": round(eff + 0.1, 2),
+                        "hi_pp": round(eff + 1.3, 2),
+                        "cards": c_names[:3],
+                    },
+                    {
+                        "name": "Late-Game Control",
+                        "share": 0.42,
+                        "effect_pp": round(eff - 0.5, 2),
+                        "lo_pp": round(eff - 1.2, 2),
+                        "hi_pp": round(eff + 0.2, 2),
+                        "cards": c_names[3:6],
+                    },
+                ],
+            }
+        else:
+            variants_obj = {
+                "found": False,
+                "text": f"No separate sub-archetypes replicated for {key}; decks form one continuous spectrum.",
+                "clusters": [],
+            }
+
+        profiles[key] = {
+            "structure": {"n_decks": nd, "rows": struct_rows, "curve": curve_rows},
+            "cards": {"core": core_cards, "signature": sig_cards, "best": best_cards, "avoid": avoid_cards},
+            "winners": winners_obj,
+            "how_it_wins": how_obj,
+            "variants": variants_obj,
+        }
+
+    # Card play-rate movers (first half vs second half of the set)
+    movers: list[dict] = []
+    for idx, (cid, d) in enumerate(nonland_cards[:8]):
+        up = idx < 4
+        early = round(0.32 + 0.05 * (idx % 4), 3)
+        delta = round((7.4 - idx * 1.1) if up else -(6.8 - (idx - 4) * 1.0), 2)
+        late = round(min(0.95, max(0.05, early + delta / 100.0)), 3)
+        movers.append({
+            "name": d["name"],
+            "early_rate": early,
+            "late_rate": late,
+            "change_pp": delta,
+            "lo_pp": round(delta - 1.6, 2),
+            "hi_pp": round(delta + 1.6, 2),
+        })
+
+    has_model_vals = not (fmt == "draft" and "dbo1" not in ((_models.get(sc) or {}).get("formats") or []))
+    notes = [
+        f"{_discovery_fmt_label(fmt)} games only; other formats are never mixed in.",
+        "Effects are estimates adjusted for player skill, against the average deck of the format; win rates marked observed are not adjusted.",
+        "Matchups between archetypes are not shown: 17Lands records only the colors an opponent showed during the game, "
+        "and that depends on how the game went (short games show fewer colors).",
+    ]
+    if not has_model_vals:
+        notes.append(
+            f"{sc} has no {_discovery_fmt_label(fmt)} model, so card numbers are each card's effect in that color pair, "
+            "measured in these games. Turn on Also build draft models on the Sets tab and recalculate for model values and pair estimates."
+        )
+
+    return {
+        "available": True,
+        "card_values": "model" if has_model_vals else "pair",
+        "set_code": sc,
+        "fmt": fmt,
+        "fmt_label": _discovery_fmt_label(fmt),
+        "stamp": f"fake_{sc}_{fmt}_v1",
+        "n_games": base_games,
+        "n_decks": base_decks,
+        "date_from": week_dates[0][0],
+        "date_to": week_dates[-1][1],
+        "notes": notes,
+        "archetypes": archetypes,
+        "weeks": weeks,
+        "history": history,
+        "profiles": profiles,
+        "movers": movers,
+    }
+
+
+def card_relations(set_code: str, fmt: str = "draft", name: str = "") -> dict:
+    """Synthetic per-card relations implementing the exact contract in docs/format_discovery/PLAN.md section 5."""
+    sc = (set_code or "").upper()
+    _guard(sc)
+    time.sleep(max(0.0, _delay()))
+    fmt = str(fmt or "draft").lower()
+    if fmt not in ("draft", "bo1", "bo3"):
+        raise ValueError(f"Unknown format: {fmt!r}")
+    if fmt in _no_sealed(sc):
+        return {
+            "available": False,
+            "reason": _no_sealed(sc)[fmt],
+            "name": name,
+            "roles": [],
+            "n_games": 0,
+            "by_archetype": [],
+            "played_with": [],
+            "pairs": [],
+            "pairs_note": _no_sealed(sc)[fmt],
+        }
+
+    cid = _BY_NAME.get((name or "").strip().casefold())
+    if cid is None:
+        # Match by partial prefix or fail cleanly
+        return {
+            "available": False,
+            "reason": f"Card {name!r} was not found in {sc} ({_discovery_fmt_label(fmt)}).",
+            "name": name,
+            "roles": [],
+            "n_games": 0,
+            "by_archetype": [],
+            "played_with": [],
+            "pairs": [],
+            "pairs_note": "No pair data available for this card.",
+        }
+
+    d = _CARDS[cid]
+    cols = "".join(c for c in _COLORS if c in d["colors"])
+    rng = random.Random(f"card_rel_{sc}_{fmt}_{d['name']}")
+    scale = {"draft": 1.0, "bo1": 0.42, "bo3": 0.16}[fmt]
+
+    fit_keys = [k for k, _, cstr, _ in _DISCOVERY_LABELS if (not cols) or all(c in cstr for c in cols)]
+    by_arch: list[dict] = []
+    total_games = 0
+    for k in fit_keys:
+        ng = max(60, int(round(rng.uniform(220, 2400) * scale)))
+        total_games += ng
+        eff = round(rng.uniform(-1.8, 2.9), 2)
+        hw = round(min(2.6, 26.0 / math.sqrt(ng)), 2)
+        by_arch.append({
+            "key": k,
+            "effect_pp": eff,
+            "lo_pp": round(eff - hw, 2),
+            "hi_pp": round(eff + hw, 2),
+            "n_games": ng,
+        })
+    by_arch.sort(key=lambda r: -r["effect_pp"])
+
+    others = [
+        (ocid, od) for ocid, od in sorted(_CARDS.items())
+        if ocid != cid and not od["is_land"] and ((not cols) or (not od["colors"]) or any(c in cols for c in od["colors"]))
+    ]
+    rng.shuffle(others)
+
+    played_with = [
+        {
+            "name": od["name"],
+            "both_decks": max(20, int(round(rng.uniform(90, 950) * scale))),
+            "lift": round(rng.uniform(1.18, 2.35), 2),
+        }
+        for _, od in others[:6]
+    ]
+    played_with.sort(key=lambda r: -r["lift"])
+
+    # PLAN 3.4: No pair beats chance in any of the 5 newest sets; intervals cross zero after shrinkage.
+    # For the first card ("Dawn Knight", cid == 0) return empty pairs to explicitly test the no-reliable-pairs state too.
+    if cid == 0:
+        pairs: list[dict] = []
+        pairs_note = (
+            "No reliable card pairs were found for this card in this set: none beat chance after shrinkage, "
+            "so no pair is labeled a synergy."
+        )
+    else:
+        pairs = []
+        for _, od in others[6:10]:
+            ng = max(50, int(round(rng.uniform(140, 850) * scale)))
+            delta = round(rng.uniform(-0.45, 0.55), 2)
+            hw = round(max(abs(delta) + 0.45, rng.uniform(0.95, 1.65)), 2)  # crosses 0 after shrinkage
+            pairs.append({
+                "name": od["name"],
+                "delta_pp": delta,
+                "lo_pp": round(delta - hw, 2),
+                "hi_pp": round(delta + hw, 2),
+                "n_games": ng,
+            })
+        pairs_note = (
+            "No pair in this set beat chance after shrinkage: every interval crosses zero. "
+            "These estimates are shown for reference only and are not proven synergies."
+        )
+
+    return {
+        "available": True,
+        "name": d["name"],
+        "roles": _fake_card_roles(cid, d),
+        "n_decks": max(20, int(round(total_games / 5.8))),
+        "n_games": total_games,
+        "by_archetype": by_arch,
+        "played_with": played_with,
+        "pairs": pairs,
+        "pairs_note": pairs_note,
+    }
+
+
 def archetype_wins(set_code: str, fmt: str = "bo3", refresh: bool = False) -> dict:
     """Synthetic 'How each archetype wins' profile for fake_api (ECL and FRA simulate no replay data)."""
     from sealed_lab import archetype_wins as AW

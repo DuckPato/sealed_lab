@@ -11,6 +11,7 @@ from scipy.stats import spearmanr
 
 from sealed_lab import api, config
 from sealed_lab.types import Cancelled
+from tests._lean import LEAN
 
 
 @pytest.fixture(scope="session")
@@ -202,7 +203,10 @@ def test_formats_without_data_are_skipped(tmp_path, monkeypatch):
     syn = tmp_path / "syn"
     generate(syn, set_code="TST", seed=1, scale=0.05, events=("PremierDraft", "Sealed"))
     api.add_files([str(syn)])
-    st = api.calculate_set("TST", n_jobs=2, n_boot=2, fetch_scryfall=False)      # the real facade: ingest + model
+    from sealed_lab import deck_help
+    # Live pick's mana and curve help (computed later when skipped) is not what this test checks: about 50 s saved
+    monkeypatch.setattr(deck_help, "ensure_deck_help", lambda *a, **k: None)
+    st = api.calculate_set("TST", n_jobs=2, n_boot=2, fetch_scryfall=False, **LEAN)      # the real facade: ingest + model
     assert st.has_model and not st.stale and st.formats == ["bo1"] and st.built_at
     meta = json.loads((config.model_dir("TST") / "meta.json").read_text(encoding="utf-8"))
     assert meta["formats"] == ["bo1"]

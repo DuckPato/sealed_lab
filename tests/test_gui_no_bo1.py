@@ -145,6 +145,7 @@ def test_deck_search_has_no_bo1_events(win):
 def test_format_explorer_hides_bo1_and_the_comparison_explains_it(win):
     tab = win.format_explorer_tab
     win.tabs.setCurrentWidget(tab)
+    tab.show_pair_cards()
     p = tab.pair_page
     wait_until(lambda: p.set_code() == CODE and p.data is not None and not p.task.running, what="cards by color pair")
     assert p.fmt_combo.findData("bo1") < 0 and p.fmt_combo.findData("bo3") >= 0 and p.fmt_combo.findData("draft") >= 0

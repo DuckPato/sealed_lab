@@ -61,6 +61,7 @@ def win(qapp, tmp_path):
     w.resize(1500, 900)
     w.show()
     w.tabs.setCurrentWidget(w.format_explorer_tab)
+    w.format_explorer_tab.show_pair_cards()
     p = w.format_explorer_tab.pair_page
     wait_until(lambda: p.set_combo.count() >= 1 and p.data is not None and not p.task.running, what="pair cards loaded")
     yield w
@@ -82,14 +83,15 @@ def shown_keys(p) -> set:
 
 def test_tab_is_where_deck_search_was_and_pages_switch(win):
     t = win.format_explorer_tab
-    assert win.tabs.tabText(4) == "Format Explorer" and win.tabs.widget(4) is t
+    assert win.tabs.tabText(4) == "Format Discovery" and win.tabs.widget(4) is t
     assert t.pair_page is page(win) and t.deck_search is win.deck_search_tab
-    assert t.current_page() == "pairs" and t.stack.currentWidget() is t.pair_page
-    assert t.page_buttons["pairs"].text() == "Cards by color pair" and t.page_buttons["pairs"].isChecked()
+    assert list(t.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks"]
+    assert t.current_page() == "pairs" and t.card_relations_host.stack.currentWidget() is t.pair_page
+    assert t.card_relations_host.sub_buttons["pairs"].text() == "Cards by color pair" and t.card_relations_host.sub_buttons["pairs"].isChecked()
     t.page_buttons["decks"].click()
     assert t.current_page() == "decks" and win.deck_search_tab.isVisible() and t.page_buttons["decks"].isChecked()
     t.show_pair_cards()
-    assert t.stack.currentWidget() is t.pair_page and t.page_buttons["pairs"].isChecked()
+    assert t.current_page() == "pairs" and t.card_relations_host.stack.currentWidget() is t.pair_page and t.page_buttons["cards"].isChecked()
     win.tabs.setCurrentWidget(win.sets_tab)
     win.show_deck_search_tab()
     assert win.tabs.currentWidget() is t and t.current_page() == "decks"
@@ -469,7 +471,7 @@ def _num(text: str) -> float:
 
 def test_sealed_vs_draft_page_has_the_headline_columns_and_note(win):
     tab, c = _open_compare(win, "bo1")
-    assert list(tab.page_buttons) == ["pairs", "decks", "compare", "specialists"] and tab.page_buttons["compare"].text() == "Sealed vs Draft"
+    assert list(tab.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks"] and tab.page_buttons["compare"].text() == "Sealed vs Draft"
     assert c.set_code() == tab.pair_page.set_code()
     assert [c.table.horizontalHeaderItem(i).text() for i in range(7)] == [
         "Card", "Sealed", "Draft", "Difference seen", "Likely difference", "Certainty", "Games (Sealed / Draft)"]
@@ -507,7 +509,7 @@ def _open_specialists(win, fmt="draft"):
     s.cache.clear()
     s.data = None
     s.fmt_combo.setCurrentIndex(s.fmt_combo.findData(fmt))
-    tab.page_buttons["specialists"].click()
+    tab.show_specialists()
     s.sync()
     wait_until(lambda: tab.current_page() == "specialists" and s.data is not None and not s.task.running, what="specialists loaded")
     return tab, s
@@ -515,8 +517,8 @@ def _open_specialists(win, fmt="draft"):
 
 def test_pair_specialists_page_has_the_headline_columns_clear_marker_and_note(win):
     tab, s = _open_specialists(win)
-    assert list(tab.page_buttons) == ["pairs", "decks", "compare", "specialists"]
-    assert tab.page_buttons["specialists"].text() == "Pair specialists"
+    assert list(tab.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks"]
+    assert tab.card_relations_host.sub_buttons["specialists"].text() == "Pair specialists"
     assert s.set_code() == tab.pair_page.set_code()
     assert [s.table.horizontalHeaderItem(i).text() for i in range(8)] == [
         "Card", "Best pair", "In best pair", "Gap vs its other pairs (±)", "Weakest pair", "Certainty", "Pairs", "Games"]
@@ -703,7 +705,7 @@ def test_pages_do_not_refill_the_same_answer_when_shown_again(win):
     orig = c._fill
     c._fill = lambda: (filled.append(1), orig())                     # type: ignore[method-assign]
     try:
-        tab.page_buttons["pairs"].click()
+        tab.show_pair_cards()
         tab.page_buttons["compare"].click()
         QApplication.processEvents()
         assert filled == []                                           # same data: the table already has it

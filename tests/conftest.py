@@ -119,8 +119,18 @@ def _no_blocking_message_boxes():
 def _cleanup_closed_qt_windows():
     """Delete closed top-level Qt widgets after each test once their child QThreads are idle.  GUI fixtures call `w.close()`
     without WA_DeleteOnClose, so without this ~200 closed MainWindow trees stay alive in QApplication.topLevelWidgets() and later
-    `apply_theme(qapp, ...)` calls re-style all of them (causing multi-minute stalls and multi-GB memory growth in full runs)."""
+    `apply_theme(qapp, ...)` calls re-style all of them (causing multi-minute stalls and multi-GB memory growth in full runs).
+
+    Also resets `sealed_lab.gui.workers._closing` before and after each test (when already imported): `MainWindow.closeEvent`
+    sets `_closing = True`, which otherwise blocks `TaskController.run()` in whichever test file runs next on the same worker.
+    """
+    workers_mod = sys.modules.get("sealed_lab.gui.workers")
+    if workers_mod is not None:
+        workers_mod.set_closing(False)
     yield
+    workers_mod = sys.modules.get("sealed_lab.gui.workers")
+    if workers_mod is not None:
+        workers_mod.set_closing(False)
     try:
         from PySide6.QtCore import QEvent, QThread
         from PySide6.QtWidgets import QApplication

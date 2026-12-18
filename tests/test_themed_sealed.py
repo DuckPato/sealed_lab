@@ -14,6 +14,7 @@ import pytest
 from sealed_lab import api, config
 from sealed_lab.ingest import corpus, game_data, replay
 from sealed_lab.ingest.detect import detect_file, open_binary
+from tests._lean import LEAN
 
 SEALED = "game_data_public.TST.Sealed.csv.gz"
 
@@ -214,7 +215,7 @@ def no_bo1(tmp_path_factory):
     (syn / "tmp_sealed.csv").rename(syn / "game_data_public.SOS.Sealed.csv")
     api.add_files([str(syn)])
     corpus.build_corpus("SOS", n_jobs=2, fetch_scryfall=False)
-    meta = pipeline.calculate("SOS", n_jobs=2, n_boot=3)
+    meta = pipeline.calculate("SOS", n_jobs=2, n_boot=3, **LEAN)
     yield dict(home=home, synth=syn, meta=meta, n_sealed=n_sealed)
     mp.undo()
 

@@ -126,7 +126,7 @@ def test_title_and_tab_order(make_win):
     win = make_win()
     assert win.windowTitle() == "Limited Lab"
     assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
-        "Sets", "Report", "Deck Builder", "Draft Assistant", "Format Explorer", "My Events"]
+        "Sets", "Report", "Deck Builder", "Draft Assistant", "Format Discovery", "My Events"]
     assert win.tabs.widget(1) is win.report_tab and win.tabs.widget(2) is win.pool_tab
     assert win.tabs.widget(3) is win.draft_assistant_tab and win.tabs.widget(4) is win.format_explorer_tab
     assert win.tabs.widget(5) is win.my_events_tab

@@ -125,28 +125,26 @@ def test_pooled_route_only_switches_on():
 
 # ------------------------------------------------------------------------------------------------ end to end
 @pytest.fixture(scope="module")
-def runs(tmp_path_factory):
-    """The synthetic set calculated with oppflags off and on, each in its own scratch home."""
-    from sealed_lab import api
-    from sealed_lab.ingest.corpus import build_corpus
-    from sealed_lab.model.artifact import SetModel
-    from sealed_lab.synth.generate import generate
+def runs(calc, tmp_path_factory):
+    """"off" = the session's synthetic set as `calc` built it (seed 0, scale 0.3, n_boot 4, default settings, so oppflags off);
+    "on" = a copy of that home (never a link) recalculated with oppflags on and the same settings, which reuses the stored hold-out
+    results of everything the flags don't touch."""
+    import shutil
 
-    out = {}
-    mp = pytest.MonkeyPatch()
-    synth = tmp_path_factory.mktemp("opp_synth")
-    generate(synth, set_code="TST", seed=0, scale=0.3)
-    try:
-        for mode in ("off", "on"):
-            home = tmp_path_factory.mktemp(f"opp_home_{mode}")
-            mp.setenv("SEALED_LAB_HOME", str(home))
-            api.add_files([str(synth)])
-            build_corpus("TST", n_jobs=2, fetch_scryfall=False)
-            meta = pipeline.calculate("TST", n_jobs=2, n_boot=4, oppflags=mode)
-            m = SetModel.load("TST")
-            out[mode] = dict(meta=meta, beta={f: np.array(m.card_beta(f)) for f in meta["formats"]})
-    finally:
-        mp.undo()
+    from sealed_lab.model.artifact import SetModel
+
+    def betas(meta):
+        m = SetModel.load("TST")
+        return {f: np.array(m.card_beta(f)) for f in meta["formats"]}
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("SEALED_LAB_HOME", str(calc["home"]))
+        out = {"off": dict(meta=calc["meta"], beta=betas(calc["meta"]))}
+        home = tmp_path_factory.mktemp("opp_home_on") / "h"
+        shutil.copytree(calc["home"], home)
+        mp.setenv("SEALED_LAB_HOME", str(home))
+        meta = pipeline.calculate("TST", n_jobs=2, n_boot=4, oppflags="on")
+        out["on"] = dict(meta=meta, beta=betas(meta))
     return out
 
 

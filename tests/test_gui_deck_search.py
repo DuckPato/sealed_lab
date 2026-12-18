@@ -93,7 +93,7 @@ def search(t, card: str = "Dawn Knight") -> None:
 
 def test_tab_exists_and_set_combo(win):
     t = win.deck_search_tab
-    assert win.tabs.tabText(win.tabs.indexOf(win.format_explorer_tab)) == "Format Explorer"
+    assert win.tabs.tabText(win.tabs.indexOf(win.format_explorer_tab)) == "Format Discovery"
     assert [t.set_combo.itemData(i) for i in range(t.set_combo.count())] == ["TST"]       # only sets with a corpus
     assert t.set_combo.itemText(0) == "Test Set  TST"
     t.refresh_sets([])

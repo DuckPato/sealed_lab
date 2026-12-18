@@ -160,6 +160,7 @@ def _tab(win, tab):
 
 def prep_pairs(win):
     _tab(win, win.format_explorer_tab)
+    win.format_explorer_tab.show_pair_cards()
     p = win.format_explorer_tab.pair_page
     wait_until(lambda: p.data is not None and not p.task.running, what="pair cards")
     return p.body_split

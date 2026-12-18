@@ -7,6 +7,7 @@ import pytest
 
 from sealed_lab import api
 from sealed_lab.types import Cancelled
+from tests._lean import LEAN
 
 
 def _fake_child(monkeypatch, tmp_path, body: str):
@@ -72,5 +73,6 @@ def test_cancel_reaches_the_child(home, tmp_path, monkeypatch):
 def test_real_calculation_in_a_child_process(synth_dir, home):
     api.add_files([str(synth_dir)])
     seen = []
-    st = api.calculate_set_isolated("TST", progress=lambda f, m: seen.append(f), n_jobs=2, fetch_scryfall=False)
+    st = api.calculate_set_isolated("TST", progress=lambda f, m: seen.append(f), n_jobs=2, n_boot=2, quick=True,
+                                    fetch_scryfall=False, **LEAN)
     assert st.has_model and not st.stale and max(seen) == 1.0

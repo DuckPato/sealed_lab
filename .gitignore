@@ -21,6 +21,9 @@ docs/*
 !docs/SECURITY.md
 !docs/showcase/
 !docs/showcase/*
+!docs/format_discovery/
+docs/format_discovery/*
+!docs/format_discovery/METHODS.md
 *.csv
 *.csv.gz
 *.parquet

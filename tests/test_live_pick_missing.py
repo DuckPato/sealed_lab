@@ -233,7 +233,9 @@ def test_missing_box_hidden_on_normal_read(qapp, tmp_path, monkeypatch):
         assert not tab.live_panel.missing_grid.tiles
     finally:
         workers._closing = True
+        tab.wait(5000)
         tab.close()
+        QApplication.processEvents()
         workers._closing = False
 
 
@@ -271,5 +273,7 @@ def test_missing_box_shows_on_wheel_and_hides_for_manual_pack(qapp, tmp_path, mo
     finally:
         fake_api._live_wheel = False
         workers._closing = True
+        tab.wait(5000)
         tab.close()
+        QApplication.processEvents()
         workers._closing = False

@@ -592,7 +592,30 @@ PAIR_CARDS_TIP = tip(
     "average card, right is better here than in the card's other pairs.  A card counts in a game when it was in the opening hand or drawn.",
     "<b>Read:</b> it describes 17Lands games.  The model, the Deck Builder and the pick advice do not use it.")
 
-FORMAT_EXPLORER_TIP = tip(
-    "Format Explorer",
-    "Two pages.  <b>Cards by color pair</b> shows how each card does in each two-color pair.  <b>Deck Search</b> finds real 17Lands "
-    "decks that played a card.")
+META_MAP_TIP = tip(
+    "Meta map",
+    "<b>What:</b> every two-color pair and main triad placed by its skill-adjusted win-rate difference vs the average deck "
+    "(horizontal, with 95% interval bars) and its share of decks (vertical).  Hollow rings are uncertain.",
+    "<b>Note:</b> matchups are not shown because 17Lands only records the colors an opponent showed during the game.")
+
+ARCHETYPES_TIP = tip(
+    "Archetypes",
+    "<b>What:</b> full profile of each color pair or triad: performance with intervals, weekly history, deck structure and mana "
+    "curve vs the format average, core/signature/best/avoid cards, winning-build differences, short vs long games, and variants.")
+
+CARD_RELATIONS_TIP = tip(
+    "Card relations",
+    "<b>What:</b> how one card performs in each archetype (skill-adjusted, with 95% intervals), cards it is most often played "
+    "with (co-play habit, not strength), and shrunk pair estimates.  Also reaches Cards by color pair and Pair specialists.")
+
+OVER_TIME_TIP = tip(
+    "Over time",
+    "<b>What:</b> how archetype shares and skill-adjusted effects changed across the weeks of the format, alongside each week's "
+    "average player skill, first-half vs second-half trend verdicts, and card play-rate movers.")
+
+FORMAT_DISCOVERY_TIP = tip(
+    "Format Discovery",
+    "Explore a set's meta across Draft, Sealed Bo1 and Sealed Bo3: <b>Meta map</b>, <b>Archetypes</b>, <b>Card relations</b> "
+    "(including Cards by color pair and Pair specialists), <b>Over time</b>, <b>Sealed vs Draft</b>, and <b>Deck Search</b>.")
+
+FORMAT_EXPLORER_TIP = FORMAT_DISCOVERY_TIP

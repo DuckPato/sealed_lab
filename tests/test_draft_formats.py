@@ -18,6 +18,7 @@ from sealed_lab.deck.builder import build_ids
 from sealed_lab.ingest.corpus import load_corpus
 from sealed_lab.model import draftfmt, pipeline
 from sealed_lab.model.artifact import SetModel
+from tests._lean import LEAN
 
 BASICS = ("Plains", "Island", "Swamp", "Mountain", "Forest")
 DRAFT_BOOT = 3
@@ -265,7 +266,7 @@ def test_old_corpus_without_draft_pools_loads_and_builds(calc, held, tmp_path_fa
         mp.setenv("SEALED_LAB_HOME", str(home))
         c = load_corpus("TST")
         assert set(c["pools"].collect()["draft_id"]) <= set(sealed_ids)
-        meta = pipeline.calculate("TST", n_jobs=2, n_boot=2, draft_formats=True, draft_boot=2)
+        meta = pipeline.calculate("TST", n_jobs=2, n_boot=2, draft_formats=True, draft_boot=2, **LEAN)
         assert meta["formats"] == ["bo3", "bo1", "dbo3", "dbo1"]
         m = SetModel.load("TST")
         n2i = {n: i for i, n in enumerate(m.cards.sort("card_id")["name"].to_list())}

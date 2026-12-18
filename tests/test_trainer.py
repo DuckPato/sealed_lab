@@ -14,6 +14,7 @@ import pytest
 from sealed_lab import api, config, trainer
 from sealed_lab.gui import fake_api
 from sealed_lab.model import cardvalue, design, pickprior
+from tests._lean import LEAN
 
 
 # --------------------------------------------------------------------------- Phase 4C: pickprior unit tests
@@ -523,7 +524,7 @@ def test_pick_prior_runs_with_attribute_and_pair_columns(tmp_path, monkeypatch):
     _write_pick_file(synth / "draft_data_public.TST.PremierDraft.csv.gz", names)
     api.add_files([str(synth)])
     build_corpus("TST", n_jobs=2, fetch_scryfall=False)
-    meta = pipeline.calculate("TST", n_jobs=2, n_boot=2, recency="off", attributes="on", synergy="on", pickprior="on")
+    meta = pipeline.calculate("TST", n_jobs=2, n_boot=2, recency="off", attributes="on", synergy="on", pickprior="on", **LEAN)
     pp = meta["pickprior"]
     assert pp["applied"], pp["reason"]
     assert pp["covered"] >= pickprior.MIN_SIGNAL_CARDS and pp["slope"] != 0.0

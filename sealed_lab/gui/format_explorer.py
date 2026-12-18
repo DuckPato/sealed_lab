@@ -1976,84 +1976,200 @@ class PairSpecialistsPage(QWidget):
 
 
 class FormatExplorerTab(QWidget):
-    """The Format Explorer tab: a small switch on top picks the page: "Cards by color pair", "Deck Search", "Sealed vs Draft" or
-    "Pair specialists"."""
+    """The Format Discovery tab: Meta map (first), Archetypes, Card relations (which also reaches Cards by color pair and
+    Pair specialists), Over time, Sealed vs Draft, and Deck Search."""
 
     def __init__(self, api: Any, deck_search: QWidget, parent: QWidget | None = None):
         super().__init__(parent)
+        from .format_discovery import (
+            ArchetypeProfilePage,
+            CardRelationsHost,
+            CardRelationsPage,
+            DiscoveryController,
+            MetaMapPage,
+            OverTimePage,
+        )
+
         self.api = api
         self.deck_search = deck_search
         self.pair_page = PairCardsPage(api)
         self.compare_page = FormatComparePage(api, self.pair_page)
         self.specialists_page = PairSpecialistsPage(api, self.pair_page)
+
+        self.discovery_ctrl = DiscoveryController(api, self)
+        self.meta_page = MetaMapPage(self.discovery_ctrl)
+        self.archetypes_page = ArchetypeProfilePage(self.discovery_ctrl, self.pair_page.store)
+        self.card_relations_page = CardRelationsPage(self.discovery_ctrl, self.pair_page.store)
+        self.card_relations_host = CardRelationsHost(self.card_relations_page, self.pair_page, self.specialists_page)
+        self.over_time_page = OverTimePage(self.discovery_ctrl, self.pair_page.store)
+        self._syncing_sets = False
+
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 8, 0, 0)
         root.setSpacing(0)
         bar = QFrame()
         bar.setProperty("card", True)
-        bl = QHBoxLayout(bar)
+        bl = FlowLayout(bar, spacing=3)
         bl.setContentsMargins(3, 3, 3, 3)
-        bl.setSpacing(3)
         self.page_group = QButtonGroup(self)
         self.page_group.setExclusive(True)
         self.page_buttons: dict[str, QPushButton] = {}
-        for key, label, tip in (("pairs", "Cards by color pair", H.PAIR_CARDS_TIP),
-                                ("decks", "Deck Search", "Search real 17Lands decks by card"),
-                                ("compare", "Sealed vs Draft", "Each card's value in Sealed next to its value in Draft, and how sure the "
-                                                               "data is about the better format"),
-                                ("specialists", "Pair specialists", "Single-color and colorless cards that do clearly better in some "
-                                                                    "color pairs than in others, and how sure the data is")):
+        for key, label, tip in (
+            ("meta", "Meta map", H.META_MAP_TIP),
+            ("archetypes", "Archetypes", H.ARCHETYPES_TIP),
+            ("cards", "Card relations", H.CARD_RELATIONS_TIP),
+            ("over_time", "Over time", H.OVER_TIME_TIP),
+            ("compare", "Sealed vs Draft", "Each card's value in Sealed next to its value in Draft, and how sure the "
+                                           "data is about the better format"),
+            ("decks", "Deck Search", "Search real 17Lands decks by card or archetype"),
+        ):
             b = QPushButton(label)
             b.setCheckable(True)
             b.setToolTip(tip)
-            b.setStyleSheet("QPushButton { padding: 0.25em 0.85em; border-radius: 0.35em; }")
+            b.setStyleSheet("QPushButton { padding: 0.25em 0.8em; border-radius: 0.35em; }")
             b.clicked.connect(lambda _c=False, k=key: self._pick(k))
             self.page_group.addButton(b)
             self.page_buttons[key] = b
             bl.addWidget(b)
-        self.page_buttons["pairs"].setChecked(True)
+        self.page_buttons["meta"].setChecked(True)
         top = QHBoxLayout()
         top.setContentsMargins(12, 0, 12, 0)
-        top.addWidget(bar)
-        top.addStretch(1)
+        top.addWidget(bar, 1)
         root.addLayout(top)
+
         self.stack = QStackedWidget()
-        self.stack.addWidget(self.pair_page)
-        self.stack.addWidget(self.deck_search)
+        self.stack.addWidget(self.meta_page)
+        self.stack.addWidget(self.archetypes_page)
+        self.stack.addWidget(self.card_relations_host)
+        self.stack.addWidget(self.over_time_page)
         self.stack.addWidget(self.compare_page)
-        self.stack.addWidget(self.specialists_page)
+        self.stack.addWidget(self.deck_search)
         root.addWidget(self.stack, 1)
+
         self.pair_page.findDecksRequested.connect(self._find_decks)
-        self.pair_page.choiceChanged.connect(self.compare_page.sync)
-        self.pair_page.choiceChanged.connect(self.specialists_page.sync)
+        self.pair_page.choiceChanged.connect(self._on_pair_choice_changed)
+        self.discovery_ctrl.choiceChanged.connect(self._on_discovery_choice_changed)
+
+        self.meta_page.archetypeSelected.connect(self.show_archetype)
+        self.archetypes_page.cardSelected.connect(self.show_card_relations)
+        self.archetypes_page.seeDecksRequested.connect(self._find_archetype_decks)
+        self.archetypes_page.backToMetaRequested.connect(self.show_meta_map)
+        self.card_relations_page.archetypeSelected.connect(self.show_archetype)
+        self.over_time_page.archetypeSelected.connect(self.show_archetype)
+        self.over_time_page.cardSelected.connect(self.show_card_relations)
+
+    def _on_pair_choice_changed(self) -> None:
+        self.compare_page.sync()
+        self.specialists_page.sync()
+        if self._syncing_sets:
+            return
+        sc = self.pair_page.set_code()
+        if sc:
+            self._syncing_sets = True
+            try:
+                self.discovery_ctrl.sync_set_from_external(sc)
+            finally:
+                self._syncing_sets = False
+
+    def _on_discovery_choice_changed(self, sc: str, _fmt: str) -> None:
+        if self._syncing_sets or not sc:
+            return
+        if self.pair_page.set_code() != sc:
+            ix = self.pair_page.set_combo.findData(sc)
+            if ix >= 0:
+                self._syncing_sets = True
+                try:
+                    self.pair_page.set_combo.setCurrentIndex(ix)
+                    self.pair_page._on_choice(save=False)
+                finally:
+                    self._syncing_sets = False
+
+    def refresh_sets(self, statuses: list) -> None:
+        self._syncing_sets = True
+        try:
+            self.pair_page.refresh_sets(statuses)
+            self.discovery_ctrl.refresh_sets(statuses)
+        finally:
+            self._syncing_sets = False
+
+    def set_mode(self, mode: str) -> None:
+        self.pair_page.set_mode(mode)
+        self.discovery_ctrl.set_mode(mode)
+
+    def set_calculating(self, sets: set[str]) -> None:
+        self.pair_page.set_calculating(sets)
+        self.discovery_ctrl.set_calculating(sets)
 
     def _pick(self, key: str) -> None:
-        self.stack.setCurrentWidget({"pairs": self.pair_page, "compare": self.compare_page,
-                                     "specialists": self.specialists_page}.get(key, self.deck_search))
-        self.page_buttons[key].setChecked(True)
+        target = {
+            "meta": self.meta_page,
+            "archetypes": self.archetypes_page,
+            "cards": self.card_relations_host,
+            "over_time": self.over_time_page,
+            "compare": self.compare_page,
+            "decks": self.deck_search,
+        }.get(key, self.meta_page)
+        self.stack.setCurrentWidget(target)
+        if key in self.page_buttons:
+            self.page_buttons[key].setChecked(True)
+
+    def show_meta_map(self) -> None:
+        self._pick("meta")
+
+    def show_archetype(self, key: str = "") -> None:
+        self._pick("archetypes")
+        if key:
+            self.archetypes_page.select_archetype(key)
+
+    def show_card_relations(self, name: str = "") -> None:
+        self._pick("cards")
+        self.card_relations_host.show_view("relations")
+        if name:
+            self.card_relations_page.show_card(name)
+
+    def show_over_time(self) -> None:
+        self._pick("over_time")
 
     def show_compare(self) -> None:
         self._pick("compare")
 
     def show_specialists(self) -> None:
-        self._pick("specialists")
+        self._pick("cards")
+        self.card_relations_host.show_view("specialists")
 
     def show_pair_cards(self) -> None:
-        self._pick("pairs")
+        self._pick("cards")
+        self.card_relations_host.show_view("pairs")
 
     def show_deck_search(self) -> None:
         self._pick("decks")
 
     def current_page(self) -> str:
         cur = self.stack.currentWidget()
-        return ("pairs" if cur is self.pair_page else "compare" if cur is self.compare_page
-                else "specialists" if cur is self.specialists_page else "decks")
+        if cur is self.meta_page:
+            return "meta"
+        if cur is self.archetypes_page:
+            return "archetypes"
+        if cur is self.card_relations_host:
+            sub = self.card_relations_host.current_view()
+            return "cards" if sub == "relations" else sub
+        if cur is self.over_time_page:
+            return "over_time"
+        if cur is self.compare_page:
+            return "compare"
+        return "decks"
 
     def _find_decks(self, set_code: str, name: str, pair: str, fmt: str) -> None:
         self.show_deck_search()
         self.deck_search.search_card(set_code, name, pair, fmt)       # type: ignore[attr-defined]
 
+    def _find_archetype_decks(self, set_code: str, colors: str, fmt: str) -> None:
+        self.show_deck_search()
+        self.deck_search.search_card(set_code, "", colors, fmt)       # type: ignore[attr-defined]
+
     def wait(self, ms: int = 8000) -> None:
+        self.discovery_ctrl.wait(ms)
+        self.card_relations_page.wait(ms)
         self.pair_page.wait(ms)
         self.compare_page.wait(ms)
         self.specialists_page.wait(ms)

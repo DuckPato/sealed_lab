@@ -395,6 +395,7 @@ def sections_for_mode(parts: list, mode: str) -> list:
 
 class ReportTab(QWidget):
     logMessage = Signal(str)
+    profileRequested = Signal(str, str, str)   # set, format, archetype key: open its Format Discovery profile (the main window wires it)
     statusMessage = Signal(str)
     errorOccurred = Signal(str, str)
     FLASH_MS = FLASH_MS
@@ -3105,6 +3106,12 @@ class ReportTab(QWidget):
         if spw is not None:
             bl.addWidget(spw)
         self._arch_body(bl, a, a["key"])
+        prof = QLabel('<a href="profile">Profile, trend and card relations in Format Discovery \u2192</a>')
+        prof.setTextFormat(Qt.TextFormat.RichText)
+        prof.setObjectName("discoveryProfileLink")
+        prof.setToolTip("Structure, core cards, what winning decks do differently and week-by-week numbers for this archetype")
+        prof.linkActivated.connect(lambda _h, k=a["key"]: self.profileRequested.emit(self.set_code(), self.fmt(), k))
+        bl.addWidget(prof)
         for sub in subs:
             panel = QFrame()
             panel.setFrameShape(QFrame.Shape.StyledPanel)

@@ -128,7 +128,7 @@ def _copy_cache_file(src: Path, dst: Path) -> None:
 
 
 def _copy_set(code: str, out: Path, with_written: bool) -> dict:
-    from sealed_lab import archetype_wins, bundled, color_commitment, config, deck_help, deck_search, draft_insights, draft_provisional, draft_rank_picks, draft_stats, mulligan_summary, play_rates, pool_luck, provisional, splash_economics, written_report
+    from sealed_lab import archetype_wins, bundled, discovery, color_commitment, config, deck_help, deck_search, draft_insights, draft_provisional, draft_rank_picks, draft_stats, mulligan_summary, play_rates, pool_luck, provisional, splash_economics, written_report
 
     dest = out / code
     model = config.model_dir(code)
@@ -234,6 +234,14 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
         res = archetype_wins.archetype_wins(code, fmt, refresh=True, write_dir=dest / "cache")
         if not res.get("available"):
             (dest / "cache" / f"archetype_wins_{fmt}.json").unlink(missing_ok=True)
+    for fmt in discovery.FORMATS:                    # optional: the pages compute it on first view when it is missing
+        try:
+            res = discovery.discovery(code, fmt, refresh=True, write_dir=dest / "cache")
+        except Exception as e:  # noqa: BLE001
+            print(f"  {code} {fmt}: Format Discovery data skipped ({type(e).__name__}: {e})"[:200])
+            res = {}
+        if not res.get("available"):
+            (dest / "cache" / f"discovery_{fmt}.json").unlink(missing_ok=True)
     if with_written:
         (dest / "written").mkdir()
         for ext in ("md", "json"):

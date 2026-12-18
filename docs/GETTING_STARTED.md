@@ -8,7 +8,7 @@ Haven't installed it yet? Follow the 3 steps in [README.md](../README.md#get-sta
 
 ## Quick tour: one switch and six tabs
 
-At the top left sits the **Sealed | Draft** switch. It flips **Report** and **Deck Builder** between Sealed and Draft, and sets the starting view of **Format Explorer**.
+At the top left sits the **Sealed | Draft** switch. It flips **Report** and **Deck Builder** between Sealed and Draft, and sets the starting view of **Format Discovery**.
 
 | Tab | What you use it for |
 |---|---|
@@ -16,7 +16,7 @@ At the top left sits the **Sealed | Draft** switch. It flips **Report** and **De
 | **Report** | Read a plain-English breakdown of what wins in the set. |
 | **Deck Builder** | Paste or import a pool, build the top decks, edit cards live, and test opening hands. |
 | **Draft Assistant** | Rank live draft packs (**Live pick**), track **Colors so far**, and browse the **Pick list**. |
-| **Format Explorer** | Compare cards by color pair, search real 17Lands decks, and compare Sealed vs Draft. |
+| **Format Discovery** | See which archetypes are strong and popular, how each one is built and how it changes week by week, how a card does in each pair, search real 17Lands decks, and compare Sealed vs Draft. |
 | **My Events** | Keep a private local journal of your Arena runs with a pick-by-pick draft review. |
 
 **Handy shortcuts:** hover any number for a plain-English tooltip. Drag the divider between panels to resize them, and click **Night / Day** in the top-right corner to switch themes.
@@ -101,9 +101,9 @@ Open **Pick list** to search and sort every card in the set by strength, average
 
 ---
 
-## Step 9: Spot pair specialists in Format Explorer
+## Step 9: Spot pair specialists in Format Discovery
 
-Open **Format Explorer > Cards by color pair** and pick a two-color pair. Higher cards perform above the pair's average; cards further right perform better in this pair than in their other pairs.
+Open **Format Discovery > Card relations > Cards by color pair** and pick a two-color pair. Higher cards perform above the pair's average; cards further right perform better in this pair than in their other pairs.
 
 Hover any card to read its numbers, click to pin it, or **Ctrl+click** up to four cards to compare them across every color pair. Use the buttons at the top to switch to **Sealed vs Draft** or **Pair specialists**.
 
@@ -113,7 +113,7 @@ Hover any card to read its numbers, click to pin it, or **Ctrl+click** up to fou
 
 ## Step 10: Search real 17Lands decks
 
-Switch to **Deck Search** inside **Format Explorer** (or click **Find decks with this card** from the chart). Type a card name, filter by **All / Sealed / Draft**, colors, trophy runs, or rank, and click any run to inspect its full deck. Click **Open in Deck Builder** to edit it, or **Show draft** to step through how that player drafted it when pick data is available.
+Switch to **Deck Search** inside **Format Discovery** (or click **Find decks with this card** from the chart). Type a card name, filter by **All / Sealed / Draft**, colors, trophy runs, or rank, and click any run to inspect its full deck. Click **Open in Deck Builder** to edit it, or **Show draft** to step through how that player drafted it when pick data is available.
 
 ![Format Explorer Deck Search showing Star Trek (TRK) matching decks, Corpus insights by color pair, and a selected deck](showcase/deck_search.png)
 
@@ -145,7 +145,7 @@ Open **My Events** every few days so Limited Lab saves your runs before Arena ro
 
 - **Points of win rate:** how many percentage points a copy adds or removes compared with an average card for an average player (for example, `+1.5` means roughly 1.5 points higher game win rate per copy).
 - **Ranges and How sure?** Narrow ranges and **Strong** badges mean plenty of games; wide ranges and **Weak** badges mean more uncertainty. If a range crosses zero, the difference is not clear.
-- **Guide, not a rule:** Report tables and Format Explorer describe what happened in 17Lands games. Live pick ranks cards by strength, typical mana/curve help, and your colors — it cannot see your personal curve or synergies, so a lower-ranked card can still be the right pick for your deck.
+- **Guide, not a rule:** Report tables and Format Discovery describe what happened in 17Lands games. Live pick ranks cards by strength, typical mana/curve help, and your colors — it cannot see your personal curve or synergies, so a lower-ranked card can still be the right pick for your deck.
 
 ---
 

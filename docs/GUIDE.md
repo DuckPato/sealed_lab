@@ -9,7 +9,7 @@ The full tour of every tab, setting and number. New here? Start with the [README
 2. [Calculating a set](#2-calculating-a-set)
 3. [Deck Builder tab](#3-deck-builder-tab)
 4. [Report tab](#4-report-tab)
-5. [Format Explorer tab (Cards by color pair, Deck Search, Sealed vs Draft, Pair specialists)](#5-format-explorer-tab)
+5. [Format Discovery tab (Meta map, Archetypes, Card relations, Over time, Sealed vs Draft, Deck Search)](#5-format-discovery-tab)
 6. [Draft Assistant tab](#6-draft-assistant-tab)
 7. [My Events tab](#7-my-events-tab)
 8. [What the numbers mean](#8-what-the-numbers-mean)
@@ -55,7 +55,7 @@ and **Look for new files**.
 **Games that are left out:**
 
 - **Arena Direct and Qualifier Play-In Sealed:** their players and decks differ from the Sealed queue, so no model uses them. Deck
-  Search and Format Explorer show them as their own event.
+  Search and Format Discovery show them as their own event.
 - **Themed Sealed events:** some Best of 1 Sealed events on SOS, TDM and ECL used themed packs or pools. Their games are used nowhere;
   the Sets tab says what was left out. Those sets have Sealed Best of 3 and Draft only.
 
@@ -321,9 +321,46 @@ All three are under the **More** button at the top right of the tab (Sealed mode
 
 ---
 
-## 5. Format Explorer tab
+## 5. Format Discovery tab
 
-Four pages, switched at the top: **Cards by color pair**, **Deck Search**, **Sealed vs Draft** and **Pair specialists**.
+Six pages, switched at the top: **Meta map**, **Archetypes**, **Card relations** (with **Cards by color pair** and **Pair
+specialists** inside it), **Over time**, **Sealed vs Draft** and **Deck Search**. The first four have a **Draft / Sealed Bo1 / Sealed
+Bo3** switch: Draft means Premier Draft, and numbers of one format are never mixed with another's. How every number is made:
+[format_discovery/METHODS.md](format_discovery/METHODS.md).
+
+### Meta map
+
+Each archetype (the ten color pairs and the most played three-color decks) is a circle: **left and right** is how much more often
+its decks win than the format's average deck, for players of the same skill, with its 95% range as a bar; **up and down** is its
+share of decks; **size** is its number of decks. A hollow circle means the effect could be chance. The side list sorts archetypes
+into *popular and strong*, *popular but weak*, *niche and strong* and *niche and weak*, only when the range is clearly off the
+average. Click a circle to open its profile.
+
+There is no matchup table: 17Lands records only the colors an opponent showed, and short games show fewer colors, so such a table
+would mostly measure game length.
+
+### Archetypes
+
+One archetype's profile: its effect next to its plain observed win rate (good players pick some archetypes more, which lifts the
+plain number), its weekly share and effect, its deck structure against the format's average (creatures, spells, lands, curve and,
+for the five newest sets, card roles such as removal or flyers), its core, signature and best cards, cards its decks play that lose
+value, what decks with strong results do differently from decks with weak ones, how it wins (short or long games), and its
+sub-archetypes when the data shows them clearly. **See real decks** opens Deck Search on those colors and format; the Report's
+archetype blocks link here too.
+
+### Card relations
+
+Type a card: its effect in each color pair, the cards it is most often played with (a habit of players, not a sign that they work
+well together) and **Pairs**, how games with both cards went beyond what each card is worth on its own, the deck's archetype and the
+player's skill. A note above the list says whether any pair differs by more than chance would give; in the newest sets almost none
+does, so read the list as "no clear pair effect" unless the note says otherwise.
+
+### Over time
+
+Each archetype's share or effect week by week (thin weeks are joined to the week before), with each week's mean player skill, a
+rising / falling / steady verdict from the first half of the events against the second, and the cards whose play rate changed most.
+
+Older pages:
 
 > Apart from Deck Search's Model score, these pages only describe 17Lands games. The model, the Deck Builder and the pick advice do not
 > use them.

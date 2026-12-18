@@ -331,6 +331,7 @@ def test_format_explorer_shows_a_pick_set_from_its_pick_files(make_win):
     win = make_win(calculated=True)
     wait_until(lambda: fake_api.set_status("PRV").has_model and idle(win), what="the provisional model")
     win.tabs.setCurrentWidget(win.format_explorer_tab)
+    win.format_explorer_tab.show_pair_cards()
     p = win.format_explorer_tab.pair_page
     wait_until(lambda: p.set_combo.findData("PRV") >= 0, what="PRV listed")
     ix = p.set_combo.findData("PRV")
@@ -350,6 +351,7 @@ def test_format_explorer_shows_a_pick_set_from_its_pick_files(make_win):
 def test_format_explorer_leaves_out_a_pick_set_without_a_model(make_win):
     win = make_win(calculated=False)
     win.tabs.setCurrentWidget(win.format_explorer_tab)
+    win.format_explorer_tab.show_pair_cards()
     p = win.format_explorer_tab.pair_page
     wait_until(lambda: p.set_combo.count() >= 1, what="sets listed")
     assert p.set_combo.findData("PRV") < 0

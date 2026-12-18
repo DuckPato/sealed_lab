@@ -59,6 +59,7 @@ ALLOW = [
     "docs/SECURITY.md",
     "docs/CONTRIBUTING.md",
     "docs/CHANGELOG.md",
+    "docs/format_discovery/METHODS.md",           # GUIDE and HOW_IT_WORKS link to it
     "LICENSE",
 ]
 # What friends download in the release zip: the app without the developer parts.
