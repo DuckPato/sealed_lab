@@ -52,6 +52,21 @@ FORMAT_EVENTS: dict[str, set[str]] = {
 CORE_DRAFT_EVENTS: tuple[str, ...] = ("PremierDraft", "TradDraft")
 EXTRA_DRAFT_EVENTS: tuple[str, ...] = ("PickTwoDraft", "PickTwoTradDraft", "QuickDraft")      # the ones the folder scan registers
 
+# Competitive Arena events, by their 17Lands names.  They arrive inside a Combined file (TRK on) or, if 17Lands publishes one, as a file
+# of their own.  The Sealed ones are never in a model: they are stored as EXTRA_SEALED_FMT ("bo1x") for Deck Search and the Format
+# Explorer (decks and opponents differ from the Sealed queue; two hold-out tests failed).  The draft ones are extra draft events: the
+# model keeps them only if they pass the extra-draft hold-out test, like PickTwo / QuickDraft (ContenderDraft was tested and left out).
+COMPETITIVE_SEALED_EVENTS: tuple[str, ...] = ("ArenaDirect_Sealed", "QualifierPlayInSealed", "QualifierPlayInTradSealed",
+                                              "Qualifier_D1_Sealed", "Qualifier_D2_Sealed")
+COMPETITIVE_DRAFT_EVENTS: tuple[str, ...] = ("ContenderDraft", "LimitedChampionshipQualifier_Draft1", "LimitedChampionshipQualifier_Draft2")
+# Best-of-three events whose name does not say "Trad": the Qualifier Weekend days play Bo3 matches.
+BO3_EVENT_NAMES: frozenset[str] = frozenset({"Qualifier_D1_Sealed", "Qualifier_D2_Sealed"})
+
+
+def is_bo3_event(event: str | None) -> bool:
+    """Bo3 events count matches: 17Lands' Traditional events and the Qualifier Weekend days."""
+    return bool(event) and (event in BO3_EVENT_NAMES or "trad" in event.lower())
+
 RUN_RULES: dict[str, tuple[int, int]] = {"bo1": (7, 3), "bo3": (4, 2), "dbo1": (7, 3), "dbo3": (4, 2)}
 
 # Draft TARGET formats of the model (docs/draft_mode/RULE.md; behind `pipeline.calculate(draft_formats=True)`): `dbo1` = the games of

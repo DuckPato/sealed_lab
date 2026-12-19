@@ -27,7 +27,8 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from sealed_lab.config import EXTRA_SEALED_FMT, cache_dir, corpus_dir, event_format, model_dir
+from sealed_lab.config import BO3_EVENT_NAMES, EXTRA_SEALED_FMT, cache_dir, corpus_dir, event_format, model_dir
+from sealed_lab.config import is_bo3_event as config_is_bo3_event
 
 log = logging.getLogger(__name__)
 
@@ -43,9 +44,17 @@ EVENT_LABELS = {
     "TradSealed": "Traditional Sealed (Bo3)",
     "ArenaDirect_Sealed": "Arena Direct Sealed (Bo1)",
     "QualifierPlayInSealed": "Qualifier Play-In Sealed (Bo1)",
+    "QualifierPlayInTradSealed": "Qualifier Play-In Traditional Sealed (Bo3)",
+    "Qualifier_D1_Sealed": "Qualifier Weekend Day 1 Sealed (Bo3)",
+    "Qualifier_D2_Sealed": "Qualifier Weekend Day 2 Sealed (Bo3)",
+    "LimitedChampionshipQualifier_Draft1": "Limited Championship Qualifier Draft 1 (Bo1)",
+    "LimitedChampionshipQualifier_Draft2": "Limited Championship Qualifier Draft 2 (Bo1)",
 }
-EVENT_ORDER = ["PremierDraft", "TradDraft", "QuickDraft", "PickTwoDraft", "PickTwoTradDraft", "ContenderDraft", "Sealed",
-               "ArenaDirect_Sealed", "QualifierPlayInSealed", "TradSealed"]
+# Draft events first, then Sealed; within each, the queues before the competitive events
+EVENT_ORDER = ["PremierDraft", "TradDraft", "QuickDraft", "PickTwoDraft", "PickTwoTradDraft", "ContenderDraft",
+               "LimitedChampionshipQualifier_Draft1", "LimitedChampionshipQualifier_Draft2",
+               "Sealed", "TradSealed", "ArenaDirect_Sealed", "QualifierPlayInSealed", "QualifierPlayInTradSealed",
+               "Qualifier_D1_Sealed", "Qualifier_D2_Sealed"]
 # The formats whose runs have a Sealed pool: the model formats and the extra Sealed events (corpus fmt "bo1x"), which are described
 # here and nowhere else (no model, run rule or rate reads them)
 SEALED_FMTS = ("bo1", "bo3", EXTRA_SEALED_FMT)
@@ -82,8 +91,8 @@ def _wilson_ci(wins: int, games: int, z: float = 1.96) -> tuple[float, float] | 
 
 
 def is_bo3_event(event: str) -> bool:
-    """Bo3 events count matches (17lands Traditional events)."""
-    return "trad" in (event or "").lower()
+    """Bo3 events count matches (17lands Traditional events and the Qualifier Weekend days: config.is_bo3_event)."""
+    return config_is_bo3_event(event)
 
 
 def event_label(event: str) -> str:
@@ -192,7 +201,8 @@ def _build_runs(games: pl.DataFrame, builds: pl.DataFrame, decks: pl.DataFrame |
 
 def _finish_runs(runs: pl.DataFrame, builds_enriched: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame, list[dict]]:
     """The derived run columns (bo3, results, date, rank tier, event caps, score, trophy) and the per-event summary."""
-    runs = runs.with_columns(pl.col("event").fill_null("").str.to_lowercase().str.contains("trad", literal=True).alias("bo3"))  # = is_bo3_event
+    runs = runs.with_columns((pl.col("event").fill_null("").str.to_lowercase().str.contains("trad", literal=True)
+                              | pl.col("event").is_in(list(BO3_EVENT_NAMES))).alias("bo3"))  # = is_bo3_event
     # Precompute rank_tier for fast rank filtering
     r_head = pl.col("rank").fill_null("").str.split("-").list.first().str.strip_chars().str.to_lowercase()
     runs = runs.with_columns(

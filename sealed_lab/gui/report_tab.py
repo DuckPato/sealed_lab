@@ -47,10 +47,11 @@ from .pool_tab import default_format
 from .provisional_draft_panel import ProvisionalDraftPanel
 from .report_explorer import CardExplorer
 from .widgets import (
+    BoButtonProxy,
     BusyStrip,
     Splitter,
     remember_splitter,
-    ModeBadge,
+    ModeChoice,
     ColorPips,
     ElidedCombo,
     Collapsible,
@@ -58,7 +59,6 @@ from .widgets import (
     FlowLayout,
     FloatingCardPreview,
     MetricCard,
-    SetCombo,
     UI_HEADER_GAP,
     apply_page_layout,
     heading_font,
@@ -83,6 +83,9 @@ POOL_BEST = 8                       # best cards of the pool listed
 POOL_HINT = "Load a pool for this set in the Deck Builder to see what applies to you."
 FLASH_MS = 1500                     # how long a section stays highlighted after a click on a sentence of the summary
 NAV_WIDTH = 176                     # px: the list of sections on the left (default width)
+READ_MAX_W = 1020                   # px: widest the report's column gets (its charts stay within about 900 px)
+OPEN_FIRST = 2                      # sections open when a report is shown: the tiles and the written summary
+OPEN_ALWAYS = ("pool",)             # ... and "For your pool" when a pool is loaded
 NAV_MIN_W, NAV_MAX_W = 120, 400     # the range the splitter handle allows
 NAV_LINE = 28                       # px below the top of the page: the section whose top is above this line is "in view"
 SETTLE_MS = 120                     # a jump is made once more after this long (the text above it may change its height when laid out)
@@ -314,23 +317,78 @@ class Chip(QLabel):
             self.setToolTip(tip)
 
 
+class _FoldTitle(QLabel):
+    """A section's title: a click folds or opens it, like its arrow."""
+
+    def __init__(self, text: str, button: QToolButton):
+        super().__init__(text)
+        self._button = button
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._button.toggle()
+        super().mousePressEvent(event)
+
+
 class Section(QFrame):
-    """A titled panel: heading, lead sentences, content, and a one-line note on whether the builder uses it."""
+    """A titled panel: heading, lead sentences, content, and a one-line note on whether the builder uses it.  The heading folds it:
+    `lay` is the content's layout, hidden while the section is folded."""
+
+    toggled = Signal(str, bool)                       # (key, open): the heading was clicked
 
     def __init__(self, title: str, parent: QWidget | None = None, key: str = "", short: str = ""):
         super().__init__(parent)
         self.key, self.title, self.short = key, title, short or title      # `key` / `short`: the Report tab's list of sections
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setProperty("card", True)
-        self.lay = QVBoxLayout(self)
-        self.lay.setContentsMargins(14, 10, 14, 12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 10, 14, 12)
+        outer.setSpacing(8)
+        self.head_btn = QToolButton()                   # the fold arrow; the title beside it folds too
+        self.head_btn.setObjectName("sectionHead")
+        self.head_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.head_btn.setAutoRaise(True)
+        self.head_btn.setCheckable(True)
+        self.head_btn.setChecked(True)
+        self.head_btn.setArrowType(Qt.ArrowType.DownArrow)
+        self.head_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.head_btn.setToolTip("Click to fold or open this section")
+        self.head_btn.setStyleSheet("QToolButton#sectionHead { border: none; padding: 0; }")
+        self.head_btn.toggled.connect(self._on_head)
+        self.head_label = _FoldTitle(title, self.head_btn)
+        self.head_label.setFont(sized_font(self.font(), 3, bold=True))
+        self.head_label.setToolTip(self.head_btn.toolTip())
+        hrow = QHBoxLayout()
+        hrow.setContentsMargins(0, 0, 0, 0)
+        hrow.setSpacing(4)
+        hrow.addWidget(self.head_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        hrow.addWidget(self.head_label, 1)
+        outer.addLayout(hrow)
+        self.content = QWidget()
+        self.lay = QVBoxLayout(self.content)
+        self.lay.setContentsMargins(0, 0, 0, 0)
         self.lay.setSpacing(8)
-        head = QLabel(title)
-        head.setFont(sized_font(self.font(), 3, bold=True))
-        self.lay.addWidget(head)
+        outer.addWidget(self.content)
         self._flash_timer = QTimer(self)
         self._flash_timer.setSingleShot(True)
         self._flash_timer.timeout.connect(lambda: self._set_flash(False))
+
+    def _on_head(self, on: bool) -> None:
+        self.head_btn.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        self.content.setVisible(on)
+        self.toggled.emit(self.key, on)
+
+    def is_open(self) -> bool:
+        return self.head_btn.isChecked()
+
+    def set_open(self, on: bool) -> None:
+        """Fold or open without telling the tab (the tab decides the first state)."""
+        self.head_btn.blockSignals(True)
+        self.head_btn.setChecked(on)
+        self.head_btn.blockSignals(False)
+        self.head_btn.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        self.content.setVisible(on)
 
     def _set_flash(self, on: bool) -> None:
         self.setProperty("flash", on)
@@ -398,6 +456,8 @@ class ReportTab(QWidget):
     profileRequested = Signal(str, str, str)   # set, format, archetype key: open its Format Discovery profile (the main window wires it)
     statusMessage = Signal(str)
     errorOccurred = Signal(str, str)
+    boRequested = Signal(str)                  # "bo1" | "bo3": emitted when a link or proxy requests a format change
+    setRequested = Signal(str)                 # set code: emitted when programmatic select_set picks a modelled set
     FLASH_MS = FLASH_MS
 
     def __init__(self, api: Any, parent: QWidget | None = None):
@@ -408,6 +468,9 @@ class ReportTab(QWidget):
         self.reports: dict[tuple[str, str], dict] = {}          # (set, format) -> report; dropped when the set's model is rebuilt
         self.mulligans: dict[tuple[str, str], dict] = {}        # (set, format) -> descriptive opening-hand keep/mulligan summary
         self._mode = "sealed"                                    # the window's Sealed | Draft switch (set_mode)
+        self._set_code = ""                                      # shared set from MainWindow (or selected programmatically)
+        self._bo = "bo1"                                         # shared Bo1 | Bo3 from MainWindow
+        self._all_sets = False                                   # True while the "All sets" cross-set lessons toggle is active
         self.draft_sleepers: dict[str, dict] = {}               # set -> descriptive Draft value-vs-pick-position summary
         self.pool_luck_data: dict[tuple[str, str], dict] = {}   # (set, format) -> descriptive Pool luck by fifth
         self.splash_econ: dict[tuple[str, str], dict] = {}      # (set, format) -> observed splash economics by fixer count
@@ -428,6 +491,7 @@ class ReportTab(QWidget):
         self._pending_focus: dict | None = None                  # {key: (set, fmt), section, detail, pair}: scroll to it once that report is shown
         self._secs: dict[str, Section] = {}                      # section key -> section, in page order (the list on the left)
         self._details: dict[str, Collapsible] = {}               # "More detail" key -> its block
+        self._open_state: dict[str, bool] = {}                   # section key -> open, as the user left it (this session only)
         self._fold_open: set[str] = set()                        # tables whose Weak rows the user unfolded (this session only)
         self._programmatic = False                               # the scroll bar is being moved by a jump (the list keeps what was clicked)
         self._user_scrolls = 0                                   # how often the user scrolled (a jump is not corrected after that)
@@ -481,25 +545,15 @@ class ReportTab(QWidget):
         title = QLabel("Report")
         title.setFont(heading_font(self.font(), 1))
         head.addWidget(title)
-        self.mode_badge = ModeBadge("sealed")                          # the window's Sealed | Draft switch decides the sections
-        head.addWidget(self.mode_badge)
-        head.addSpacing(4)
-        head.addWidget(QLabel("Set"))
-        self.set_combo = SetCombo(self.api)
-        self.set_combo.setToolTip("Sets with a calculated model")
-        self.set_combo.activated.connect(self._on_set_chosen)
-        head.addWidget(self.set_combo)
-        head.addSpacing(10)
-        self.fmt_bo1, self.fmt_bo3 = QRadioButton("Best of 1"), QRadioButton("Best of 3")
-        self.fmt_bo1.setToolTip(H.FORMAT_BO1_LABEL)
-        self.fmt_bo3.setToolTip(H.FORMAT_BO3_LABEL)
-        self.fmt_group = QButtonGroup(self)
-        for r in (self.fmt_bo1, self.fmt_bo3):
-            self.fmt_group.addButton(r)
-            head.addWidget(r)
-        self.fmt_bo3.setChecked(True)
-        self.fmt_bo1.clicked.connect(lambda: self._on_format_clicked("bo1"))
-        self.fmt_bo3.clicked.connect(lambda: self._on_format_clicked("bo3"))
+        self.mode_choice = ModeChoice("sealed")                        # Sealed / Draft: which sections the page shows
+        head.addWidget(self.mode_choice)
+        self.all_sets_btn = QPushButton(ALL_LABEL)
+        self.all_sets_btn.setCheckable(True)
+        self.all_sets_btn.setObjectName("reportAllSets")
+        self.all_sets_btn.setToolTip("Show cross-set lessons across all calculated sets")
+        self.all_sets_btn.toggled.connect(self._on_all_sets_toggled)
+        self.all_sets_btn.setVisible(False)
+        head.addWidget(self.all_sets_btn)
         head.addStretch(1)
         self.more_btn, self.more_menu = more_button("More", self)
         self.more_btn.setToolTip("Recalculate report, printable cheat sheet, archetype dossier, and HTML export")
@@ -513,9 +567,28 @@ class ReportTab(QWidget):
             self.more_menu.addAction(act)
         head.addWidget(self.more_btn)
         root.addLayout(head)
+        self.fmt_note = muted(QLabel(""))
+        self.fmt_note.setObjectName("reportFmtNote")
+        self.fmt_note.setWordWrap(True)
+        self.fmt_note.setVisible(False)
+        root.addWidget(self.fmt_note)
         self.strip = BusyStrip()
         self.strip.cancelRequested.connect(self.task.cancel)
         root.addWidget(self.strip)
+
+        # Non-widget compatibility proxies for scripts/ui_screenshots.py (`rt.fmt_bo3.click()`)
+        self.fmt_bo1 = BoButtonProxy(
+            on_click=lambda: self._on_format_clicked("bo1"),
+            is_checked=lambda: self.fmt() == "bo1",
+            is_enabled=lambda: self._fmt_available("bo1"),
+            get_tip=lambda: self._fmt_tip("bo1"),
+        )
+        self.fmt_bo3 = BoButtonProxy(
+            on_click=lambda: self._on_format_clicked("bo3"),
+            is_checked=lambda: self.fmt() == "bo3",
+            is_enabled=lambda: self._fmt_available("bo3"),
+            get_tip=lambda: self._fmt_tip("bo3"),
+        )
 
         main = Splitter(Qt.Orientation.Horizontal)
         main.setChildrenCollapsible(False)
@@ -536,6 +609,7 @@ class ReportTab(QWidget):
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.body = QWidget()
+        self.body.setMaximumWidth(READ_MAX_W)                    # charts not stretched across a wide window, left-aligned with their text
         self.body_lay = QVBoxLayout(self.body)
         self.body_lay.setContentsMargins(0, 0, 8, 0)
         self.body_lay.setSpacing(10)
@@ -559,11 +633,33 @@ class ReportTab(QWidget):
         self._update_controls()
 
     # ------------------------------------------------------------------ state
+    def _fmt_available(self, f: str) -> bool:
+        sc = self.set_code()
+        if not sc or sc == ALL:
+            return False
+        st = self.statuses.get(sc)
+        return st is not None and f in (getattr(st, "formats", None) or ())
+
+    def _fmt_tip(self, f: str) -> str:
+        st = self.statuses.get(self.set_code())
+        gone = dict(getattr(st, "no_sealed", None) or {}) if st is not None else {}
+        return gone[f] if f in gone else (H.FORMAT_BO1_LABEL if f == "bo1" else H.FORMAT_BO3_LABEL)
+
     def fmt(self) -> str:
-        return "bo1" if self.fmt_bo1.isChecked() else "bo3"
+        sc = self.set_code()
+        if sc == ALL:
+            return self._bo
+        st = self.statuses.get(sc)
+        if st is not None:
+            have = list(getattr(st, "formats", None) or [])
+            if have and self._bo not in have:
+                return default_format(st) or have[0]
+        return self._bo
 
     def set_code(self) -> str:
-        return str(self.set_combo.currentData() or "")
+        if self._all_sets and self.statuses:
+            return ALL
+        return self._set_code
 
     def key(self) -> tuple[str, str] | None:
         sc = self.set_code()
@@ -589,16 +685,24 @@ class ReportTab(QWidget):
         self._update_controls()
 
     def _update_controls(self) -> None:
-        st = self.statuses.get(self.set_code())
+        sc = self.set_code()
+        every = sc == ALL
+        self.all_sets_btn.setVisible(bool(self.statuses))
+        st = self.statuses.get(sc)
         have = set(getattr(st, "formats", []) or []) if st is not None else set()
         gone = dict(getattr(st, "no_sealed", None) or {}) if st is not None else {}
-        for f, r in (("bo1", self.fmt_bo1), ("bo3", self.fmt_bo3)):
-            r.setEnabled(f in have)                              # (for "All sets" both stay disabled: the tables show both formats)
-            r.setToolTip(gone[f] if f in gone else (H.FORMAT_BO1_LABEL if f == "bo1" else H.FORMAT_BO3_LABEL))   # (a themed Sealed event left out: say why)
-        every = self.set_code() == ALL
-        self.refresh_action.setEnabled(bool(self.set_code()) and not every and not self.task.running and self.set_code() not in self.calculating
-                                       and not self._is_provisional(self.set_code()))
-        export_ui.set_enabled(self.export_action, bool(self.set_code()), not every)
+        if not every and st is not None and have and self._bo not in have and not self._is_provisional(sc):
+            eff = self.fmt()
+            eff_name = "Best of 3" if eff == "bo3" else "Best of 1"
+            reason = gone.get(self._bo) or f"{sc} has no Best of {self._bo[-1]} data."
+            self.fmt_note.setText(f"{reason} Showing {eff_name}.")
+            self.fmt_note.setVisible(True)
+        else:
+            self.fmt_note.setText("")
+            self.fmt_note.setVisible(False)
+        self.refresh_action.setEnabled(bool(sc) and not every and not self.task.running and sc not in self.calculating
+                                       and not self._is_provisional(sc))
+        export_ui.set_enabled(self.export_action, bool(sc), not every)
         shown = self.current is not None and self._loaded_key == self.key() and not self.current.get("too_few") and not self.message.isVisible()
         export_ui.set_cheat_enabled(self.cheat_action, shown and not self.cheat_task.running, every, shown)
         export_ui.set_dossier_enabled(self.dossier_action, shown and not self.dossier_task.running, every, shown)
@@ -643,15 +747,17 @@ class ReportTab(QWidget):
                 if self._loaded_key and self._loaded_key[0] == code:
                     self._loaded_key = None
             self.built[code] = st.built_at
-        prev = self.set_code() or str(new_settings().value("report/set", "") or "")
-        self.set_combo.set_codes(
-            list(self.statuses),
-            prepend=[(ALL_LABEL, ALL)] if self.statuses else None,
-            keep=prev,
-            default_index=1 if self.statuses else None,
-        )
-        self._pick_format()
+        if self._set_code not in self.statuses:
+            saved = str(new_settings().value("set_code", "") or new_settings().value("report/set", "") or "").strip().upper()
+            if saved in self.statuses:
+                self._set_code = saved
+            else:
+                self._set_code = next(iter(self.statuses), "")
         if not self.statuses:
+            self._all_sets = False
+            self.all_sets_btn.blockSignals(True)
+            self.all_sets_btn.setChecked(False)
+            self.all_sets_btn.blockSignals(False)
             self.current, self._loaded_key = None, None
             self._show_message("No set has a calculated model yet.  Calculate one on the Sets tab.")
         self._update_controls()
@@ -667,35 +773,69 @@ class ReportTab(QWidget):
         elif self.isVisible():
             self.load()
 
-    def _pick_format(self) -> None:
-        sc = self.set_code()
-        st = self.statuses.get(sc)
-        if st is None:
+    def _on_all_sets_toggled(self, on: bool) -> None:
+        self._all_sets = bool(on)
+        self._update_controls()
+        if self.isVisible():
+            self.load()
+
+    def set_shared_choice(self, set_code: str, bo: str) -> None:
+        """Follow the main window's shared set and Bo1/Bo3 toggle."""
+        sc = (set_code or "").strip().upper()
+        new_bo = "bo3" if bo == "bo3" else "bo1"
+        set_changed = bool(sc) and sc in self.statuses and sc != self._set_code
+        bo_changed = new_bo != self._bo
+        if sc and sc in self.statuses:
+            self._set_code = sc
+            if set_changed and self._all_sets:
+                self._all_sets = False
+                self.all_sets_btn.blockSignals(True)
+                self.all_sets_btn.setChecked(False)
+                self.all_sets_btn.blockSignals(False)
+        elif not sc:
+            self._set_code = ""
+        self._bo = new_bo
+        self._update_controls()
+        if (set_changed or bo_changed) and self.isVisible():
+            self.load()
+
+    def set_bo(self, bo: str) -> None:
+        """Select Bo1 or Bo3 programmatically (updates local state and loads when visible)."""
+        new_bo = "bo3" if bo == "bo3" else "bo1"
+        if new_bo == self._bo:
             return
-        want = self._fmt_user.get(sc) or str(new_settings().value(f"report/fmt/{sc}", "") or "") or default_format(st) or "bo3"
-        if want not in st.formats:
-            want = default_format(st) or "bo3"
-        (self.fmt_bo1 if want == "bo1" else self.fmt_bo3).setChecked(True)
-
-    def _on_set_chosen(self, _i: int) -> None:
-        self._apply_set()
-
-    def _apply_set(self) -> None:
-        new_settings().setValue("report/set", self.set_code())
-        self._pick_format()
+        self._bo = new_bo
         self._update_controls()
         if self.isVisible():
             self.load()
 
     def select_set(self, code: str) -> None:
-        """Choose a set programmatically (no `activated` signal); the report loads when this tab is shown."""
-        i = self.set_combo.findData(code)
-        if i < 0 or i == self.set_combo.currentIndex():
+        """Choose a set (or 'ALL') programmatically; the report loads when this tab is shown."""
+        c = str(code or "").strip().upper()
+        if c == ALL:
+            if not self._all_sets:
+                self._all_sets = True
+                self.all_sets_btn.blockSignals(True)
+                self.all_sets_btn.setChecked(True)
+                self.all_sets_btn.blockSignals(False)
+                self._update_controls()
+                if self.isVisible():
+                    self.load()
             return
-        self.set_combo.blockSignals(True)
-        self.set_combo.setCurrentIndex(i)
-        self.set_combo.blockSignals(False)
-        self._apply_set()
+        if c not in self.statuses:
+            return
+        changed = (c != self._set_code) or self._all_sets
+        self._set_code = c
+        if self._all_sets:
+            self._all_sets = False
+            self.all_sets_btn.blockSignals(True)
+            self.all_sets_btn.setChecked(False)
+            self.all_sets_btn.blockSignals(False)
+        self._update_controls()
+        if changed:
+            self.setRequested.emit(c)
+            if self.isVisible():
+                self.load()
 
     def show_pair(self, code: str, fmt: str, key: str) -> None:
         """Open the archetype block of color pair `key` for set `code` and format `fmt` (the Deck Builder's link): select the set and format,
@@ -703,11 +843,10 @@ class ReportTab(QWidget):
         self.select_set(code)
         if self.set_code() != code:
             return
-        r = self.fmt_bo1 if fmt == "bo1" else self.fmt_bo3
-        if r.isEnabled() and not r.isChecked():
-            r.setChecked(True)
-            self._fmt_user[code] = fmt
-            new_settings().setValue(f"report/fmt/{code}", fmt)
+        if fmt in FORMATS and self._fmt_available(fmt) and fmt != self._bo:
+            self._bo = fmt
+            self.boRequested.emit(fmt)
+            self._update_controls()
         self._pending_focus = dict(key=(code, self.fmt()), section="archetypes", detail=None, pair=key)
         self.load()
         QTimer.singleShot(0, self._apply_pending_focus)
@@ -721,11 +860,10 @@ class ReportTab(QWidget):
             return
         changed = False
         if code != ALL and fmt in FORMATS and fmt != self.fmt():
-            r = self.fmt_bo1 if fmt == "bo1" else self.fmt_bo3
-            if r.isEnabled():
-                r.setChecked(True)
-                self._fmt_user[code] = fmt
-                new_settings().setValue(f"report/fmt/{code}", fmt)
+            if self._fmt_available(fmt):
+                self._bo = fmt
+                self.boRequested.emit(fmt)
+                self._update_controls()
                 changed = True
         self._pending_focus = dict(key=(ALL, "") if code == ALL else (code, self.fmt()), section=section, detail=detail, pair=pair)
         if changed:
@@ -743,6 +881,7 @@ class ReportTab(QWidget):
         sec = self._secs.get(p["section"])
         if sec is None:
             return
+        self._open_section(sec)
         target: QWidget = sec
         if p.get("detail") in self._details:
             self._details[p["detail"]].set_expanded(True)
@@ -804,11 +943,32 @@ class ReportTab(QWidget):
         finally:
             self._programmatic = False
 
+    def _apply_folds(self, secs: list) -> None:
+        """The first two sections (the tiles and the main lines) open, the rest folded; a section the user opened or folded keeps
+        that state for the rest of the session (any set, either format)."""
+        for i, sec in enumerate(secs):
+            sec.set_open(self._open_state.get(sec.key, i < OPEN_FIRST or sec.key in OPEN_ALWAYS))
+            sec.toggled.connect(self._on_section_toggled)
+
+    def _on_section_toggled(self, key: str, on: bool) -> None:
+        self._open_state[key] = on
+        QTimer.singleShot(0, self._fit_min_width)
+
+    def _open_section(self, sec: "Section") -> None:
+        if not sec.is_open():
+            sec.set_open(True)
+            self._open_state[sec.key] = True
+
     def _on_nav_clicked(self, item: QListWidgetItem) -> None:
         key = str(item.data(Qt.ItemDataRole.UserRole))
         sec = self._secs.get(key)
         if sec is not None:
+            was_open = sec.is_open()
+            self._open_section(sec)
             self._scroll_to(sec)
+            if not was_open:                                         # the page grows once the opened section is laid out: again then
+                QTimer.singleShot(0, lambda s=sec: self._secs.get(s.key) is s and self._scroll_to(s))
+                QTimer.singleShot(60, lambda s=sec: self._secs.get(s.key) is s and self._scroll_to(s))
             self._select_nav(key)
 
     def _select_nav(self, key: str) -> None:
@@ -849,11 +1009,11 @@ class ReportTab(QWidget):
             QTimer.singleShot(0, lambda: self._on_scrolled(0))
 
     def _on_format_clicked(self, f: str) -> None:
-        sc = self.set_code()
-        if sc:
-            self._fmt_user[sc] = f
-            new_settings().setValue(f"report/fmt/{sc}", f)
-        self.load()
+        self._bo = "bo3" if f == "bo3" else "bo1"
+        self.boRequested.emit(self._bo)
+        self._update_controls()
+        if self.isVisible():
+            self.load()
 
     # ------------------------------------------------------------------ loading
     def showEvent(self, event) -> None:
@@ -1146,7 +1306,7 @@ class ReportTab(QWidget):
     def set_mode(self, mode: str) -> None:
         """The window's Sealed | Draft switch: the page shows the sections of that mode (the report itself is not recomputed)."""
         mode = "draft" if mode == "draft" else "sealed"
-        self.mode_badge.set_mode(mode)
+        self.mode_choice.set_mode(mode)
         if mode == self._mode:
             return
         self._mode = mode
@@ -1367,7 +1527,7 @@ class ReportTab(QWidget):
             self.message.setVisible(False)
             summary = self._summary_section()
             # Sealed sections first
-            parts = [summary, self._intro(rep), self._glance(rep), self._pairs(rep), self._cards(rep)]
+            parts = [self._intro(rep), self._glance(rep), summary, self._pairs(rep), self._cards(rep)]       # tiles, then the main lines
             if rep.get("archetypes", {}).get("pairs"):
                 parts.append(self._archetypes(rep))
             aw_sec = self._archetype_wins(rep)           # descriptive how each archetype wins (from replays)
@@ -1405,6 +1565,7 @@ class ReportTab(QWidget):
                 self.body_lay.addWidget(w)
             self.body_lay.addStretch(1)
             self._fill_nav([w for w in parts if isinstance(w, Section)])
+            self._apply_folds([w for w in parts if isinstance(w, Section)])
             QTimer.singleShot(0, self._fit_min_width)           # (the rows' minimum sizes are only known once they are laid out)
             QTimer.singleShot(0, self._apply_pending_focus)
         finally:
@@ -1593,6 +1754,8 @@ class ReportTab(QWidget):
             old.deleteLater()
         self._pool_sec = sec
         if sec is not None:
+            sec.set_open(self._open_state.get(sec.key, True))
+            sec.toggled.connect(self._on_section_toggled)
             self.body_lay.insertWidget(self.body_lay.indexOf(summary) + 1, sec)
             self.body_lay.activate()
             h = sec.sizeHint().height()

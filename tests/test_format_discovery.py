@@ -191,17 +191,14 @@ def test_info_button_popup_holds_all_notes_and_no_two_line_disclaimer(win):
 def test_all_four_pages_load_and_format_switch_reloads(win):
     t = win.format_explorer_tab
     ctrl = t.discovery_ctrl
-    for target_fmt in ("draft", "bo1", "bo3", "draft"):
-        t.meta_page.header.fmt_buttons[target_fmt].click()
+    for mode, bo, target_fmt in (("draft", "bo1", "draft"), ("sealed", "bo1", "bo1"), ("sealed", "bo3", "bo3"), ("draft", "bo3", "draft")):
+        win.set_shared_choice(mode=mode, bo=bo)
         wait_until(
             lambda f=target_fmt: ctrl.state == "ready" and ctrl.data is not None
             and ctrl.data["fmt"] == f and not ctrl.task.running,
             what=f"discovery {target_fmt} loaded",
         )
         assert ctrl.fmt == target_fmt
-        assert t.archetypes_page.header.fmt_buttons[target_fmt].isChecked()
-        assert t.card_relations_page.header.fmt_buttons[target_fmt].isChecked()
-        assert t.over_time_page.header.fmt_buttons[target_fmt].isChecked()
 
     t.page_buttons["archetypes"].click()
     settle()

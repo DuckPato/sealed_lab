@@ -81,11 +81,12 @@ def test_mode_badge_text_property_and_style_in_both_themes(qapp, theme):
 def test_deck_builder_badge_follows_the_window_mode(make_win):
     win = make_win()
     pt = win.pool_tab
-    assert pt.header.title.text() == "Deck Builder" and pt.mode_badge.text() == "Sealed"
+    assert pt.header.title.text() == "Deck Builder" and pt.mode_choice.currentText() == "Sealed"
     win.set_mode("draft")
-    assert pt.mode_badge.text() == "Draft" and pt.strip_badge.text() == "Draft"
-    win.set_mode("sealed")
-    assert pt.mode_badge.text() == "Sealed" and pt.strip_badge.text() == "Sealed"
+    assert pt.mode_choice.currentText() == "Draft" and pt.strip_badge.text() == "Draft"
+    pt.mode_choice.setCurrentIndex(0)
+    pt.mode_choice.activated.emit(0)                                            # the Deck Builder's own dropdown sets the shared choice
+    assert win.mode() == "sealed" and pt.strip_badge.text() == "Sealed" and win.report_tab.mode_choice.mode() == "sealed"
 
 
 def test_the_editable_tabs_share_one_header(make_win):

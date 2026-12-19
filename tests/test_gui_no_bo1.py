@@ -107,15 +107,16 @@ def test_the_report_tab_offers_only_bo3_and_explains_bo1(win):
     t = win.report_tab
     win.tabs.setCurrentWidget(t)
     wait_until(lambda: t.set_code() == CODE and t.current is not None and not t.task.running, what="report loaded")
-    assert t.fmt() == "bo3" and not t.fmt_bo1.isEnabled() and t.fmt_bo3.isEnabled() and t.fmt_bo3.isChecked()
-    assert REASON in t.fmt_bo1.toolTip() and "left out" in t.fmt_bo1.toolTip()
-    assert t.current["fmt"] == "bo3"
-    t.set_combo.setCurrentIndex(t.set_combo.findData("TST"))       # another set: its Bo1 is back, with its normal tip
-    t._apply_set()
-    assert t.fmt_bo1.isEnabled() and REASON not in t.fmt_bo1.toolTip()
-    t.set_combo.setCurrentIndex(t.set_combo.findData("ALL"))       # "All sets" with the set among them: the lessons view loads
-    t._apply_set()
-    wait_until(lambda: not t.task.running, what="all sets")
+    # Shared Bo stays bo1 (never flipped behind the user's back); Report shows the Bo3 report and explains why Bo1 was left out
+    assert win.bo() == "bo1"
+    assert t.fmt() == "bo3" and t.current["fmt"] == "bo3"
+    assert t.fmt_note.isVisibleTo(t) and REASON in t.fmt_note.text() and "left out" in t.fmt_note.text()
+    assert REASON in win.bo_switch.buttons["bo1"].toolTip()
+    win.set_set("TST")                                             # another set: its Bo1 is back, no note
+    wait_until(lambda: t.set_code() == "TST" and t.current is not None and not t.task.running, what="TST report")
+    assert t.fmt() == "bo1" and not t.fmt_note.isVisibleTo(t) and REASON not in win.bo_switch.buttons["bo1"].toolTip()
+    t.all_sets_btn.click()                                         # "All sets" with the set among them: the lessons view loads
+    wait_until(lambda: not t.task.running and t.set_code() == "ALL", what="all sets")
 
 
 def test_the_deck_builder_and_trainer_use_bo3(win):
@@ -147,28 +148,26 @@ def test_format_explorer_hides_bo1_and_the_comparison_explains_it(win):
     win.tabs.setCurrentWidget(tab)
     tab.show_pair_cards()
     p = tab.pair_page
+    # Shared Bo stays bo1 (never flipped behind the user's back); Cards by color pair explains why SOS Bo1 is missing
     wait_until(lambda: p.set_code() == CODE and p.data is not None and not p.task.running, what="cards by color pair")
-    assert p.fmt_combo.findData("bo1") < 0 and p.fmt_combo.findData("bo3") >= 0 and p.fmt_combo.findData("draft") >= 0
-    assert REASON in p.fmt_combo.toolTip()
-    assert p.fmt() in ("bo3", "draft") and p.data.get("available", True)
-    p.set_mode("sealed")                                          # the window's Sealed switch picks Bo3
+    assert win.bo() == "bo1" and p.fmt() == "bo1" and p.data.get("available") is False
+    assert REASON in p.message.text()
+    win.set_bo("bo3")
     wait_until(lambda: p.fmt() == "bo3" and p.data is not None and p.data.get("fmt") == "bo3" and not p.task.running, what="bo3 cards")
-    # Sealed vs Draft: starts on Bo3, Bo1 stays choosable and says why it has nothing
+    assert p.data.get("available", True)
+    # Sealed vs Draft: follows shared Bo (Bo3 works, Bo1 explains why it has nothing)
     tab.page_buttons["compare"].click()
     c = tab.compare_page
     c.sync()
     wait_until(lambda: tab.current_page() == "compare" and c.data is not None and not c.task.running, what="comparison")
     assert c.pair() == "bo3" and c.data["available"]
-    ix = c.pair_combo.findData("bo1")
-    c.pair_combo.setCurrentIndex(ix)
-    c.sync()
+    win.set_bo("bo1")
     wait_until(lambda: c.data is not None and c.data.get("pair") == "bo1" and not c.task.running, what="bo1 comparison")
     assert c.data["available"] is False and REASON in c.data["reason"] and REASON in c.message.text()
-    assert REASON in c.pair_combo.toolTip()
-    # switching back to a normal set restores Bo1
-    p.set_combo.setCurrentIndex(p.set_combo.findData("TST"))
-    p._on_choice()
-    assert p.fmt_combo.findData("bo1") >= 0 and REASON not in p.fmt_combo.toolTip()
+    # switching back to a normal set restores Bo1 seamlessly
+    win.set_set("TST")
+    wait_until(lambda: c.set_code() == "TST" and c.data is not None and c.data.get("set_code") == "TST" and not c.task.running, what="TST comparison")
+    assert c.data["available"] is True
 
 
 def test_the_other_tabs_open_on_the_set_without_trouble(win):

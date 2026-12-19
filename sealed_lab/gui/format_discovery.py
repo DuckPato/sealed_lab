@@ -873,6 +873,7 @@ class DiscoveryController(QObject):
         self._loading: tuple[str, str] | None = None
         self._force_next: bool = False
         self._mode: str = ""
+        self._bo: str = "bo1"
         self.task = TaskController(self)
         self.task.result.connect(self._on_result)
         self.task.error.connect(self._on_error)
@@ -999,10 +1000,18 @@ class DiscoveryController(QObject):
         if mode == self._mode:
             return
         self._mode = mode
-        if mode == "draft" and self.fmt != "draft":
-            self.set_choice(fmt="draft", save=False)
-        elif mode == "sealed" and self.fmt == "draft":
-            self.set_choice(fmt="bo1", save=False)
+        want = "draft" if mode == "draft" else self._bo
+        if want != self.fmt:
+            self.set_choice(fmt=want, save=False)
+
+    def set_shared_choice(self, set_code: str, mode: str, bo: str) -> None:
+        """Follow MainWindow's shared (set_code, mode, bo): fmt = 'draft' in Draft mode, else bo1/bo3."""
+        self._mode = "draft" if mode == "draft" else "sealed"
+        self._bo = "bo3" if bo == "bo3" else "bo1"
+        want_fmt = "draft" if self._mode == "draft" else self._bo
+        sc = (set_code or "").strip().upper()
+        target_sc = sc if (sc and sc in self.statuses) else ("" if not sc else self.set_code)
+        self.set_choice(set_code=target_sc, fmt=want_fmt, save=False)
 
     def sync_set_from_external(self, set_code: str) -> None:
         sc = (set_code or "").upper()
@@ -1133,8 +1142,8 @@ class DiscoveryController(QObject):
 
 
 class DiscoveryHeader(QWidget):
-    """Shared top bar for every Format Discovery page: Set picker, format switch, Refresh, optional page
-    controls, and ONE compact muted summary line plus an info (ⓘ) button whose popup holds the notes."""
+    """Shared top bar for every Format Discovery page: Refresh, optional page controls, and ONE compact muted summary
+    line plus an info (ⓘ) button whose popup holds the notes.  Set and format come from the window's shared controls."""
 
     def __init__(self, ctrl: DiscoveryController, extra_widgets: list[QWidget] | None = None,
                  show_summary_line: bool = True, parent: QWidget | None = None):
@@ -1145,90 +1154,48 @@ class DiscoveryHeader(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(4)
 
-        bar_host = QWidget()
-        self.flow = FlowLayout(bar_host, spacing=8)
-
-        set_wrap = QWidget()
-        sl = QHBoxLayout(set_wrap)
-        sl.setContentsMargins(0, 0, 0, 0)
-        sl.setSpacing(6)
-        sl.addWidget(QLabel("Set"))
-        self.set_combo = SetCombo(ctrl.api)
-        self.set_combo.setToolTip("Set to explore (shared across Format Discovery pages)")
-        self.set_combo.activated.connect(self._on_set_activated)
-        sl.addWidget(self.set_combo)
-        self.flow.addWidget(set_wrap)
-
-        fmt_frame = _make_card_frame()
-        fl = QHBoxLayout(fmt_frame)
-        fl.setContentsMargins(3, 2, 3, 2)
-        fl.setSpacing(3)
-        self.fmt_group = QButtonGroup(self)
-        self.fmt_group.setExclusive(True)
-        self.fmt_buttons: dict[str, QPushButton] = {}
-        for label, key in DISCOVERY_FORMATS:
-            b = QPushButton(label)
-            b.setCheckable(True)
-            b.setToolTip(f"Show {label} games only (formats are never mixed)")
-            b.setStyleSheet("QPushButton { padding: 0.2em 0.7em; border-radius: 0.3em; }")
-            b.clicked.connect(lambda _c=False, k=key: self.ctrl.set_choice(fmt=k))
-            self.fmt_group.addButton(b)
-            self.fmt_buttons[key] = b
-            fl.addWidget(b)
-        self.flow.addWidget(fmt_frame)
-
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.setToolTip("Recompute Format Discovery from the current game files")
         self.refresh_btn.clicked.connect(lambda: self.ctrl.reload(force=True))
-        self.flow.addWidget(self.refresh_btn)
 
-        for w in extra_widgets or []:
-            self.flow.addWidget(w)
-
-        outer.addWidget(bar_host)
-
-        # Compact single-line metadata + ⓘ popup (no two-line disclaimer)
         self.info_popup = _InfoPopup(self)
         self.meta_row = QWidget()
         ml = QHBoxLayout(self.meta_row)
         ml.setContentsMargins(0, 0, 0, 0)
-        ml.setSpacing(4)
+        ml.setSpacing(6)
         self.summary_label = muted(ElidedLabel(""))
         self.summary_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        ml.addWidget(self.summary_label, 0)
         self.info_btn = _InfoButton(self.info_popup, self.meta_row)
-        ml.addWidget(self.info_btn, 0)
-        ml.addStretch(1)
-        self.meta_row.setVisible(False)
-        outer.addWidget(self.meta_row)
+
+        if extra_widgets:
+            bar_host = QWidget()
+            self.flow = FlowLayout(bar_host, spacing=8)
+            for w in extra_widgets:
+                self.flow.addWidget(w)
+            self.flow.addWidget(self.refresh_btn)
+            outer.addWidget(bar_host)
+            ml.addWidget(self.summary_label, 0)
+            ml.addWidget(self.info_btn, 0)
+            ml.addStretch(1)
+            self.meta_row.setVisible(False)
+            outer.addWidget(self.meta_row)
+        else:
+            self.flow = None
+            ml.addWidget(self.refresh_btn, 0)
+            ml.addWidget(self.summary_label, 0)
+            ml.addWidget(self.info_btn, 0)
+            ml.addStretch(1)
+            self.meta_row.setVisible(True)
+            outer.addWidget(self.meta_row)
 
         self.ctrl.setsChanged.connect(self._sync_sets)
-        self.ctrl.choiceChanged.connect(self._sync_choice)
         self.ctrl.stateChanged.connect(self._sync_summary)
         self._sync_sets()
-        self._sync_choice(ctrl.set_code, ctrl.fmt)
         self._sync_summary()
-
-    def _on_set_activated(self, _index: int) -> None:
-        sc = str(self.set_combo.currentData() or "")
-        if sc:
-            self.ctrl.set_choice(set_code=sc)
 
     def _sync_sets(self) -> None:
         codes = self.ctrl.available_sets()
-        self.set_combo.blockSignals(True)
-        self.set_combo.set_codes(codes, keep=self.ctrl.set_code, default_index=0 if codes else None)
-        self.set_combo.blockSignals(False)
         self.refresh_btn.setEnabled(bool(codes))
-
-    def _sync_choice(self, sc: str, fmt: str) -> None:
-        self.set_combo.blockSignals(True)
-        ix = self.set_combo.findData(sc)
-        if ix >= 0 and self.set_combo.currentIndex() != ix:
-            self.set_combo.setCurrentIndex(ix)
-        self.set_combo.blockSignals(False)
-        if fmt in self.fmt_buttons:
-            self.fmt_buttons[fmt].setChecked(True)
 
     def _sync_summary(self) -> None:
         data = self.ctrl.data
@@ -1242,11 +1209,17 @@ class DiscoveryHeader(QWidget):
                 parts.append(f"{d0} to {d1}")
             self.summary_label.setText("  ·  ".join(parts))
             self.info_popup.set_notes(self.ctrl.notes())
-            self.meta_row.setVisible(self._show_summary_line)
+            self.summary_label.setVisible(self._show_summary_line)
+            self.info_btn.setVisible(self._show_summary_line)
+            if self.flow is not None:
+                self.meta_row.setVisible(self._show_summary_line)
         else:
             self.summary_label.setText("")
             self.info_popup.set_notes([])
-            self.meta_row.setVisible(False)
+            self.summary_label.setVisible(False)
+            self.info_btn.setVisible(False)
+            if self.flow is not None:
+                self.meta_row.setVisible(False)
 
 
 class _StateStack(QStackedWidget):

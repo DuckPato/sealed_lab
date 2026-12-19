@@ -548,7 +548,7 @@ def test_gui_report_tab_embeds_color_commitment_and_preserves_nav(qapp, tmp_path
         wait_loaded("TST", "bo3")
         # First 4 nav items MUST stay untouched
         nav_labels = [tab.nav.item(i).text() for i in range(tab.nav.count())]
-        assert nav_labels[:4] == ["Summary", "Set at a glance", "Color pairs", "Cards"]
+        assert nav_labels[:4] == ["Set at a glance", "Summary", "Color pairs", "Cards"]
         tab.set_mode("draft")                       # (Limited Lab: the Drafting sections show in Draft mode; Sealed nav checked above)
         assert "commitment" in tab._secs
 
@@ -561,10 +561,8 @@ def test_gui_report_tab_embeds_color_commitment_and_preserves_nav(qapp, tmp_path
 
         # Unavailable sets: ECL and NOPK show clear plain message and no chart
         for code in ("ECL", "NOPK"):
-            ix = tab.set_combo.findData(code)
-            assert ix >= 0
-            tab.set_combo.setCurrentIndex(ix)
-            tab._apply_set()
+            assert code in tab.statuses
+            tab.select_set(code)
             wait_loaded(code, "bo3")
             csec = tab._secs["commitment"]
             assert not csec.findChildren(CommitmentCurveChart)

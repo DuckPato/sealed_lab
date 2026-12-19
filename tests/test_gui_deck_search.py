@@ -333,11 +333,11 @@ def test_date_toggles_and_advanced_search_panel(win, calls):
 
     # Reset filters restores date window to All and clears active badges
     t.trophy_box.setChecked(True)
-    assert "(1)" in t.advanced_btn.text()
+    assert "Filters (2)" in t.advanced_btn.text()                       # the date window and the trophy box
     t.reset_filters()
     wait_until(lambda: idle(t), what="reset requery")
     assert t.date_days() is None and t.date_buttons[None].isChecked() and not t.trophy_box.isChecked()
-    assert "(1)" not in t.advanced_btn.text()
+    assert "(" not in t.advanced_btn.text()
 
 
 def test_colour_and_rank_tick_lists_and_model_score_sort(win, calls):

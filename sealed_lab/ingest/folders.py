@@ -35,7 +35,7 @@ DATA_EXTS = (".csv", ".csv.gz")
 # they cannot silently change a model's draft prior.  Their replay and draft-pick files feed statistics that only know the four core
 # events, so they are registered only when the user drops them.
 SCAN_EVENTS = ("Sealed", "TradSealed", "PremierDraft", "TradDraft")
-SCAN_GAME_EVENTS = SCAN_EVENTS + config.EXTRA_DRAFT_EVENTS
+SCAN_GAME_EVENTS = SCAN_EVENTS + config.EXTRA_DRAFT_EVENTS + config.COMPETITIVE_DRAFT_EVENTS + config.COMPETITIVE_SEALED_EVENTS
 
 
 # ---------------------------------------------------------------------------------------------

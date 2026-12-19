@@ -378,7 +378,7 @@ def test_gui_report_tab_archetype_wins_section_and_no_replay_sets(qapp, tmp_path
         wait_loaded("TST", "bo3")
         sec_keys = list(tab._secs.keys())
         # First nav items unchanged
-        assert sec_keys[:4] == ["summary", "glance", "pairs", "cards"]
+        assert sec_keys[:4] == ["glance", "summary", "pairs", "cards"]
         assert "archetype_wins" in sec_keys
 
         asec = tab._secs["archetype_wins"]
@@ -401,10 +401,8 @@ def test_gui_report_tab_archetype_wins_section_and_no_replay_sets(qapp, tmp_path
 
         # 2. Sets without replay data (ECL and FRA): plain message, NO empty table
         for no_rep in ("ECL", "FRA"):
-            ix = tab.set_combo.findData(no_rep)
-            assert ix >= 0
-            tab.set_combo.setCurrentIndex(ix)
-            tab._apply_set()
+            assert no_rep in tab.statuses
+            tab.select_set(no_rep)
             wait_loaded(no_rep, "bo3")
             asec = tab._secs["archetype_wins"]
             joined = " ".join(w.text() for w in asec.findChildren(QLabel))

@@ -76,7 +76,6 @@ ORDER_TIP = (
     f"Score (recommended): the default. Adds up card value, average mana and curve help, color fit "
     f"(after {live_pick.PENALTY_FULL_PICKS} picks an off-color card loses {live_pick.PENALTY_PP:g} points and a partly matching one "
     f"{live_pick.PENALTY_PP / 2:g}, so a much better off-color card can still come first), and the nonbasic land adjustment.\n"
-    "Color fit first: every card in your colors comes before every other card.\n"
     "Plain value: ignores your colors and mana/curve help, except for ties.\n"
     "Win rate when drawn: 17Lands' win rate over all decks. It ignores your colors, and it is higher for cards that better players or "
     "stronger decks play. Cards with few games are pulled toward the average. This order was not tested."
@@ -217,6 +216,8 @@ def draft_state_key(state: dict[str, Any] | None) -> str:
     return f"{state.get('event_name')}|{state.get('draft_id') or ''}"
 
 
+WATCH_KEY = "livepick/watch"          # the Draft Assistant's Watch Arena box (on unless the user turned it off)
+
 class LivePickPanel(QWidget):
     """Reusable live draft pick helper widget (reads Arena Player.log or manual paste)."""
 
@@ -291,6 +292,9 @@ class LivePickPanel(QWidget):
         self.watch_timer.timeout.connect(self._poll_log_file)
 
         self._build_ui()
+        self.waiting_box.setVisible(True)                     # no pack yet: the waiting page, not an empty grid
+        self.grid.setVisible(False)
+        self._update_watch_status()
 
     # ------------------------------------------------------------------ UI construction
     def _build_ui(self) -> None:
@@ -322,11 +326,16 @@ class LivePickPanel(QWidget):
         self.read_log_btn.clicked.connect(lambda: self.read_arena_log(quiet=False))
         ctrl.addWidget(self.read_log_btn)
 
-        self.auto_watch_cb = QCheckBox("Auto-watch Player.log")
-        self.auto_watch_cb.setToolTip("Automatically re-read Arena's Player.log whenever it changes on disk")
-        self.auto_watch_cb.setChecked(False)
+        self.auto_watch_cb = QCheckBox("Watch Arena")
+        self.auto_watch_cb.setToolTip("Read Arena's log by itself whenever it changes, so each new pack appears here without a click.\n"
+                                      "Untick to stop watching.")
+        # In the Draft Assistant the watch is on unless the user turned it off (remembered); the stand-alone panel starts off.
+        self.auto_watch_cb.setChecked(self._embedded and str(new_settings().value(WATCH_KEY, "true")).lower() != "false")
         self.auto_watch_cb.toggled.connect(self._on_auto_watch_toggled)
         ctrl.addWidget(self.auto_watch_cb)
+        self.watch_status = muted(QLabel(""))
+        self.watch_status.setObjectName("watchStatus")
+        ctrl.addWidget(self.watch_status)
 
         set_box = QWidget()
         self._set_box = set_box
@@ -371,12 +380,12 @@ class LivePickPanel(QWidget):
         rbl.addWidget(QLabel("Order:"))
         self.sort_combo = QComboBox()
         self.sort_combo.addItem("Score (recommended)", "color_penalty")
-        self.sort_combo.addItem("Color fit first, then value", "color_fit")
         self.sort_combo.addItem("Plain value (color fit tiebreak)", "value")
         self.sort_combo.addItem("Win rate when drawn", WINRATE_ORDER)
         self.sort_combo.setToolTip(ORDER_TIP)
         # Default "Score (recommended)" (docs/deck_help, docs/soft_color). The choice is remembered in "livepick/order"; of the older
-        # "livepick/sort" only "value" was ever a choice against the default, so a stored "color_fit" gets the new default.
+        # "livepick/sort" only "value" was ever a choice against the default, so a stored "color_fit" gets the new default (the
+        # "Color fit first" order left the box in 1.0: Score already puts on-color cards first unless an off-color card is much better).
         st = new_settings()
         old = "value" if str(st.value("livepick/sort", "")) == "value" else live_pick.SORT_DEFAULT
         i = self.sort_combo.findData(str(st.value("livepick/order", old)))
@@ -392,7 +401,7 @@ class LivePickPanel(QWidget):
         root.addLayout(ctrl)
 
         # Pack header + provisional banner + notes + picked color bar
-        self.pack_header = QLabel("Click 'Read Arena log' to load your current draft pack, or paste a pack below.")
+        self.pack_header = QLabel("No pack yet")
         self.pack_header.setFont(heading_font(self.font(), 2))
         self.pack_header.setWordWrap(True)
         store = ImageStore.for_api(self.api)
@@ -463,6 +472,7 @@ class LivePickPanel(QWidget):
         self.close_call_label.setVisible(False)
         self._style_close_call_label()
         ppl.addWidget(self.close_call_label)
+        ppl.addWidget(self._build_waiting_box())
         ppl.addWidget(self.grid, 1)
 
         split = Splitter(Qt.Orientation.Horizontal)
@@ -742,11 +752,47 @@ class LivePickPanel(QWidget):
 
     # ------------------------------------------------------------------ Arena log reading & watch
     def _on_auto_watch_toggled(self, on: bool) -> None:
+        if self._embedded:
+            new_settings().setValue(WATCH_KEY, "true" if on else "false")
         if on:
             self._last_log_stat = self._current_log_stat()
             self.watch_timer.start()
         else:
             self.watch_timer.stop()
+        self._update_watch_status()
+
+    def _update_watch_status(self) -> None:
+        """One plain line beside the Watch Arena box: watching, or why nothing can be read."""
+        if not self.auto_watch_cb.isChecked():
+            self.watch_status.setText("Not watching: click Read Arena log, or tick Watch Arena")
+        elif self._current_log_stat() is None:
+            self.watch_status.setText("Arena's log not found yet: start MTG Arena (Options > Account > Detailed Logs on)")
+        else:
+            self.watch_status.setText("● Watching Arena: each new pack appears here by itself")
+
+    def _build_waiting_box(self) -> QFrame:
+        """What the pack area shows before there is a pack: what will happen, and the other ways in."""
+        box = QFrame()
+        box.setObjectName("liveWaiting")
+        box.setFrameShape(QFrame.Shape.StyledPanel)
+        box.setProperty("card", True)
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(6)
+        title = QLabel("Waiting for a draft")
+        title.setFont(heading_font(self.font(), 2))
+        lay.addWidget(title)
+        for text in (
+            "Open MTG Arena and start a draft: your pack and its best picks appear here by itself while Watch Arena is ticked.",
+            "Arena has to write a detailed log: in Arena, Options > Account > Detailed Logs (Plugin Support).",
+            "No Arena at hand? Paste a pack under \"Paste pack / test manually\" below. Past drafts are in My Events (Pick by pick).",
+        ):
+            lab = QLabel(text)
+            lab.setWordWrap(True)
+            lay.addWidget(lab)
+        lay.addStretch(1)
+        self.waiting_box = box
+        return box
 
     def stop_watching(self) -> None:
         self.watch_timer.stop()
@@ -1381,6 +1427,9 @@ class LivePickPanel(QWidget):
         sc = str((self.last_result or {}).get("set_code") or self.selected_set() or "")
         cards = [c for c in cards if not live_pick.is_basic_land(c, str(c.get("name") or ""))]
         self._shown_cards = list(cards)
+        if hasattr(self, "waiting_box"):
+            self.waiting_box.setVisible(not cards)
+            self.grid.setVisible(bool(cards))
         if not cards:
             self._close_call_ids = set()
             self._unsure_ids = set()

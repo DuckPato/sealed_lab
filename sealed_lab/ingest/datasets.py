@@ -558,7 +558,10 @@ def _iso_to_ts(s: str) -> float | None:
 def _wanted(rf: RemoteFile, local: bool) -> bool:
     if local:
         return True
-    return config.canonical_event(rf.event) in RELEVANT_EVENTS and rf.kind in KIND_ORDER
+    ev = config.canonical_event(rf.event)
+    if ev in config.COMPETITIVE_SEALED_EVENTS or ev in config.COMPETITIVE_DRAFT_EVENTS:      # competitive events: their game files only
+        return rf.kind == "game"
+    return ev in RELEVANT_EVENTS and rf.kind in KIND_ORDER
 
 
 def _priority_sets(files: list[RemoteFile], app_sets: set[str]) -> set[str]:

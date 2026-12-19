@@ -95,6 +95,8 @@ def parse_arena_full(text: str) -> ParsedDeck:
     out = ParsedDeck()
     if not text:
         return out
+    if is_mtgo_dek(text):                                      # a pasted MTGO .dek file reads the same as its Arena text
+        return parse_mtgo_full(text)
     text = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n").replace(" ", " ")
     section = "main"
     pending_side = False       # blank line seen after cards of the main section
@@ -143,9 +145,51 @@ def parse_arena(text: str) -> tuple[dict[str, int], dict[str, int]]:
     return p.main, p.side
 
 
-def parse_mtgo(text: str) -> tuple[dict[str, int], dict[str, int]]:  # pragma: no cover
-    """TODO: MTGO .dek / .txt import is not part of v1."""
-    raise NotImplementedError("MTGO import is not supported yet")
+_DEK_CARD_RE = re.compile(r"<Cards\b([^>]*)/?>", re.IGNORECASE)
+_DEK_ATTR_RE = re.compile(r'(\w+)\s*=\s*"([^"]*)"')
+
+
+def is_mtgo_dek(text: str) -> bool:
+    """True when the text is an MTGO .dek file (XML with `<Cards ... />` lines)."""
+    head = (text or "").lstrip("\ufeff").lstrip()[:4000]
+    return head.startswith("<") and _DEK_CARD_RE.search(head) is not None
+
+
+def mtgo_name(name: str) -> str:
+    """MTGO's spelling of a two-part card ("Fire/Ice") as 17Lands writes it ("Fire // Ice")."""
+    import html
+
+    s = " ".join(html.unescape(name).split())
+    if "/" in s and "//" not in s:
+        s = " // ".join(p.strip() for p in s.split("/"))
+    return s
+
+
+def parse_mtgo_full(text: str) -> ParsedDeck:
+    """Parse an MTGO deck: a .dek file (XML) or MTGO's .txt export ("4 Name" lines, a blank line or "Sideboard:" before the
+    sideboard).  Never raises."""
+    if not is_mtgo_dek(text):
+        return parse_arena_full(text)
+    out = ParsedDeck(had_headers=True)
+    for m in _DEK_CARD_RE.finditer(text):
+        attrs = {k.casefold(): v for k, v in _DEK_ATTR_RE.findall(m.group(1))}
+        name = mtgo_name(attrs.get("name", ""))
+        try:
+            n = int(attrs.get("quantity", "1"))
+        except ValueError:
+            n = 0
+        if n <= 0 or not name:
+            out.ignored.append(m.group(0))
+            continue
+        target = out.side if attrs.get("sideboard", "false").strip().casefold() == "true" else out.main
+        target[name] = target.get(name, 0) + n
+    return out
+
+
+def parse_mtgo(text: str) -> tuple[dict[str, int], dict[str, int]]:
+    """`(main, side)` of an MTGO deck (.dek or .txt)."""
+    p = parse_mtgo_full(text)
+    return p.main, p.side
 
 
 def pool_of(main: dict[str, int], side: dict[str, int]) -> dict[str, int]:

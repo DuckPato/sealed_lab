@@ -228,7 +228,7 @@ The provisional model of section 7 fits card values from Premier Draft pick file
 
 ### The Draft Assistant: what Live pick is, and what it is not
 
-The **Draft Assistant** tab has three parts: **Live pick**, **Colors so far** and **Pick list**.
+The **Draft Assistant** tab has two parts: **Live pick** and **Colors so far** beside it.
 
 **Live pick** ranks the cards in your current pack. It reads Arena's log, or a pack you paste. It uses three things:
 
@@ -236,7 +236,7 @@ The **Draft Assistant** tab has three parts: **Live pick**, **Colors so far** an
 2. **Color fit with your picks so far:** read from the colored mana a card costs to cast (hybrid and Phyrexian costs included). A card is **on-color**, **partial / splash**, **off-color**, or **colorless / land** (a colorless spell or utility land, which fits any colors). Your colors are the two where your picks hold the most card value above a typical deck's weakest spell. Until your picks show two colors, a card is judged in the best color pair still open to you.
 3. **Mana and curve help:** what a card usually does for the rest of a deck: fixing colors, casting spells on time, filling the curve. One fixed number per card and format. It is the average over up to 60 real decks with the card in their main colors: one copy is swapped for another spell of that deck (a land for a basic), and the help is the change of the whole-deck score beyond the two cards' own values. Cards seen in few decks are pulled toward 0. A card's own value does not include this help, so mana creatures used to rank too low.
 
-**The default order** gives each card one score: its value plus its mana and curve help, minus a color penalty. The penalty grows evenly over your first 14 picks, up to 4 points for an off-color card and 2 for a partial one. So early picks follow value, and later an off-color card comes first only when it is much better. Two older orders are still offered: color fit first, then value (the default before 0.2.13), and plain value with color fit as a tiebreak. Both read your colors from mana symbols, and treat every card as on-color until you have three colored picks.
+**The default order** gives each card one score: its value plus its mana and curve help, minus a color penalty. The penalty grows evenly over your first 14 picks, up to 4 points for an off-color card and 2 for a partial one. So early picks follow value, and later an off-color card comes first only when it is much better. Plain value with color fit as a tiebreak is still offered; it reads your colors from mana symbols and treats every card as on-color until you have three colored picks. (The older "color fit first, then value" order, the default before 0.2.13, left the box in 1.0: the default already puts on-color cards first unless an off-color card is much better.)
 
 **How the color penalty was chosen.** The rule was written before any result (`docs/soft_color/RULE.md`). Fourteen versions were compared on 200 simulated drafts, and only the best one went on to 1,000 fresh drafts of the five newest sets. Each order made its own picks from the packs real drafters saw; the decks were built from the picks and scored by a model fitted on the other half of the data. The new order's decks were 0.18 points better on average than those of the old default [+0.12, +0.24], and better in four of the five sets (slightly worse in FRA, within chance). Limits: the other drafters do not react to the simulated picks, and the model scored the decks, not real games.
 
@@ -263,7 +263,7 @@ Agreement with players is not proof of a better pick. It only shows the change d
 
 ### Draft statistics: observed, not effects
 
-The **Pick list** (and the Report's Draft sections) come from 17Lands pick files. They are **descriptive**: they count what drafters did. They do not claim any of it causes wins, and they never change a model or the builder.
+The Report's Draft sections (and the old Pick list, removed from the Draft Assistant in 1.0) come from 17Lands pick files. They are **descriptive**: they count what drafters did. They do not claim any of it causes wins, and they never change a model or the builder.
 
 | Column | What it counts |
 | --- | --- |

@@ -76,14 +76,14 @@ def test_subtabs_newest_first_order_and_honesty_note(qapp, tmp_path, monkeypatch
         statuses = [_status("SOS"), _status("TST"), _status("AAA"), _status("ECL", has_picks=False)]
         tab.refresh_sets(statuses)
 
-        # 1. Three sub-tabs exist in exact order
-        titles = [tab.tabs.tabText(i) for i in range(tab.tabs.count())]
-        assert titles == ["Live pick", "Pick list", "Colors so far"]
-        assert isinstance(tab.pick_list_panel, PickListPanel)
+        # 1. Live pick only (the Pick list left: its statistics are Format Discovery's); Colors so far is a side panel, hidden at first
+        assert not hasattr(tab, "tabs") and not hasattr(tab, "pick_list_panel") and not hasattr(tab, "refresh_btn")
+        assert not tab.colors_btn.isChecked() and not tab.colors_panel.isVisibleTo(tab)
+        tab.show_colors()
+        assert tab.colors_panel.isVisibleTo(tab)
 
         # 2. Set list preserves newest-first order (never sorted alphabetically)
-        items = [tab.set_combo.itemData(i) for i in range(tab.set_combo.count())]
-        assert items == ["SOS", "TST", "AAA", "ECL"]
+        assert list(tab.statuses) == ["SOS", "TST", "AAA", "ECL"]
         live_items = [tab.live_panel.set_combo.itemData(i) for i in range(tab.live_panel.set_combo.count())]
         assert live_items == ["SOS", "TST", "AAA", "ECL"]
 
@@ -92,9 +92,9 @@ def test_subtabs_newest_first_order_and_honesty_note(qapp, tmp_path, monkeypatch
         assert not tab.live_panel._set_box.isVisibleTo(tab.live_panel)
         assert not tab.live_panel._fmt_box.isVisibleTo(tab.live_panel)
 
-        # 4. Colors so far starts with clean "No draft in progress" empty state
+        # 4. Colors so far starts with a clean empty state
         assert tab.colors_panel.empty_label.isVisibleTo(tab.colors_panel)
-        assert "no draft in progress" in tab.colors_panel.empty_label.text().lower()
+        assert "shows once you have picked cards" in tab.colors_panel.empty_label.text().lower()
     finally:
         tab.wait(3000)
         tab.close()
@@ -123,8 +123,6 @@ def test_changing_set_or_format_reaches_all_three_subtabs(qapp, tmp_path, monkey
         tab.live_panel.manual_picked_edit.setPlainText(f"{c0}\n{c1}\n{c10}")
         tab.live_panel.rank_manual_pack()
         _wait_until(lambda: tab.live_panel.last_result is not None and not tab.live_panel.rank_task.running)
-        _wait_until(lambda: tab.pick_list_panel._loaded_key == ("TST", "bo1") and not tab.pick_list_panel.task.running)
-
         assert tab.live_panel.last_result["set_code"] == "TST"
         assert tab.live_panel.last_result["fmt"] == "bo1"
         assert not tab.colors_panel.empty_label.isVisibleTo(tab.colors_panel)
@@ -139,21 +137,18 @@ def test_changing_set_or_format_reaches_all_three_subtabs(qapp, tmp_path, monkey
                 tab.live_panel.last_result is not None
                 and tab.live_panel.last_result["fmt"] == "bo3"
                 and not tab.live_panel.rank_task.running
-                and tab.pick_list_panel._loaded_key == ("TST", "bo3")
-                and not tab.pick_list_panel.task.running
             )
         )
         assert "Best of 3" in tab.colors_panel.header_label.text()
 
         # Switch set to SOS -> propagates to all three parts (Live pick re-ranks for SOS, Pick list loads SOS, Colors so far updates to SOS)
+        # Shared Bo ("bo3") is kept across sets.
         tab.select_set("SOS")
         _wait_until(
             lambda: (
                 tab.live_panel.last_result is not None
                 and tab.live_panel.last_result["set_code"] == "SOS"
                 and not tab.live_panel.rank_task.running
-                and tab.pick_list_panel._loaded_key == ("SOS", "bo1")
-                and not tab.pick_list_panel.task.running
             )
         )
         assert "SOS" in tab.colors_panel.header_label.text()
@@ -198,9 +193,9 @@ def test_mid_flight_request_not_lost_in_live_pick_or_pick_list(qapp, tmp_path, m
         tab.show()
         tab.live_panel.manual_pack_edit.setPlainText("Dawn Knight\nTide Drake")
         tab.live_panel.rank_manual_pack()
-        _wait_until(lambda: tab.live_panel.rank_task.running and tab.pick_list_panel.task.running)
+        _wait_until(lambda: tab.live_panel.rank_task.running)
 
-        # Switch format to Bo3 while BOTH Live pick and Pick list workers are mid-flight
+        # Switch format to Bo3 while Live pick's worker is mid-flight
         tab.fmt_bo3.click()
         gate_rank.set()
         gate_stats.set()
@@ -210,12 +205,10 @@ def test_mid_flight_request_not_lost_in_live_pick_or_pick_list(qapp, tmp_path, m
                 tab.live_panel.last_result is not None
                 and tab.live_panel.last_result["fmt"] == "bo3"
                 and not tab.live_panel.rank_task.running
-                and tab.pick_list_panel._loaded_key == ("TST", "bo3")
-                and not tab.pick_list_panel.task.running
             )
         )
         assert seen_ranks[-1] == "bo3"
-        assert seen_stats[-1] == ("TST", "bo3")
+        assert seen_stats == []                                              # no pick statistics are loaded any more
     finally:
         gate_rank.set()
         gate_stats.set()
@@ -241,11 +234,6 @@ def test_empty_states_are_clean_single_muted_lines(qapp, tmp_path, monkeypatch):
         tab.refresh_sets(statuses)
         tab.show()
 
-        # State A: set with no pick data (ECL)
-        _wait_until(lambda: tab.pick_list_panel._loaded_key == ("ECL", "bo1") and not tab.pick_list_panel.task.running)
-        assert tab.pick_list_panel.message.isVisibleTo(tab.pick_list_panel)
-        assert "no premierdraft pick data" in tab.pick_list_panel.message.text().lower()
-
         # State B: no Arena log found
         tab.live_panel.read_arena_log(quiet=True)
         _wait_until(lambda: not tab.live_panel.log_task.running and tab.live_panel.draft_state is not None)
@@ -270,9 +258,7 @@ def test_empty_states_are_clean_single_muted_lines(qapp, tmp_path, monkeypatch):
         # State D: provisional set (pick data with provisional flag shows clean banner + table, no crash)
         fake_api._models["TST"]["provisional"] = True
         tab.select_set("TST")
-        _wait_until(lambda: tab.pick_list_panel._loaded_key == ("TST", "bo1") and not tab.pick_list_panel.task.running)
-        assert tab.pick_list_panel.table.isVisibleTo(tab.pick_list_panel)
-        assert tab.pick_list_panel.model.rowCount() > 0
+        QApplication.processEvents()
 
         assert errors == []
     finally:

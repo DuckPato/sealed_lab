@@ -204,10 +204,8 @@ def test_gui_report_tab_mulligan_section_and_no_replay_sets(qapp, tmp_path, monk
 
         # 2. Sets without replay data (ECL and FRA): say so clearly, do NOT show empty tables
         for no_rep in ("ECL", "FRA"):
-            ix = tab.set_combo.findData(no_rep)
-            assert ix >= 0
-            tab.set_combo.setCurrentIndex(ix)
-            tab._apply_set()
+            assert no_rep in tab.statuses
+            tab.select_set(no_rep)
             wait_loaded(no_rep, "bo3")
             msec = tab._secs["mulligans"]
             joined = " ".join(w.text() for w in msec.findChildren(QLabel))

@@ -432,74 +432,16 @@ def test_draft_tab_and_main_window_gui(tmp_path, monkeypatch):
     win = MainWindow(fake_api, auto_refresh=True, auto_check=False)
     win.show()
     try:
-        # 1. The pick list lives in the Draft Assistant tab (Limited Lab), between Deck Builder and Deck Search
+        # 1. The Draft Assistant tab sits between Deck Builder and Format Discovery
         assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
             "Sets", "Report", "Deck Builder", "Draft Assistant", "Format Discovery", "My Events"]
         da = win.draft_assistant_tab
         assert win.tabs.widget(3) is da
 
-        _wait_until(lambda: da.set_combo.count() >= 2, what="Draft Assistant set list populated")
+        _wait_until(lambda: len(da.statuses) >= 2, what="Draft Assistant set list populated")
 
-        # 2. Draft Assistant > Pick list -> loads TST automatically
-        dt = da.pick_list_panel
-        win.tabs.setCurrentWidget(da)
-        da.tabs.setCurrentWidget(dt)
-        da.select_set("TST")                       # (the assistant opens on the newest set, ECL here, which has no pick file)
-        _wait_until(
-            lambda: dt.table.isVisibleTo(dt) and dt.proxy.rowCount() > 10 and not dt.task.running,
-            what="draft table populated",
-        )
-        assert da.set_code() == "TST"
-        assert da.fmt() == "bo1"
-        assert not dt.message.isVisibleTo(dt)
-        assert DT.OBSERVED_NOTE in dt.note_help.toolTip()
-
-        # Verify Value column values in Bo1 vs Bo3
-        bo1_vals = {r["name"]: r["value_pp"] for r in dt.model.rows}
-        da.fmt_bo3.click()
-        _wait_until(
-            lambda: dt.current is not None and dt.current.get("fmt") == "bo3" and not dt.task.running,
-            what="bo3 reload",
-        )
-        bo3_vals = {r["name"]: r["value_pp"] for r in dt.model.rows}
-        assert bo1_vals != bo3_vals
-
-        # Verify numeric sorting by ATA ascending
-        dt.table.sortByColumn(DT.COL_ATA, Qt.SortOrder.AscendingOrder)
-        atas = [dt.row_for(dt.proxy.index(r, DT.COL_ATA))["ata"] for r in range(min(10, dt.proxy.rowCount()))]
-        assert atas == sorted(atas)
-
-        # Verify flag filter ("Drafted later" and "Drafted earlier")
-        full_count = dt.proxy.rowCount()
-        idx_later = dt.flag_combo.findData("later")
-        dt.flag_combo.setCurrentIndex(idx_later)
-        assert 0 < dt.proxy.rowCount() < full_count
-        for r in range(dt.proxy.rowCount()):
-            assert dt.row_for(dt.proxy.index(r, 0))["pick_flag"] == "later"
-
-        idx_earlier = dt.flag_combo.findData("earlier")
-        dt.flag_combo.setCurrentIndex(idx_earlier)
-        assert 0 < dt.proxy.rowCount() < full_count
-        for r in range(dt.proxy.rowCount()):
-            assert dt.row_for(dt.proxy.index(r, 0))["pick_flag"] == "earlier"
-
-        # Reset flag filter and test text search filter
-        dt.flag_combo.setCurrentIndex(0)
-        sample_name = dt.model.rows[0]["name"]
-        dt.search_edit.setText(sample_name[:6])
-        assert dt.proxy.rowCount() >= 1
-        assert all(sample_name[:6].casefold() in dt.row_for(dt.proxy.index(r, 0))["name"].casefold()
-                   for r in range(dt.proxy.rowCount()))
-        dt.search_edit.clear()
-
-        # 3. Switch to ECL (no pick file) -> clear plain message, table hidden (no empty table!)
-        da.select_set("ECL")
-        _wait_until(
-            lambda: dt.message.isVisibleTo(dt) and not dt.task.running,
-            what="ECL plain message",
-        )
-        assert "No PremierDraft pick data" in dt.message.text()
-        assert not dt.table.isVisibleTo(dt)
+        # 2. The Pick list left the Draft Assistant (its statistics are Format Discovery's): Live pick is the whole tab
+        assert not hasattr(da, "pick_list_panel") and da.live_page.parent() is da
     finally:
         win.close()
         QApplication.processEvents()

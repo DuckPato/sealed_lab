@@ -45,13 +45,13 @@ COL_FLAG = 11
 VALUE_COLS = (COL_VALUE, COL_EXPECTED, COL_GAP, COL_FLAG)
 
 HEADERS_PROVISIONAL = [
-    "Card", "Rarity", "Color", "ATA",
-    "P1–5 TWS", "P6–9 TWS", "P10–14 TWS", "Wheel %",
+    "Card", "Rarity", "Color", "Taken at pick",
+    "Taken early", "Taken mid", "Taken late", "Comes back",
     "Provisional Value", "Expected", "Gap", "Flag",
 ]
 HEADERS_MODEL = [
-    "Card", "Rarity", "Color", "ATA",
-    "P1–5 TWS", "P6–9 TWS", "P10–14 TWS", "Wheel %",
+    "Card", "Rarity", "Color", "Taken at pick",
+    "Taken early", "Taken mid", "Taken late", "Comes back",
     "Model Value", "Expected", "Gap", "Flag",
 ]
 HEADER_TIPS = [

@@ -107,7 +107,7 @@ def test_review_follows_the_default_order():
 
 
 @pytest.mark.parametrize("stored, want", [({}, "color_penalty"), ({"livepick/sort": "color_fit"}, "color_penalty"),
-                                          ({"livepick/sort": "value"}, "value"), ({"livepick/order": "color_fit"}, "color_fit"),
+                                          ({"livepick/sort": "value"}, "value"), ({"livepick/order": "color_fit"}, "color_penalty"),
                                           ({"livepick/sort": "value", "livepick/order": "color_penalty"}, "color_penalty"),
                                           ({"livepick/order": "nonsense"}, "color_penalty")])
 def test_default_order_and_remembered_choice(tmp_path, monkeypatch, stored, want):
@@ -127,8 +127,9 @@ def test_default_order_and_remembered_choice(tmp_path, monkeypatch, stored, want
     s.sync()
     p = LivePickPanel(fake_api)
     assert p.sort_mode() == want
-    p.sort_combo.setCurrentIndex(p.sort_combo.findData("color_fit"))
+    assert p.sort_combo.findData("color_fit") == -1                    # "Color fit first" left the box in 1.0: a stored choice gets Score
+    p.sort_combo.setCurrentIndex(p.sort_combo.findData("value"))
     q = LivePickPanel(fake_api)
-    assert q.sort_mode() == "color_fit"
+    assert q.sort_mode() == "value"
     p.deleteLater()
     q.deleteLater()

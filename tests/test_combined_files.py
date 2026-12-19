@@ -243,7 +243,7 @@ def test_deck_search_shows_the_extra_events(with_extra):
     evs = {e["event"]: e for e in deck_search.events("TST")}
     ad = evs["ArenaDirect_Sealed"]
     assert ad["label"] == "Arena Direct Sealed (Bo1)" and ad["fmt"] == "bo1x" and not ad["bo3"] and ad["n_runs"] > 0
-    assert evs["Sealed"]["fmt"] == "bo1" and list(evs).index("ArenaDirect_Sealed") == list(evs).index("Sealed") + 1
+    assert evs["Sealed"]["fmt"] == "bo1" and list(evs).index("ArenaDirect_Sealed") > list(evs).index("Sealed")
     assert ad["n_games"] == with_extra["n_extra_games"]
     r = deck_search.search("TST", None, events=["ArenaDirect_Sealed"], min_games=1, limit=0, with_analytics=False)
     assert r["total"] > 0 and {x["event"] for x in r["results"]} == {"ArenaDirect_Sealed"}

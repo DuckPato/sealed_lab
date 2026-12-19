@@ -431,7 +431,7 @@ def test_gui_report_tab_splash_economics_section(qapp, tmp_path, monkeypatch):
 
         # First 3 nav items MUST stay unchanged: Summary, Set at a glance, Color pairs
         nav_labels = [tab.nav.item(r).text() for r in range(tab.nav.count())]
-        assert nav_labels[:3] == ["Summary", "Set at a glance", "Color pairs"]
+        assert nav_labels[:3] == ["Set at a glance", "Summary", "Color pairs"]
         assert "splash_economics" in tab._secs
 
         ssec = tab._secs["splash_economics"]

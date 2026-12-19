@@ -21,6 +21,7 @@ from . import helptext as H
 from .deckbuilder import ImageStore
 from .hover_card import CompareHoverCard, RowHover, SpecialistHoverCard
 from .widgets import resizable_columns
+from .widgets import ModeChoice
 from .widgets import (COLOR_NAMES, MTG_COLORS, Collapsible, ElidedCombo, FlowLayout, SetBadge, SetCombo, Splitter,
                       apply_page_layout, bulk_fill, empty_state, is_dark, muted, new_settings, remember_splitter,
                       semantic, short_error)
@@ -560,7 +561,11 @@ class PairCardsPage(QWidget):
         self._built: dict[str, str] = {}
         self._want: tuple[str, str] | None = None
         self._loading: tuple[str, str] | None = None
+        self._set_code: str = ""
         self._mode = "sealed"
+        self._bo = "bo1"
+        self._fmt_override: str = ""                # optional explicit format override (e.g. from standalone callers)
+        self._has_extra = False
         self._pinned: Any = None                    # key of the pinned card
         self._pin_info: dict | None = None              # panel info of a pinned card that has no point in this pair
         self._pin_card: tuple[str, int] | None = None   # (set, card_id) of the pinned card: kept when the pair or format changes
@@ -579,19 +584,13 @@ class PairCardsPage(QWidget):
 
         root = apply_page_layout(QVBoxLayout(self))
 
-        # ---- controls (wrap in a narrow window)
+        # ---- controls (wrap in a narrow window; set and format come from the window's shared controls)
         flow = FlowLayout(spacing=14)
-        self.set_combo = SetCombo(self.api)
-        self.set_combo.setToolTip("Sets with game data")
-        self.set_combo.activated.connect(lambda _i: self._on_choice())
-        self.fmt_combo = QComboBox()
-        for label, key in FORMATS:
-            self.fmt_combo.addItem(label, key)
-        self.fmt_combo.setCurrentIndex(1)
-        self.fmt_combo.setToolTip(self._FMT_TIP)
-        self.fmt_combo.activated.connect(lambda _i: self._on_format_chosen())
-        flow.addWidget(self._group(muted(QLabel("Set")), self.set_combo))
-        flow.addWidget(self._group(muted(QLabel("Format")), self.fmt_combo))
+        self.extra_sealed_cb = QCheckBox(EXTRA_SEALED_LABEL)
+        self.extra_sealed_cb.setObjectName("extraSealedCheck")
+        self.extra_sealed_cb.setToolTip("Show Arena Direct / Qualifier Play-In Sealed games (described here, in no model)")
+        self.extra_sealed_cb.setVisible(False)
+        self.extra_sealed_cb.toggled.connect(lambda _on: self._on_format_chosen())
 
         self.pair_buttons: dict[str, QToolButton] = {}
         self.pair_group = QButtonGroup(self)
@@ -658,6 +657,7 @@ class PairCardsPage(QWidget):
         sl.addWidget(self._splash_min_lbl)
         sl.addWidget(self.splash_min)
         flow.addWidget(sbox)
+        flow.addWidget(self.extra_sealed_cb)
         root.addLayout(flow)
 
         self.thin_banner = QLabel(THIN_TEXT)
@@ -958,42 +958,96 @@ class PairCardsPage(QWidget):
     choiceChanged = Signal()                              # the set (or its state) changed: the Sealed vs Draft page follows it
 
     def set_code(self) -> str:
-        d = self.set_combo.currentData()
-        return str(d) if d else ""
+        return self._set_code
 
     def fmt(self) -> str:
-        return str(self.fmt_combo.currentData() or "draft")
+        if self._has_extra and self.extra_sealed_cb.isChecked():
+            return EXTRA_SEALED_FMT
+        if self._fmt_override:
+            return self._fmt_override
+        return "draft" if self._mode == "draft" else self._bo
+
+    def fmt_label(self, fmt: str | None = None) -> str:
+        f = fmt or self.fmt()
+        return {"draft": "Draft", "bo1": "Sealed Bo1", "bo3": "Sealed Bo3", EXTRA_SEALED_FMT: EXTRA_SEALED_LABEL}.get(f, f)
 
     def pair(self) -> str:
         return next((k for k, b in self.pair_buttons.items() if b.isChecked()), "")
 
+    def select_set(self, code: str) -> None:
+        sc = str(code or "").strip().upper()
+        if sc and sc in self.statuses and sc != self._set_code:
+            self._set_code = sc
+            self._on_choice(save=False)
+
+    def set_fmt(self, fmt: str) -> None:
+        """Select a format programmatically (tests / callers)."""
+        f = str(fmt or "").strip().lower()
+        if f == EXTRA_SEALED_FMT:
+            if self._has_extra:
+                self.extra_sealed_cb.setChecked(True)
+            return
+        if self.extra_sealed_cb.isChecked():
+            self.extra_sealed_cb.blockSignals(True)
+            self.extra_sealed_cb.setChecked(False)
+            self.extra_sealed_cb.blockSignals(False)
+        if f == "draft":
+            self._mode = "draft"
+            self._fmt_override = ""
+        elif f in ("bo1", "bo3"):
+            self._mode = "sealed"
+            self._bo = f
+            self._fmt_override = ""
+        else:
+            self._fmt_override = f
+        self._on_format_chosen()
+
+    def set_shared_choice(self, set_code: str, mode: str, bo: str) -> None:
+        """Follow MainWindow's shared (set_code, mode, bo)."""
+        new_mode = "draft" if mode == "draft" else "sealed"
+        new_bo = "bo3" if bo == "bo3" else "bo1"
+        sc = str(set_code or "").strip().upper()
+        new_sc = sc if (sc and sc in self.statuses) else ("" if not sc else self._set_code)
+        old_fmt = self.fmt()
+        changed = (new_sc != self._set_code) or (new_mode != self._mode) or (new_bo != self._bo) or bool(self._fmt_override)
+        self._set_code = new_sc
+        self._mode = new_mode
+        self._bo = new_bo
+        self._fmt_override = ""
+        if self.fmt() != old_fmt:
+            self.min_games.blockSignals(True)
+            self.min_games.setValue(DEFAULT_MIN_GAMES.get(self.fmt(), 100))
+            self.min_games.blockSignals(False)
+        if changed:
+            self._on_choice(save=False)
+
     def set_mode(self, mode: str) -> None:
-        """The window's Sealed | Draft switch picks the format (Draft, or Sealed Bo1)."""
+        """The window's Sealed | Draft switch picks the format (Draft, or Sealed Bo1/Bo3)."""
         mode = "draft" if mode == "draft" else "sealed"
-        if mode == self._mode:
+        if mode == self._mode and not self._fmt_override:
             return
         self._mode = mode
-        want = "draft" if mode == "draft" else "bo1"
-        ix = self.fmt_combo.findData(want)
-        if ix < 0 and want == "bo1":                 # (a set without Sealed Bo1: the Sealed switch shows Bo3)
-            ix = self.fmt_combo.findData("bo3")
-        if ix >= 0 and self.fmt_combo.currentIndex() != ix:
-            self.fmt_combo.setCurrentIndex(ix)
-            self._on_format_chosen()
+        self._fmt_override = ""
+        if self.extra_sealed_cb.isChecked():
+            self.extra_sealed_cb.blockSignals(True)
+            self.extra_sealed_cb.setChecked(False)
+            self.extra_sealed_cb.blockSignals(False)
+        self._on_format_chosen()
 
     def _on_format_chosen(self) -> None:
         self.min_games.blockSignals(True)
         self.min_games.setValue(DEFAULT_MIN_GAMES.get(self.fmt(), 100))
         self.min_games.blockSignals(False)
-        self._on_choice()
+        self._on_choice(save=False)
 
     def refresh_sets(self, statuses: list) -> None:
         """The Sets tab's list changed: the sets with game data (a rebuilt set drops its answers)."""
         self.statuses = {st.set_code: st for st in statuses       # game data, or a provisional model from pick files (Draft only)
                          if (getattr(st, "has_corpus", False) and not getattr(st, "provisional", False))
                          or (getattr(st, "provisional", False) and getattr(st, "has_model", False))}
-        prev = self.set_code() or str(new_settings().value("formatexplorer/set", "") or "")
-        self.set_combo.set_codes(list(self.statuses), keep=prev, default_index=0 if self.statuses else None)
+        if self._set_code not in self.statuses:
+            prev = str(new_settings().value("set_code", "") or new_settings().value("formatexplorer/set", "") or "").strip().upper()
+            self._set_code = prev if prev in self.statuses else next(iter(self.statuses), "")
         for code, st in self.statuses.items():
             built = str(getattr(st, "built_at", "") or "")
             if self._built.get(code) not in (None, built):
@@ -1030,20 +1084,15 @@ class PairCardsPage(QWidget):
         sc = self.set_code()
         if save and sc:
             new_settings().setValue("formatexplorer/set", sc)
+        self._sync_extra_format(sc)
         self.choiceChanged.emit()
         if not sc:
             return
-        self._sync_extra_format(sc)
         if sc in self.calculating:
             self.data = None
             self._show_message(f"{sc} is being recalculated: its cards can be shown again when the calculation finishes.")
             self._clear_panel()
             return
-        if self.is_pick_set(sc) and self.fmt() != "draft":     # a pick-file set has Draft numbers only
-            self.fmt_combo.setCurrentIndex(self.fmt_combo.findData("draft"))
-            self.min_games.blockSignals(True)
-            self.min_games.setValue(DEFAULT_MIN_GAMES.get("draft", 100))
-            self.min_games.blockSignals(False)
         key = (sc, self.fmt())
         if key in self.cache:
             self._want = None
@@ -1056,57 +1105,22 @@ class PairCardsPage(QWidget):
         self._want = key
         self.data = None
         self._clear_panel()
-        self._show_message(f"Loading {sc} ({self.fmt_combo.currentText()})…  The first time can take a few seconds.")
+        self._show_message(f"Loading {sc} ({self.fmt_label()})…  The first time can take a few seconds.")
         self._pump()
 
-    def _sync_sealed_formats(self, sc: str) -> None:
-        """A Sealed format whose games were all themed events left out (the status says why) is not in the list for that set: the rest keeps
-        its order, and the format box explains it.  A chosen format that goes moves to the next one."""
+    def _sync_extra_format(self, sc: str) -> None:
+        """The Arena Direct / Qualifier Sealed toggle is shown only while the chosen set has those games."""
         st = self.statuses.get(sc)
-        gone = dict(getattr(st, "no_sealed", None) or {}) if st is not None else {}
-        want = [(label, key) for label, key in FORMATS if key not in gone]
-        have = [(self.fmt_combo.itemText(i), self.fmt_combo.itemData(i)) for i in range(self.fmt_combo.count())
-                if self.fmt_combo.itemData(i) != EXTRA_FORMAT[1]]
-        if want != have:
-            cur = self.fmt()
-            self.fmt_combo.blockSignals(True)
-            extra = self.fmt_combo.findData(EXTRA_FORMAT[1]) >= 0
-            self.fmt_combo.clear()
-            for label, key in want:
-                self.fmt_combo.addItem(label, key)
-            if extra:
-                self.fmt_combo.addItem(*EXTRA_FORMAT)
-            ix = self.fmt_combo.findData(cur)
-            if ix < 0:
-                ix = self.fmt_combo.findData("bo3" if self._mode != "draft" else "draft")
-            self.fmt_combo.setCurrentIndex(max(ix, 0))
-            self.fmt_combo.blockSignals(False)
+        has = bool(st is not None and getattr(st, "n_extra_games", 0))
+        self._has_extra = has
+        self.extra_sealed_cb.setVisible(has)
+        if not has and self.extra_sealed_cb.isChecked():
+            self.extra_sealed_cb.blockSignals(True)
+            self.extra_sealed_cb.setChecked(False)
+            self.extra_sealed_cb.blockSignals(False)
             self.min_games.blockSignals(True)
             self.min_games.setValue(DEFAULT_MIN_GAMES.get(self.fmt(), 100))
             self.min_games.blockSignals(False)
-        tip = self._FMT_TIP
-        if gone:
-            tip += "\n\n" + "\n".join(gone.values())
-        self.fmt_combo.setToolTip(tip)
-
-    _FMT_TIP = ("The games to look at: Draft (Premier and Traditional), Sealed Bo1 or Sealed Bo3 (and, for a set that has them, the "
-                "Arena Direct / Qualifier Play-In Sealed games: described here, in no model)")
-
-    def _sync_extra_format(self, sc: str) -> None:
-        """The Arena Direct / Qualifier Sealed format is in the list only while the chosen set has those games."""
-        self._sync_sealed_formats(sc)
-        st = self.statuses.get(sc)
-        has = bool(st is not None and getattr(st, "n_extra_games", 0))
-        ix = self.fmt_combo.findData(EXTRA_FORMAT[1])
-        if has and ix < 0:
-            self.fmt_combo.addItem(*EXTRA_FORMAT)
-        elif not has and ix >= 0:
-            if self.fmt_combo.currentIndex() == ix:
-                self.fmt_combo.setCurrentIndex(next((i for i in (self.fmt_combo.findData("bo1"), self.fmt_combo.findData("bo3")) if i >= 0), 0))
-                self.min_games.blockSignals(True)
-                self.min_games.setValue(DEFAULT_MIN_GAMES["bo1"])
-                self.min_games.blockSignals(False)
-            self.fmt_combo.removeItem(ix)
 
     def is_pick_set(self, sc: str) -> bool:
         st = self.statuses.get(sc)
@@ -1471,7 +1485,7 @@ class FormatComparePage(QWidget):
         self._want: tuple[str, str] | None = None
         self._loading: tuple[str, str] | None = None
         self.n_shown = 0
-        self._last_set = ""
+        self._bo_override: str = ""
 
         self.task = TaskController(self)
         self.task.result.connect(self._on_result)
@@ -1480,19 +1494,14 @@ class FormatComparePage(QWidget):
 
         root = apply_page_layout(QVBoxLayout(self))
         flow = FlowLayout(spacing=14)
-        self.set_label = SetBadge(self.api)
-        self.set_label.setToolTip("The set chosen on the Cards by color pair page")
-        self.pair_combo = QComboBox()
-        for k, label in COMPARE_PAIRS:
-            self.pair_combo.addItem(label, k)
-        self.pair_combo.setToolTip("Which formats to compare")
-        self.pair_combo.activated.connect(lambda _i: self.sync())
         self.search = QLineEdit()
         self.search.setPlaceholderText("Card name")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _t: self._fill())
-        for lab, w in (("Set", self.set_label), ("Compare", self.pair_combo), ("Card", self.search)):
-            flow.addWidget(PairCardsPage._group(muted(QLabel(lab)), w))
+        self.compare_label = muted(QLabel(dict(COMPARE_PAIRS)["bo1"]))
+        self.compare_label.setObjectName("compareFormatLabel")
+        flow.addWidget(PairCardsPage._group(muted(QLabel("Card")), self.search))
+        flow.addWidget(self.compare_label)
         root.addLayout(flow)
 
         self.headline = QLabel("")
@@ -1535,20 +1544,21 @@ class FormatComparePage(QWidget):
         return self.source.set_code()
 
     def pair(self) -> str:
-        return str(self.pair_combo.currentData() or "bo1")
+        return self._bo_override or self.source._bo
+
+    def set_pair(self, pair: str) -> None:
+        self._bo_override = "bo3" if pair == "bo3" else "bo1"
+        self.sync()
+
+    def set_shared_bo(self, bo: str) -> None:
+        self._bo_override = ""
+        self.sync()
 
     def sync(self) -> None:
         """The set or the pair changed (or the page appeared): show the answer for them, asking for it when needed."""
         sc = self.set_code()
-        self.set_label.set_code(sc)
-        gone = dict(getattr(self.source.statuses.get(sc), "no_sealed", None) or {}) if sc else {}
-        self.pair_combo.setToolTip("Which formats to compare" + "".join("\n\n" + r for r in gone.values()))
-        if sc and sc != self._last_set:                 # a new set: start with a pair that has Sealed games (a themed Sealed event left out says why)
-            self._last_set = sc
-            if self.pair() in gone:
-                ix = next((i for i, (k, _l) in enumerate(COMPARE_PAIRS) if k not in gone), -1)
-                if ix >= 0:
-                    self.pair_combo.setCurrentIndex(ix)
+        pr = self.pair()
+        self.compare_label.setText(dict(COMPARE_PAIRS).get(pr, pr))
         if not sc:
             self.data = None
             self._show_message("No set has game data yet.  Calculate a set on the Sets tab first.")
@@ -1564,7 +1574,7 @@ class FormatComparePage(QWidget):
             self._want = None
             self._show_message(f"{sc} is being recalculated: its cards can be shown again when the calculation finishes.")
             return
-        key = (sc, self.pair())
+        key = (sc, pr)
         if key in self.cache:
             self._want = None
             if self.data is not self.cache[key]:          # (shown again with the same answer: the table already has it)
@@ -1729,7 +1739,7 @@ class PairSpecialistsPage(QWidget):
         self._want: tuple[str, str] | None = None
         self._loading: tuple[str, str] | None = None
         self.n_shown = 0
-        self._last_set = ""
+        self._fmt_override: str = ""
 
         self.task = TaskController(self)
         self.task.result.connect(self._on_result)
@@ -1738,13 +1748,6 @@ class PairSpecialistsPage(QWidget):
 
         root = apply_page_layout(QVBoxLayout(self))
         flow = FlowLayout(spacing=14)
-        self.set_label = SetBadge(self.api)
-        self.set_label.setToolTip("The set chosen on the Cards by color pair page")
-        self.fmt_combo = QComboBox()
-        for label, k in SPECIALIST_FORMATS:
-            self.fmt_combo.addItem(label, k)
-        self.fmt_combo.setToolTip("The games to look at")
-        self.fmt_combo.activated.connect(lambda _i: self.sync())
         self.clear_only = QCheckBox("Clear only")
         self.clear_only.setChecked(True)
         self.clear_only.setToolTip("Show only the cards marked clear (95% certainty or more)")
@@ -1753,8 +1756,8 @@ class PairSpecialistsPage(QWidget):
         self.search.setPlaceholderText("Card name")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _t: self._fill())
-        for lab, w in (("Set", self.set_label), ("Format", self.fmt_combo), ("", self.clear_only), ("Card", self.search)):
-            flow.addWidget(PairCardsPage._group(muted(QLabel(lab)), w))
+        flow.addWidget(self.clear_only)
+        flow.addWidget(PairCardsPage._group(muted(QLabel("Card")), self.search))
         root.addLayout(flow)
 
         self.headline = QLabel("")
@@ -1797,30 +1800,23 @@ class PairSpecialistsPage(QWidget):
         return self.source.set_code()
 
     def fmt(self) -> str:
-        return str(self.fmt_combo.currentData() or "draft")
+        if self._fmt_override:
+            return self._fmt_override
+        return "draft" if self.source._mode == "draft" else self.source._bo
 
-    def _sync_formats(self, sc: str) -> None:
-        """Only the formats the set has: a Sealed format left out as a themed event is not offered (the box says why)."""
-        st = self.source.statuses.get(sc)
-        gone = dict(getattr(st, "no_sealed", None) or {}) if st is not None else {}
-        want = [(label, k) for label, k in SPECIALIST_FORMATS if k not in gone]
-        have = [(self.fmt_combo.itemText(i), self.fmt_combo.itemData(i)) for i in range(self.fmt_combo.count())]
-        if want != have:
-            cur = self.fmt()
-            self.fmt_combo.blockSignals(True)
-            self.fmt_combo.clear()
-            for label, k in want:
-                self.fmt_combo.addItem(label, k)
-            self.fmt_combo.setCurrentIndex(max(self.fmt_combo.findData(cur), 0))
-            self.fmt_combo.blockSignals(False)
-        self.fmt_combo.setToolTip("The games to look at" + "".join("\n\n" + r for r in gone.values()))
+    def fmt_label(self) -> str:
+        return dict((k, lab) for lab, k in SPECIALIST_FORMATS).get(self.fmt(), self.fmt())
+
+    def set_fmt(self, fmt: str) -> None:
+        self._fmt_override = str(fmt or "").strip().lower()
+        self.sync()
+
+    def clear_fmt_override(self) -> None:
+        self._fmt_override = ""
 
     def sync(self) -> None:
         """The set or the format changed (or the page appeared): show the answer for them, asking for it when needed."""
         sc = self.set_code()
-        self.set_label.set_code(sc)
-        if sc:
-            self._sync_formats(sc)
         if not sc:
             self.data = None
             self._show_message("No set has game data yet.  Calculate a set on the Sets tab first.")
@@ -1848,7 +1844,7 @@ class PairSpecialistsPage(QWidget):
             return                                    # (loaded when the page is shown)
         self._want = key
         self.data = None
-        self._show_message(f"Loading {sc} ({self.fmt_combo.currentText()})…  The first time can take a while.")
+        self._show_message(f"Loading {sc} ({self.fmt_label()})…  The first time can take a while.")
         self._pump()
 
     def showEvent(self, event) -> None:
@@ -2032,8 +2028,10 @@ class FormatExplorerTab(QWidget):
             self.page_buttons[key] = b
             bl.addWidget(b)
         self.page_buttons["meta"].setChecked(True)
+        self.mode_choice = ModeChoice("sealed")                  # Sealed / Draft: which games every page reads
         top = QHBoxLayout()
         top.setContentsMargins(12, 0, 12, 0)
+        top.addWidget(self.mode_choice, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(bar, 1)
         root.addLayout(top)
 
@@ -2075,26 +2073,41 @@ class FormatExplorerTab(QWidget):
         if self._syncing_sets or not sc:
             return
         if self.pair_page.set_code() != sc:
-            ix = self.pair_page.set_combo.findData(sc)
-            if ix >= 0:
-                self._syncing_sets = True
-                try:
-                    self.pair_page.set_combo.setCurrentIndex(ix)
-                    self.pair_page._on_choice(save=False)
-                finally:
-                    self._syncing_sets = False
+            self._syncing_sets = True
+            try:
+                self.pair_page.select_set(sc)
+            finally:
+                self._syncing_sets = False
 
     def refresh_sets(self, statuses: list) -> None:
         self._syncing_sets = True
         try:
             self.pair_page.refresh_sets(statuses)
             self.discovery_ctrl.refresh_sets(statuses)
+            self.compare_page.sync()
+            self.specialists_page.sync()
+        finally:
+            self._syncing_sets = False
+
+    def set_shared_choice(self, set_code: str, mode: str, bo: str) -> None:
+        """Follow MainWindow's shared (set_code, mode, bo) across all Format Discovery and Explorer pages."""
+        self.mode_choice.set_mode(mode)
+        self._syncing_sets = True
+        try:
+            self.specialists_page.clear_fmt_override()
+            self.pair_page.set_shared_choice(set_code, mode, bo)
+            self.discovery_ctrl.set_shared_choice(set_code, mode, bo)
+            self.compare_page.set_shared_bo(bo)
+            self.specialists_page.sync()
         finally:
             self._syncing_sets = False
 
     def set_mode(self, mode: str) -> None:
+        self.mode_choice.set_mode(mode)
+        self.specialists_page.clear_fmt_override()
         self.pair_page.set_mode(mode)
         self.discovery_ctrl.set_mode(mode)
+        self.specialists_page.sync()
 
     def set_calculating(self, sets: set[str]) -> None:
         self.pair_page.set_calculating(sets)

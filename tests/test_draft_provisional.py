@@ -552,7 +552,7 @@ def test_report_tab_shows_provisional_draft_panel_for_stage1_and_stage2(monkeypa
         _wait_until(lambda: win.sets_tab.set_table.rowCount() == 3 and not win.sets_tab.busy, what="initial sets")
         rt = win.report_tab
         win.tabs.setCurrentWidget(rt)
-        assert rt.set_combo.findData("PRV") >= 0
+        assert win.set_combo.findData("PRV") >= 0
         rt.select_set("PRV")
         _wait_until(lambda: rt.provisional_panel is not None and not rt.provisional_task.running, what="stage 1 panel")
         assert rt.message.isVisible() and rt.message.text() == prov.UNAVAILABLE

@@ -816,7 +816,7 @@ def main() -> None:
             da.set_combo.setCurrentIndex(idx_trk)
         da.fmt_bo1.click()
         lp = da.live_panel
-        da.tabs.setCurrentWidget(lp)
+        da.colors_btn.setChecked(False)
         pump(0.4)
 
         orig_live_state = api.live_draft_state
@@ -941,17 +941,13 @@ def main() -> None:
 
             rec2.save(out_dir / "draft_live_pick.gif")
 
-            # Full-window 1280x800 stills for GETTING_STARTED.md: Colors so far + Pick list
-            print("[Stills] Capturing draft_colors.png and draft_pick_list.png at 1280x800...")
+            # Full-window 1280x800 stills for GETTING_STARTED.md: Colors so far
+            print("[Stills] Capturing draft_colors.png at 1280x800...")
             win.resize(*WIN_SIZE)
             lp.grid.slider.setValue(130)
-            da.tabs.setCurrentWidget(da.colors_panel)
+            da.show_colors()
             pump(0.4)
             grab_checked(win).save(str(out_dir / "draft_colors.png"))
-            da.tabs.setCurrentWidget(da.pick_list_panel)
-            until(lambda: da.pick_list_panel.current is not None and not da.pick_list_panel.task.running, 30.0, "TRK pick list")
-            pump(0.4)
-            grab_checked(win).save(str(out_dir / "draft_pick_list.png"))
         finally:
             api.live_draft_state = orig_live_state
 

@@ -44,6 +44,8 @@ from .widgets import (
     semantic,
 )
 
+DATA_INTRO = ("Real games from MTG Arena that players shared with 17Lands. The more games, the more reliable every number in the app; "
+              "card values and findings are on the Report tab.")
 FORMAT_NAMES = {"draft": "Draft (Premier / Trad)", "bo1": "Bo1 Sealed", "bo3": "Bo3 Traditional Sealed",
                 "dbo1": "Draft Bo1 (Premier Draft)", "dbo3": "Draft Bo3 (Traditional Draft)"}
 FILE_COLS = ["File", "Kind", "Event", "Size", "Date", "State"]
@@ -223,14 +225,13 @@ class SetPanel(QScrollArea):
         self.warn_label = self.warn_box.add_label()
         self.lay.addWidget(self.warn_box)
 
-        # Summary first: games & dates, best cards, draft models switch
+        # The data only (card values are in the Report): which games the set has, then the draft models switch
         self.data_box = _Box("Games and dates")
+        self.data_intro = self.data_box.add_label()
+        self.data_intro.setText(DATA_INTRO)
+        self.data_intro.setForegroundRole(QPalette.ColorRole.PlaceholderText)
         self.data_label = self.data_box.add_label()
         self.lay.addWidget(self.data_box)
-
-        self.top_box = _Box("Best cards by value")
-        self.top_label = self.top_box.add_label()
-        self.lay.addWidget(self.top_box)
 
         self.draft_box = _Box("Draft models", help_tip=H.DRAFT_FORMATS_NOTE)
         self.draft_cb = QCheckBox(H.DRAFT_OPTION_LABEL)
@@ -246,6 +247,10 @@ class SetPanel(QScrollArea):
         tech_lay = QVBoxLayout(tech_host)
         tech_lay.setContentsMargins(0, 4, 0, 0)
         tech_lay.setSpacing(UI_SECTION_GAP)
+
+        self.notes_box = _Box("Notes on the data")                 # the model's data notes (decks not 40 cards and the like)
+        self.notes_label = self.notes_box.add_label()
+        tech_lay.addWidget(self.notes_box)
 
         self.model_box = _Box("Sealed model")
         self.model_label = self.model_box.add_label()
@@ -297,8 +302,8 @@ class SetPanel(QScrollArea):
         self.report_btn.setVisible(False)
         self.report_btn.setEnabled(False)
         self.header.setText(f"<span style='color:{_muted_hex()}'>Select a set.</span>")
-        for w in (self.held_box, self.left_box, self.pending_box, self.failed_box, self.warn_box, self.data_box, self.model_box,
-                  self.draft_box, self.top_box, self.files, self.tech_details, self.untracked_box):
+        for w in (self.held_box, self.left_box, self.pending_box, self.failed_box, self.warn_box, self.notes_box, self.data_box, self.model_box,
+                  self.draft_box, self.files, self.tech_details, self.untracked_box):
             w.setVisible(False)
 
     def show_empty(self, text: str) -> None:
@@ -481,7 +486,11 @@ class SetPanel(QScrollArea):
             )
             self.pending_box.setVisible(True)
 
-        warns = [str(w).replace("Calculate again", "Update the set") for w in st.warnings]
+        notes = [str(w).replace("Calculate again", "Update the set") for w in st.warnings]
+        if notes:                                                    # technical: under Technical details, not on top of a newcomer's page
+            self.notes_label.setText("<ul style='margin:0 0 0 -18px'>" + "".join(f"<li>{escape(w)}</li>" for w in notes) + "</ul>")
+            self.notes_box.setVisible(True)
+        warns: list[str] = []
         if getattr(st, "provisional", False):
             from sealed_lab import provisional as _pv
             if _pv.BANNER not in warns:
@@ -502,7 +511,6 @@ class SetPanel(QScrollArea):
             return
 
         self._fill_data(st, ov)
-        self._fill_top_cards(ov)
         self._fill_draft(st)
         self._fill_model(st, ov)
         self._fill_files(ov)
@@ -538,31 +546,6 @@ class SetPanel(QScrollArea):
                 + (f"<br>Cards in the set: <b>{int(n)}</b>" if n else "")
             )
         self.data_box.setVisible(True)
-
-    def _fill_top_cards(self, ov: dict) -> None:
-        m = ov.get("model")
-        tops = (m or {}).get("top_cards") or {}
-        if not m or not tops:
-            return
-        mcol = _muted_hex()
-        cols = []
-        for f in m.get("formats", []):
-            rows = tops.get(f) or []
-            if not rows:
-                continue
-            items = "".join(
-                f"<tr><td>{k}.</td><td>{escape(r['name'])}</td><td align='right'><b>{r['pp']:+.2f} pp</b></td>"
-                f"<td style='color:{mcol}'>{'⚠ little data' if r.get('low_data') else ''}</td></tr>"
-                for k, r in enumerate(rows, 1)
-            )
-            cols.append(f"<td valign='top'><b>{FORMAT_NAMES.get(f, f)}</b><table cellspacing='3'>{items}</table></td>")
-        if cols:
-            self.top_label.setText(
-                "<table><tr>" + "<td>&nbsp;&nbsp;&nbsp;&nbsp;</td>".join(cols) + "</tr></table>"
-                f"<span style='color:{mcol}'>Win-rate change from adding one copy to an average deck (pp); "
-                "cards with little data come last.</span>"
-            )
-            self.top_box.setVisible(True)
 
     def _fill_model(self, st: Any, ov: dict) -> None:
         mcol = _muted_hex()

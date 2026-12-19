@@ -9,7 +9,7 @@ import logging
 from typing import Any
 
 from PySide6.QtCore import QStringListModel, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor
+from PySide6.QtGui import QColor, QCursor, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -55,6 +55,7 @@ from .widgets import (
     muted,
     new_settings,
     semantic,
+    SetInfoStore,
     short_error,
     sized_font,
 )
@@ -309,6 +310,7 @@ class DeckSearchTab(QWidget):
         self.api = api
         self.statuses: dict[str, Any] = {}
         self.calculating: set[str] = set()
+        self._shared_set: str = ""                           # starting set from MainWindow's shared set picker
         self.cards: list[str] = []                           # autocomplete names of the loaded set
         self.events: list[dict] = []                         # the loaded set's events (the format checkboxes)
         self._meta_key: tuple[str, str] | None = None        # (set, built_at) the names and events belong to
@@ -369,11 +371,9 @@ class DeckSearchTab(QWidget):
 
         # ---- Row 1: Header bar (Title + Set + Segmented Mode Switcher)
         self.header = TabHeader("Deck Search")
-        self.header.add(QLabel("Set"))
         self.set_combo = SetCombo(self.api)
         self.set_combo.setToolTip("Sets with data to search")
         self.set_combo.activated.connect(lambda _i: self._apply_set())
-        self.header.add(self.set_combo)
 
         self.mode_bar = QFrame()
         self.mode_bar.setProperty("card", True)
@@ -428,13 +428,17 @@ class DeckSearchTab(QWidget):
         self.search_btn.clicked.connect(lambda: self.request_search("new"))
         srow.addWidget(self.search_btn)
 
+        self._set_wrap = self._labeled("Set", self.set_combo)
+        srow.addWidget(self._set_wrap)
+
         self._sort_wrap = self._labeled("Sort", self._make_sort_combo())
         srow.addWidget(self._sort_wrap)
 
-        self.advanced_btn = QPushButton("Advanced search ▾")
+        self.advanced_btn = QPushButton("Filters ▾")
         self.advanced_btn.setCheckable(True)
         self.advanced_btn.setChecked(False)
-        self.advanced_btn.setToolTip("Show or hide multi-card rules, colors, pilot skill, rank, trophy, and land filters")
+        self.advanced_btn.setToolTip("Show or hide the filters: date, events, cards, colors, pilot skill, rank, trophy and lands.\n"
+                                     "The number counts the filters changed from their defaults.")
         self.advanced_btn.toggled.connect(self._on_advanced_toggled)
         srow.addWidget(self.advanced_btn)
         root.addLayout(srow)
@@ -453,7 +457,6 @@ class DeckSearchTab(QWidget):
         # ---- Row 3: Quick bar — Date window toggles + mode-specific quick controls
         quick_row = QHBoxLayout()
         quick_row.setSpacing(10)
-        quick_row.addWidget(muted(QLabel("Date")))
         self.date_bar = QFrame()
         self.date_bar.setProperty("card", True)
         dbl = QHBoxLayout(self.date_bar)
@@ -472,7 +475,6 @@ class DeckSearchTab(QWidget):
             self.date_group.addButton(b)
             self.date_buttons[days_val] = b
             dbl.addWidget(b)
-        quick_row.addWidget(self.date_bar)
 
         # Mode-specific quick controls (inline in Row 3 when in Rebuilds or Bo3 Sideboarding)
         self.rescue_box = QCheckBox("0–2 rescues only")
@@ -512,37 +514,59 @@ class DeckSearchTab(QWidget):
         quick_row.addStretch(1)
         root.addLayout(quick_row)
 
-        # ---- Row 4: Format checkboxes (slim wrap row)
-        fbar = QHBoxLayout()
-        fbar.setContentsMargins(0, 0, 0, 0)
-        fbar.setSpacing(6)
-        self.format_presets = QWidget()                      # quick sets of the event boxes: All / Sealed events / draft events
-        pl = QHBoxLayout(self.format_presets)
-        pl.setContentsMargins(0, 0, 0, 0)
-        pl.setSpacing(4)
-        self.preset_btns: dict[str, QToolButton] = {}
-        for key, label, tip in (("all", "All", "Tick every event"), ("sealed", "Sealed", "Tick only the Sealed events"),
-                                ("draft", "Draft", "Tick only the draft events")):
-            b = QToolButton()
-            b.setText(label)
-            b.setToolTip(tip)
-            b.setObjectName("formatPreset_" + key)
-            b.clicked.connect(lambda _c=False, k=key: self.apply_format_preset(k))
-            pl.addWidget(b)
-            self.preset_btns[key] = b
-        fbar.addWidget(self.format_presets, 0, Qt.AlignmentFlag.AlignTop)
-        self.format_row = QWidget()
-        self.format_flow = FlowLayout(self.format_row, spacing=12)
-        fbar.addWidget(self.format_row, 1)
-        root.addLayout(fbar)
-
-        # ---- Collapsible Advanced Search Panel (clean card, hidden by default)
+        # ---- The Filters panel (a fold, closed by default): date and events first, then the card, deck and pilot filters
         self.advanced_panel = QFrame()
         self.advanced_panel.setProperty("card", True)
         self.advanced_panel.setFrameShape(QFrame.Shape.StyledPanel)
         apl = QVBoxLayout(self.advanced_panel)
         apl.setContentsMargins(12, 10, 12, 10)
         apl.setSpacing(10)
+
+        date_row = QHBoxLayout()
+        date_row.setSpacing(10)
+        date_head = QLabel("Date")
+        date_head.setFont(sized_font(self.font(), 0, bold=True))
+        date_row.addWidget(date_head)
+        date_row.addWidget(self.date_bar)
+        date_row.addStretch(1)
+        self.reset_link = QLabel('<a href="reset">Reset filters</a>')
+        self.reset_link.setToolTip("Put every filter back to its default: all dates, every event, no card or deck filters")
+        self.reset_link.linkActivated.connect(lambda _h: self.reset_filters())
+        date_row.addWidget(self.reset_link)
+        apl.addLayout(date_row)
+
+        # Events: two main toggles, Sealed and Draft (either or both on), each over its own events (one box each, all on at first).
+        # Names, order and runs come from the set's data (api.deck_search_events): nothing is hard-coded here.
+        ev_head = QLabel("Events")
+        ev_head.setFont(sized_font(self.font(), 0, bold=True))
+        apl.addWidget(ev_head)
+        self.group_boxes: dict[str, QCheckBox] = {}
+        self.group_rows: dict[str, QWidget] = {}
+        self.group_flows: dict[str, FlowLayout] = {}
+        for key, label, tip in (("sealed", "Sealed", "Sealed events: untick to leave every Sealed event out of the search"),
+                                ("draft", "Draft", "Draft events: untick to leave every draft event out of the search")):
+            line = QHBoxLayout()
+            line.setSpacing(12)
+            gb = QCheckBox(label)
+            gb.setChecked(True)
+            gb.setToolTip(tip)
+            gb.setFont(sized_font(self.font(), 0, bold=True))
+            gb.setMinimumWidth(80)
+            gb.toggled.connect(lambda on, k=key: self._on_group_toggled(k, on))
+            line.addWidget(gb, 0, Qt.AlignmentFlag.AlignTop)
+            row = QWidget()
+            flow = FlowLayout(row, spacing=12)
+            line.addWidget(row, 1)
+            holder = QWidget()
+            holder.setLayout(line)
+            line.setContentsMargins(0, 0, 0, 0)
+            apl.addWidget(holder)
+            self.group_boxes[key] = gb
+            self.group_rows[key] = row
+            self.group_flows[key] = flow
+            self.group_rows[key].setProperty("holder", holder)
+        self._group_holders = {k: self.group_rows[k].property("holder") for k in self.group_rows}
+        apl.addWidget(_hdivider())
 
         # Section A: Card constraints (Decks mode)
         self._card_rules_sec = QWidget()
@@ -627,6 +651,7 @@ class DeckSearchTab(QWidget):
         self.reset_filters_btn = QPushButton("Reset filters")
         self.reset_filters_btn.setToolTip("Reset all advanced filters and card chips back to defaults")
         self.reset_filters_btn.clicked.connect(self.reset_filters)
+        self.reset_filters_btn.setVisible(False)                   # (the "Reset filters" link at the top of the panel)
 
         # Row 0: Deck composition
         grid.addWidget(self._color_lbl, 0, 0)
@@ -644,7 +669,6 @@ class DeckSearchTab(QWidget):
         grid.addWidget(self.rank_pick, 1, 3)
         grid.addWidget(self._min_games_lbl, 1, 4)
         grid.addWidget(self.min_games, 1, 5)
-        grid.addWidget(self.reset_filters_btn, 1, 6, Qt.AlignmentFlag.AlignRight)
         grid.setColumnStretch(7, 1)
         apl.addLayout(grid)
 
@@ -1117,6 +1141,10 @@ class DeckSearchTab(QWidget):
 
     def _active_advanced_count(self) -> int:
         n = 0
+        if self._days is not None:
+            n += 1
+        if self.selected_events() is not None:
+            n += 1
         if self.mode == "decks":
             n += len(self._include_cards) + len(self._exclude_cards) + len(self._pool_only)
             if self.color_pick.values():
@@ -1140,7 +1168,7 @@ class DeckSearchTab(QWidget):
     def _refresh_advanced_label(self) -> None:
         cnt = self._active_advanced_count()
         arrow = "▴" if self.advanced_btn.isChecked() else "▾"
-        self.advanced_btn.setText(f"Advanced search ({cnt}) {arrow}" if cnt else f"Advanced search {arrow}")
+        self.advanced_btn.setText(f"Filters ({cnt}) {arrow}" if cnt else f"Filters {arrow}")
 
     def reset_filters(self) -> None:
         """Reset all advanced filters, date window, and card chips back to defaults."""
@@ -1168,6 +1196,11 @@ class DeckSearchTab(QWidget):
             self.sb_opp_combo.setCurrentIndex(0)
             self.sb_play_combo.setCurrentIndex(0)
             self.sb_pool_box.setChecked(False)
+            for b in self._format_boxes.values():
+                b.setChecked(True)
+            for gb in self.group_boxes.values():
+                gb.setChecked(True)
+            self._show_groups()
         finally:
             self._filling = False
         self._rebuild_chips()
@@ -1203,8 +1236,16 @@ class DeckSearchTab(QWidget):
         self.message.setVisible(False)
         self.body.setVisible(True)
 
+    def _set_store_label(self) -> str:
+        sc = self.set_code()
+        try:
+            return SetInfoStore.for_api(self.api).label(sc) or sc
+        except Exception:  # noqa: BLE001 - the code alone is fine
+            return sc
+
     def _say(self, text: str, warn: bool = True) -> None:
         self.inline.setText(text)
+        self.inline.setForegroundRole(QPalette.ColorRole.WindowText)
         self.inline.setVisible(bool(text))
         if text:
             self.inline.setStyleSheet(f"color: {semantic()['warn' if warn else 'accent'].name()};")
@@ -1218,7 +1259,8 @@ class DeckSearchTab(QWidget):
     def _update_controls(self) -> None:
         ok = self._usable()
         for w in (self.card_edit, self.search_btn, self.advanced_btn, self.min_games, self.share_box, self.sort_combo,
-                  self.format_row, self.format_presets, self.skill_combo, self.rank_pick, self.color_pick, self.splash_combo,
+                  *self.group_rows.values(), *self.group_boxes.values(), self.reset_link, self.skill_combo, self.rank_pick,
+                  self.color_pick, self.splash_combo,
                   self.trophy_box, self.min_lands, self.max_lands, self.add_inc_btn, self.add_exc_btn,
                   self.add_pool_btn, self.reset_filters_btn, self.rescue_box, self.pivot_box, self.min_changes,
                   self.sb_my_combo, self.sb_opp_combo, self.sb_play_combo):
@@ -1379,6 +1421,7 @@ class DeckSearchTab(QWidget):
         try:
             for ev, box in self._format_boxes.items():
                 box.setChecked(ev in keep)
+            self._sync_groups_from_boxes()
         finally:
             self._filling = False
         self._want_fmt = None
@@ -1543,10 +1586,24 @@ class DeckSearchTab(QWidget):
             self.request_search("new")
 
     # ------------------------------------------------------------------ sets
+    def set_shared_set(self, code: str) -> None:
+        """Follow MainWindow's shared set as Deck Search's starting set whenever the shared set changes."""
+        sc = str(code or "").strip().upper()
+        self._shared_set = sc
+        if not sc:
+            return
+        ix = self.set_combo.findData(sc)
+        if ix >= 0 and self.set_combo.currentIndex() != ix:
+            self.set_combo.blockSignals(True)
+            self.set_combo.setCurrentIndex(ix)
+            self.set_combo.blockSignals(False)
+            self.set_combo._sync()
+            self._apply_set()
+
     def refresh_sets(self, statuses: list) -> None:
         """The Sets tab's list changed: keep the sets that have a corpus; a rebuilt set drops its names and results."""
         self.statuses = {st.set_code: st for st in statuses if st.has_corpus or getattr(st, "provisional", False)}
-        prev = self.set_code() or str(new_settings().value("decksearch/set", "") or "")
+        prev = self.set_code() or self._shared_set or str(new_settings().value("decksearch/set", "") or "")
         self.set_combo.set_codes(list(self.statuses), keep=prev, default_index=0 if self.statuses else None)
         if not self.statuses:
             self._reset_results()
@@ -1616,41 +1673,88 @@ class DeckSearchTab(QWidget):
         self.completer.setModel(QStringListModel(self.cards, self.completer))
         self.events = list(events)
         old = {k: b.isChecked() for k, b in self._format_boxes.items()}
-        while self.format_flow.count():
-            it = self.format_flow.takeAt(0)
-            if it is not None and it.widget() is not None:
-                it.widget().deleteLater()
+        for flow in self.group_flows.values():
+            while flow.count():
+                it = flow.takeAt(0)
+                if it is not None and it.widget() is not None:
+                    it.widget().deleteLater()
         self._format_boxes = {}
+        self._event_group: dict[str, str] = {}
         self._filling = True
-        for ev in self.events:
+        for ev in self.events:                                     # (the data's order: draft events first, competitive ones last)
             box = QCheckBox(f"{ev['label']} ({count_text(int(ev.get('n_runs', 0)))})")
             box.setToolTip(f"{count_text(int(ev.get('n_runs', 0)))} runs, {count_text(int(ev.get('n_games', 0)))} games in the data")
             box.setChecked(old.get(ev["event"], True))
             box.toggled.connect(self._on_filter_changed)
-            self.format_flow.addWidget(box)
+            g = self._group_of(ev["event"])
+            self.group_flows[g].addWidget(box)
             self._format_boxes[ev["event"]] = box
+            self._event_group[ev["event"]] = g
         self._filling = False
+        self._show_groups()
         self._apply_wanted_format()
+        if self.mode == "decks" and self.searched is None and self._pending is None and not self.card_edit.text().strip():
+            self._auto_search = True                               # before any search: the best decks of the set, at once
+            self._pending = "new"
 
-    def apply_format_preset(self, kind: str) -> None:
-        """The All / Sealed / Draft buttons: tick every event, only the Sealed events or only the draft events (what a manual tick does too)."""
+    @staticmethod
+    def _group_of(event: str) -> str:
         from sealed_lab.config import event_format
 
-        def want(ev: str) -> bool:
-            return kind == "all" or (event_format(ev) == "draft") == (kind == "draft")
+        return "draft" if event_format(event) == "draft" else "sealed"
+
+    def _groups_with_events(self) -> list[str]:
+        return [g for g in ("sealed", "draft") if g in getattr(self, "_event_group", {}).values()]
+
+    def _show_groups(self) -> None:
+        """A group is shown when the set has events of it; its events only while its toggle is on."""
+        have = self._groups_with_events()
+        for g, holder in self._group_holders.items():
+            holder.setVisible(g in have)
+            self.group_rows[g].setVisible(self.group_boxes[g].isChecked())
+
+    def _on_group_toggled(self, group: str, on: bool) -> None:
+        others = [g for g in self._groups_with_events() if g != group]
+        if not on and not any(self.group_boxes[g].isChecked() for g in others):
+            self.group_boxes[group].blockSignals(True)               # one of Sealed and Draft stays on
+            self.group_boxes[group].setChecked(True)
+            self.group_boxes[group].blockSignals(False)
+            self._say("Keep Sealed or Draft on: untick single events to narrow further.", warn=False)
+            return
+        self._show_groups()
+        self._on_filter_changed()
+
+    def _sync_groups_from_boxes(self) -> None:
+        """After boxes are ticked by the app (a card search from another tab): a group with a ticked event is turned on."""
+        for g in self._groups_with_events():
+            if any(b.isChecked() for e, b in self._format_boxes.items() if self._event_group.get(e) == g):
+                self.group_boxes[g].blockSignals(True)
+                self.group_boxes[g].setChecked(True)
+                self.group_boxes[g].blockSignals(False)
+        self._show_groups()
+
+    def apply_format_preset(self, kind: str) -> None:
+        """"all": every event of both groups; "sealed" / "draft": that group on with all its events, the other group off."""
         self._filling = True                                  # (one refresh at the end, not one per box)
         try:
             for ev, box in self._format_boxes.items():
-                box.setChecked(want(ev))
+                if kind == "all" or self._event_group.get(ev) == kind:
+                    box.setChecked(True)
+            for g, gb in self.group_boxes.items():
+                gb.blockSignals(True)
+                gb.setChecked(kind in ("all", g) or g not in self._groups_with_events())
+                gb.blockSignals(False)
+            self._show_groups()
         finally:
             self._filling = False
         self._on_filter_changed()
 
     def selected_events(self) -> list[str] | None:
-        """None while every format is ticked (no filter), else the ticked event names."""
+        """None while every event is searched (no filter), else the events searched: ticked, in a group that is on."""
         if not self._format_boxes:
             return None
-        on = [e for e, b in self._format_boxes.items() if b.isChecked()]
+        groups = getattr(self, "_event_group", {})
+        on = [e for e, b in self._format_boxes.items() if b.isChecked() and self.group_boxes[groups.get(e, "sealed")].isChecked()]
         return None if len(on) == len(self._format_boxes) else on
 
     # ------------------------------------------------------------------ searching
@@ -1888,6 +1992,13 @@ class DeckSearchTab(QWidget):
             return
         self.strip.end("Ready")
         self._show_data(mode, kind, data)
+        if getattr(self, "_auto_search", False):
+            self._auto_search = False
+            if mode == "decks" and kind == "new":
+                self._say(f"The best decks of {self._set_store_label()} in the events searched (sort: {self.sort_combo.currentText()}). "
+                          "Type a card name or open Filters to narrow them.", warn=False)
+                self.inline.setStyleSheet("")                         # a muted line, not a warning
+                self.inline.setForegroundRole(QPalette.ColorRole.PlaceholderText)
 
     def _on_error(self, tb: str) -> None:
         if "SetBusy" in tb:

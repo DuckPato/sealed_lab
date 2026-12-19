@@ -324,21 +324,22 @@ def test_one_primary_button_per_tab_and_more_menus_keep_tooltips(app, tmp_path, 
         assert all(a.toolTip().strip() for a in r_acts)
         assert rt.more_btn.focusPolicy() != Qt.FocusPolicy.NoFocus
 
-        # Deck Builder: "Build best decks" primary + "Import from Arena log" beside it + "More" with the rest, with tooltips preserved
+        # Deck Builder: "Open my latest pool from Arena" is the main button while nothing is pasted, "Build best decks" once a pool is;
+        # "Import from Arena log" beside Build + "More" with the rest, with tooltips preserved
         pt = win.pool_tab
-        assert pt.build_btn.objectName() == "primary" and pt.build_btn.text() == "Build best decks"
+        assert pt.latest_btn.objectName() == "primary" and pt.build_btn.objectName() != "primary"
+        assert pt.build_btn.text() == "Build best decks"
         assert pt.more_btn.text() == "More" and pt.more_btn.menu() is pt.more_menu
         assert pt.more_menu.toolTipsVisible()
         p_acts = pt.more_menu.actions()
-        assert [a.text() for a in p_acts] == ["Score only", "Pool trainer", "Live pick"]
+        assert [a.text() for a in p_acts] == ["Score only", "Import MTGO deck…", "Pool trainer"]
         assert all(a.toolTip().strip() for a in p_acts)
         assert pt.more_btn.focusPolicy() != Qt.FocusPolicy.NoFocus
         assert pt.import_btn.isVisibleTo(pt) and pt.import_btn.text() == "Import from Arena log" and pt.import_btn.toolTip()
         assert pt.import_btn.isEnabled() == pt.import_action.isEnabled()
 
-        # Shared SetCombo across all tabs
-        for combo in (rt.set_combo, pt.set_combo, pt.trainer_set_combo, win.draft_assistant_tab.set_combo,
-                      win.format_explorer_tab.pair_page.set_combo, win.deck_search_tab.set_combo):
+        # Shared SetCombo in the window corner, Deck Builder's ambiguous-paste chooser, and Deck Search's set filter
+        for combo in (win.set_combo, pt.set_combo, win.deck_search_tab.set_combo):
             assert isinstance(combo, W.SetCombo)
     finally:
         _close_win(win, old_dd, monkeypatch)

@@ -97,8 +97,8 @@ def test_item14_report_refresh_skips_format_independent_and_preserves_cache_on_c
             return True
 
         tab.task.run = fake_run  # type: ignore[method-assign]
-        tab.set_combo.addItem("AAA", "AAA")
-        tab.set_combo.setCurrentIndex(0)
+        tab._set_code = "AAA"
+        tab._bo = "bo3"
 
         # Initial load computes color_commitment and draft_rank_picks once
         k0 = tab.key()

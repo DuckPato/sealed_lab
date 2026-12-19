@@ -63,7 +63,7 @@ def win(qapp, tmp_path):
     w.tabs.setCurrentWidget(w.format_explorer_tab)
     w.format_explorer_tab.show_pair_cards()
     p = w.format_explorer_tab.pair_page
-    wait_until(lambda: p.set_combo.count() >= 1 and p.data is not None and not p.task.running, what="pair cards loaded")
+    wait_until(lambda: bool(p.set_code()) and p.data is not None and not p.task.running, what="pair cards loaded")
     yield w
     p.wait(3000)
     w.deck_search_tab.wait(3000)
@@ -301,12 +301,10 @@ def test_find_decks_with_this_card_opens_deck_search_for_the_pair(win):
 
 def test_thin_banner_for_the_thin_format(win):
     p = page(win)
-    p.fmt_combo.setCurrentIndex(p.fmt_combo.findData("bo3"))
-    p._on_format_chosen()
+    win.set_bo("bo3")
     wait_until(lambda: p.data is not None and p.data["fmt"] == "bo3" and not p.task.running, what="bo3 data")
     assert p.thin_banner.isVisibleTo(p) and "Too few games" in p.thin_banner.text()
-    p.fmt_combo.setCurrentIndex(p.fmt_combo.findData("draft"))
-    p._on_format_chosen()
+    win.set_mode("draft")
     wait_until(lambda: p.data is not None and p.data["fmt"] == "draft", what="draft data")
     assert not p.thin_banner.isVisibleTo(p)
 
@@ -316,16 +314,14 @@ def test_unavailable_reason_and_errors_are_shown(win, monkeypatch):
     monkeypatch.setattr(fake_api, "pair_cards", lambda sc, fmt, refresh=False: dict(available=False, reason="No game data for TST.", set_code=sc,
                                                                                   fmt=fmt, note="", pairs=[], cards=[], thin=False))
     p.cache.clear()
-    p.fmt_combo.setCurrentIndex(p.fmt_combo.findData("draft"))
-    p._on_format_chosen()
+    win.set_mode("draft")
     wait_until(lambda: p.stack.currentWidget() is p.message and "No game data" in p.message.text(), what="reason")
     assert not p.chart.isVisibleTo(p) and p.message.text() == "No game data for TST."
 
     def boom(sc, fmt, refresh=False):
         raise fake_api.SetBusy("TST is being recalculated: wait")
     monkeypatch.setattr(fake_api, "pair_cards", boom)
-    p.fmt_combo.setCurrentIndex(p.fmt_combo.findData("bo1"))
-    p._on_format_chosen()
+    win.set_shared_choice(mode="sealed", bo="bo1")
     wait_until(lambda: "recalculated" in p.message.text(), what="busy message")
     assert p.stack.currentWidget() is p.message
 
@@ -356,7 +352,8 @@ def test_set_list_follows_sets_changed_newest_first(win):
     win.sets_tab.release = {"AFR": "2021-07-23", "TDM": "2025-04-11", "BLB": "2024-08-02"}
     win.sets_tab.set_statuses([st("AFR"), st("BLB"), st("TDM")])
     p = page(win)
-    assert [p.set_combo.itemData(i) for i in range(p.set_combo.count())] == ["TDM", "BLB", "AFR"]
+    assert [win.set_combo.itemData(i) for i in range(win.set_combo.count())] == ["TDM", "BLB", "AFR"]
+    assert list(p.statuses) == ["TDM", "BLB", "AFR"]
 
 
 def test_window_narrow_still_shrinks_with_the_explorer(win):
@@ -375,14 +372,9 @@ def test_changing_format_while_loading_loads_the_new_choice(win, monkeypatch):
 
     monkeypatch.setattr(fake_api, "pair_cards", slow)
     p.cache.clear()
-    def pick(fmt):                                                  # as the user does: choose, then `activated`
-        ix = p.fmt_combo.findData(fmt)
-        p.fmt_combo.setCurrentIndex(ix)
-        p.fmt_combo.activated.emit(ix)
-
-    pick("draft")
+    win.set_mode("draft")
     wait_until(lambda: p.task.running, what="draft loading")
-    pick("bo3")                                                     # picked while draft is still loading
+    win.set_shared_choice(mode="sealed", bo="bo3")                  # picked while draft is still loading
     wait_until(lambda: p.data is not None and p.data.get("fmt") == "bo3" and not p.task.running, timeout=10, what="bo3 shown")
     assert p.thin_banner.isVisible()
 
@@ -404,9 +396,10 @@ def test_deck_shape_box_shows_the_pairs_rules_and_card_roles(win, monkeypatch):
     monkeypatch.setattr(RR, "_load", lambda: fake)
 
     def choose(fmt):
-        ix = p.fmt_combo.findData(fmt)
-        p.fmt_combo.setCurrentIndex(ix)
-        p.fmt_combo.activated.emit(ix)
+        if fmt == "draft":
+            win.set_mode("draft")
+        else:
+            win.set_shared_choice(mode="sealed", bo=fmt)
         wait_until(lambda: p.data is not None and p.data.get("fmt") == fmt and not p.task.running, what=fmt + " loaded")
 
     p.min_games.setValue(30)
@@ -438,16 +431,15 @@ def test_the_extra_sealed_format_is_offered_only_for_a_set_with_those_games(win)
 
     p = win.format_explorer_tab.pair_page
     sc = p.set_code()
-    assert p.fmt_combo.findData("bo1x") < 0                      # the fake sets have none: Draft, Bo1, Bo3 only
+    assert not p.extra_sealed_cb.isVisibleTo(p)                  # the fake sets have none
     p.statuses[sc] = dataclasses.replace(p.statuses[sc], n_extra_games=500)
     p._sync_extra_format(sc)
-    ix = p.fmt_combo.findData("bo1x")
-    assert ix >= 0 and p.fmt_combo.itemText(ix) == "Arena Direct / Qualifier Sealed"
-    p.fmt_combo.setCurrentIndex(ix)
+    assert p.extra_sealed_cb.isVisibleTo(p) and p.extra_sealed_cb.text() == "Arena Direct / Qualifier Sealed"
+    p.extra_sealed_cb.setChecked(True)
     assert p.fmt() == "bo1x"
     p.statuses[sc] = dataclasses.replace(p.statuses[sc], n_extra_games=0)
     p._sync_extra_format(sc)                                     # the set changed to one without them: back to Sealed Bo1
-    assert p.fmt_combo.findData("bo1x") < 0 and p.fmt() == "bo1"
+    assert not p.extra_sealed_cb.isVisibleTo(p) and p.fmt() == "bo1"
 
 
 # ------------------------------------------------------------------------------------------------------ Sealed vs Draft page
@@ -457,8 +449,7 @@ def _open_compare(win, pair="bo1"):
     c = tab.compare_page
     c.cache.clear()
     c.data = None
-    ix = c.pair_combo.findData(pair)
-    c.pair_combo.setCurrentIndex(ix)
+    win.set_bo(pair)
     tab.page_buttons["compare"].click()
     c.sync()
     wait_until(lambda: tab.current_page() == "compare" and c.data is not None and not c.task.running, what="comparison loaded")
@@ -478,7 +469,7 @@ def test_sealed_vs_draft_page_has_the_headline_columns_and_note(win):
     assert c.headline.isVisibleTo(c) and c.headline.text().startswith("Small real differences exist")
     assert c.table.rowCount() == c.n_shown > 5
     assert "hundreds of cards are compared at once" in c.note.text()
-    assert c.pair_combo.count() == 2
+    assert "Best of 1" in c.compare_label.text()
 
 
 def test_sealed_vs_draft_default_sort_is_the_size_of_the_likely_difference_and_clear_rows_are_marked(win):
@@ -508,7 +499,10 @@ def _open_specialists(win, fmt="draft"):
     s = tab.specialists_page
     s.cache.clear()
     s.data = None
-    s.fmt_combo.setCurrentIndex(s.fmt_combo.findData(fmt))
+    if fmt == "draft":
+        win.set_mode("draft")
+    else:
+        win.set_shared_choice(mode="sealed", bo=fmt)
     tab.show_specialists()
     s.sync()
     wait_until(lambda: tab.current_page() == "specialists" and s.data is not None and not s.task.running, what="specialists loaded")
@@ -528,7 +522,7 @@ def test_pair_specialists_page_has_the_headline_columns_clear_marker_and_note(wi
     assert "-" in s.table.item(0, 1).text() and s.table.item(0, 1).text().split("-")[0] in ("White", "Blue", "Black", "Red", "Green")
     assert s.table.item(0, 0).data(ROW_ROLE)["lines"]
     assert "Certainty takes into account that many cards are tested at once" in s.note.text()
-    assert s.fmt_combo.count() == 3 and s.fmt_combo.itemText(0) == "Draft"
+    assert s.fmt() == "draft"
     s.table.sortByColumn(2, Qt.SortOrder.AscendingOrder)                          # every column sorts
     effs = [_num(s.table.item(i, 2).text()) for i in range(s.table.rowCount())]
     assert effs == sorted(effs)
@@ -548,16 +542,18 @@ def test_pair_specialists_clear_only_and_search_filter(win):
 
 def test_pair_specialists_format_list_hides_a_missing_bo1(win):
     fake_api.add_no_bo1_set("SOS")
-    p = win.format_explorer_tab.pair_page
-    p.set_combo.setCurrentIndex(p.set_combo.findData("SOS"))
-    p._on_choice()
-    tab, s = _open_specialists(win, "draft")
-    assert s.set_code() == "SOS"
-    assert [s.fmt_combo.itemData(i) for i in range(s.fmt_combo.count())] == ["draft", "bo3"]
-    assert "Factionalized Sealed" in s.fmt_combo.toolTip()
-    p.set_combo.setCurrentIndex(p.set_combo.findData("TST"))
-    p._on_choice()
-    assert [s.fmt_combo.itemData(i) for i in range(s.fmt_combo.count())] == ["draft", "bo1", "bo3"]
+    win.sets_tab.refresh()
+    wait_until(lambda: "SOS" in win.format_explorer_tab.pair_page.statuses, what="SOS loaded")
+    win.set_shared_choice(set_code="SOS", mode="sealed", bo="bo1")
+    tab = win.format_explorer_tab
+    s = tab.specialists_page
+    tab.show_specialists()
+    wait_until(lambda: s.data is not None and s.data.get("set_code") == "SOS" and not s.task.running, what="SOS specialists")
+    assert win.bo() == "bo1" and s.data.get("available") is False
+    assert "Factionalized Sealed" in s.message.text()
+    win.set_bo("bo3")
+    wait_until(lambda: s.data is not None and s.data.get("fmt") == "bo3" and not s.task.running, what="SOS bo3 specialists")
+    assert s.data.get("available") is True
 
 
 # ------------------------------------------------------------------------------------------------------------------ hover cards

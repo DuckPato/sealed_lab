@@ -3,6 +3,51 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 1.0.0 (2026-12-19)
+
+Limited Lab 1.0: every tab tidied so each one does its own job, and a few things added. Card values, the builder and the pick
+advice are unchanged.
+
+- **Sealed / Draft per tab:** the switch at the top left is gone. **Report**, **Deck Builder** and **Format Discovery** each have a
+  **Sealed / Draft** dropdown next to their title; the choice is shared (pick Draft in one, the others show Draft too) and
+  remembered. Reading a live draft or opening an Arena event still sets it for you.
+- **One shared set and Bo1 | Bo3** at the top right of the tab bar, followed by Report, Draft Assistant, Format Discovery, Pool
+  trainer and Deck Search's starting set. A pasted pool keeps the set detected from its cards and says so quietly ("This pool is
+  HOB") when it differs. Bo1 | Bo3 is hidden on My Events, which lists all your events.
+- **Sets tab:** only the set's data now, in plain words: which games it has and from when. Best cards by value left (card values
+  are in the Report), and technical notes on the data moved under **Technical details**.
+- **Report:** the set's main numbers as tiles first, then the Summary. Every section folds by its title; the first ones (and
+  **For your pool**) start open, and what you open stays open until the app closes. The page is no wider than about 1,000 pixels,
+  so the charts stay next to their text.
+- **Deck Builder:**
+  - A start page: **Open my latest pool from Arena** (or latest draft) and up to 8 **Recent pools** from My Events, one click each;
+    pasting stays as **Or paste a pool**.
+  - **More > Import MTGO deck…** opens a deck saved by Magic Online (`.dek` or `.txt`): its deck and sideboard become the pool,
+    and the deck is scored as your build. A `.dek` file pasted into the box works too.
+  - After a result, the strip keeps **Edit pool** and puts Copy pool, Import from Arena and Pool trainer under **More**.
+- **Draft Assistant:** Live pick is the whole tab. **Watch Arena** is on from the start, with a line saying whether Arena's log was
+  found, and before a draft the pack area explains what will happen. **Colors so far** opens beside Live pick with its button.
+  The Pick list left (its set-wide statistics overlap Format Discovery and the Report's Draft sections), and the Order box lost
+  "Color fit first": the default order already puts on-color cards first unless an off-color card is much better. If you had
+  chosen it, Live pick uses the default.
+- **Deck Search:** one row on top (card name, set, sort) and the rest under **Filters (N)**, which counts the filters you changed
+  and has **Reset filters**. Events are grouped under **Sealed** and **Draft**, each with every event of the set and its own box,
+  competitive events included. On opening, it already shows the best decks of the set.
+- **My Events:**
+  - **Your stats:** a ring of the color pairs you played (each slice in its two colors) with each pair's record and win rate, how
+    often each color is in your decks, how often you splash (a spell of a third color and a basic land of it), and your results
+    by event (record, win rate, trophies, average wins). It follows the Show and set filters.
+  - A summary on top (events, won–lost, win rate in color, best color pair), a compact list with set symbols and colored result
+    badges, and the deck as card pictures by mana value, with **Show as text**, **Pick by pick** and **Open in Deck Builder** at
+    the top. The selected event's record keeps its color.
+- **Day / night:** one plain light-or-dark symbol at the top right instead of the sun or moon with text, and switching is about
+  three times faster (under a second with every tab open). View > Theme still has Same as the system.
+- **Qualifier events ready:** when 17Lands publishes games of the Arena Championship Qualifier events (Qualifier Play-In,
+  Qualifier Weekend Day 1 and 2, Limited Championship Qualifier drafts), the Sets tab offers them and Deck Search lists them by
+  name. As with Arena Direct, the Sealed ones are shown, never used by the card values; the drafts go through the same check as
+  the other extra draft events. So far 17Lands has published them only for TRK (Qualifier Play-In Sealed).
+- The data is the same as in 0.2.17: no new 17Lands files since then.
+
 ## 0.2.17 (2026-12-18)
 
 - **Format Discovery** replaces the Format Explorer tab (information only; the model, the builder and the pick advice are unchanged):

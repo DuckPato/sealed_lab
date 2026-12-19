@@ -6,20 +6,20 @@ Haven't installed it yet? Follow the 3 steps in [README.md](../README.md#get-sta
 
 ---
 
-## Quick tour: one switch and six tabs
+## Quick tour: six tabs
 
-At the top left sits the **Sealed | Draft** switch. It flips **Report** and **Deck Builder** between Sealed and Draft, and sets the starting view of **Format Discovery**.
+**Report**, **Deck Builder** and **Format Discovery** each have a **Sealed / Draft** dropdown next to their title. The choice is shared: pick Draft in one and the others show Draft too.
 
 | Tab | What you use it for |
 |---|---|
 | **Sets** | See ready-made sets, add older sets, or update when 17Lands releases fresher data. |
 | **Report** | Read a plain-English breakdown of what wins in the set. |
 | **Deck Builder** | Paste or import a pool, build the top decks, edit cards live, and test opening hands. |
-| **Draft Assistant** | Rank live draft packs (**Live pick**), track **Colors so far**, and browse the **Pick list**. |
+| **Draft Assistant** | Rank live draft packs (**Live pick**) and track your **Colors so far**. |
 | **Format Discovery** | See which archetypes are strong and popular, how each one is built and how it changes week by week, how a card does in each pair, search real 17Lands decks, and compare Sealed vs Draft. |
 | **My Events** | Keep a private local journal of your Arena runs with a pick-by-pick draft review. |
 
-**Handy shortcuts:** hover any number for a plain-English tooltip. Drag the divider between panels to resize them, and click **Night / Day** in the top-right corner to switch themes.
+**Handy shortcuts:** hover any number for a plain-English tooltip. Drag the divider between panels to resize them, and click the half-filled circle in the top-right corner to switch between light and dark colors.
 
 ---
 
@@ -41,7 +41,7 @@ You get one tab for each top deck family the data cannot clearly separate. Drag 
 
 ![Deck Builder showing a built Star Trek (TRK) White-Black Sealed deck, sideboard, basic lands, and live win-rate estimate](showcase/sealed_builder.png)
 
-*Tip: flip the top-left switch to **Draft** to build from a drafted pool, or open **More > Pool trainer** to practice building blind on real 17Lands Sealed pools.*
+*Tip: pick **Draft** in the Deck Builder's **Sealed / Draft** dropdown to build from a drafted pool, use **More > Import MTGO deck…** for a Magic Online deck, or open **More > Pool trainer** to practice building blind on real 17Lands Sealed pools.*
 
 ---
 
@@ -67,7 +67,7 @@ In **Sealed** mode, scroll through **Color pairs**, **Cards** (underrated gems a
 
 Further down the Sealed report, **Pool luck** shows how much opening a stronger or weaker Sealed pool shifts win rate compared with player skill, alongside **Splash economics**.
 
-Flip the top-left switch to **Draft** to read the Draft report sections: **Draft: value** (cards drafted earlier or later than their strength), **Draft: colors** (how quickly drafters lock into two colors), and **Draft: Diamond+** (where top-rank drafters disagree with the table).
+Pick **Draft** in the Report's **Sealed / Draft** dropdown to read the Draft report sections: **Draft: value** (cards drafted earlier or later than their strength), **Draft: colors** (how quickly drafters lock into two colors), and **Draft: Diamond+** (where top-rank drafters disagree with the table).
 
 ![Report tab showing Pool luck across fifths of Sealed pools and Splash economics](showcase/report_pool_luck.png)
 
@@ -93,15 +93,7 @@ Click **Colors so far** inside **Draft Assistant** to see your drafted cards sum
 
 ---
 
-## Step 8: Browse the full set Pick list
-
-Open **Pick list** to search and sort every card in the set by strength, average pick (**ATA**), how often players take it early, mid, or late, its **Wheel %**, and whether the table drafts it earlier or later than its strength suggests.
-
-![Draft Assistant Pick list table showing card values, average pick, taken-when-seen bands, and wheel rates](showcase/draft_pick_list.png)
-
----
-
-## Step 9: Spot pair specialists in Format Discovery
+## Step 8: Spot pair specialists in Format Discovery
 
 Open **Format Discovery > Card relations > Cards by color pair** and pick a two-color pair. Higher cards perform above the pair's average; cards further right perform better in this pair than in their other pairs.
 
@@ -111,17 +103,17 @@ Hover any card to read its numbers, click to pin it, or **Ctrl+click** up to fou
 
 ---
 
-## Step 10: Search real 17Lands decks
+## Step 9: Search real 17Lands decks
 
-Switch to **Deck Search** inside **Format Discovery** (or click **Find decks with this card** from the chart). Type a card name, filter by **All / Sealed / Draft**, colors, trophy runs, or rank, and click any run to inspect its full deck. Click **Open in Deck Builder** to edit it, or **Show draft** to step through how that player drafted it when pick data is available.
+Switch to **Deck Search** inside **Format Discovery** (or click **Find decks with this card** from the chart). Type a card name, open **Filters** to choose the Sealed and Draft events, colors, trophy runs, or rank, and click any run to inspect its full deck. Click **Open in Deck Builder** to edit it, or **Show draft** to step through how that player drafted it when pick data is available.
 
 ![Format Explorer Deck Search showing Star Trek (TRK) matching decks, Corpus insights by color pair, and a selected deck](showcase/deck_search.png)
 
 ---
 
-## Step 11: Keep a private journal in My Events
+## Step 10: Keep a private journal in My Events
 
-Open **My Events** and click **Refresh from Arena log** during or right after an event. Limited Lab saves your Sealed and Draft runs locally (records, decks, and pick-by-pick draft reviews) before Arena clears its old logs after a few days.
+Open **My Events** and click **Refresh from Arena log** during or right after an event. Limited Lab saves your Sealed and Draft runs locally (records, decks, and pick-by-pick draft reviews) before Arena clears its old logs after a few days. Click **Your stats** to see the color pairs you play (with their record), how often you splash, and your results by event.
 
 - Click **Open in Deck Builder** to re-examine any past pool.
 - Click **Picks** on any draft to review every pack next to Live pick's top recommendation.

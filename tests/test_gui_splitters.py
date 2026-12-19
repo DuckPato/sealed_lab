@@ -196,8 +196,7 @@ def prep_live_v(win):
 def prep_colors_v(win):
     da = win.draft_assistant_tab
     win.open_live_pick()
-    da.set_combo.setCurrentIndex(da.set_combo.findData("TST"))     # the one set with a model
-    da._apply_set()
+    win.set_set("TST")     # the one set with a model
     settle()
     lp = da.live_panel
     c0, c1, c2 = (fake_api._CARDS[i]["name"] for i in (0, 1, 2))
@@ -205,7 +204,7 @@ def prep_colors_v(win):
     lp.manual_picked_edit.setPlainText(f"{c0}\n{c1}\n{c2}")
     lp.rank_manual_pack()
     wait_until(lambda: lp.last_result is not None and not lp.rank_task.running, what="ranking")
-    da.tabs.setCurrentWidget(da.colors_panel)
+    da.show_colors()
     settle()
     wait_until(lambda: da.colors_panel.color_table.rowCount() >= 5, what="colors")
     return da.colors_panel.colors_split
@@ -217,16 +216,12 @@ def _my_events(win):
     return win.my_events_tab
 
 
-def prep_me_v(win):
+def prep_me_main(win):
     return _my_events(win).split
 
 
-def prep_me_h(win):
+def prep_me_deck(win):
     return _my_events(win).deck_split
-
-
-def prep_me_h2(win):
-    return _my_events(win).detail_split
 
 
 def prep_decksearch(win):
@@ -259,9 +254,8 @@ CASES = {
     "live_h": (prep_live_h, "livepick/h"),
     "live_v": (prep_live_v, "livepick/v"),
     "colors_v": (prep_colors_v, "draft/colors_v"),
-    "me_v": (prep_me_v, "myevents/v"),
-    "me_h": (prep_me_h, "myevents/h"),
-    "me_h2": (prep_me_h2, "myevents/h2"),
+    "me_main": (prep_me_main, "myevents/main"),
+    "me_deck": (prep_me_deck, "myevents/deck"),
     "decksearch": (prep_decksearch, "decksearch/h"),
     "pool_left": (prep_pool_left, "pool/left_v4"),
     "sets_v": (prep_sets_v, "sets/v"),
@@ -448,15 +442,16 @@ def test_my_events_view_switch_still_works_and_stays_in_the_split(windows):
     win = windows()
     t = _my_events(win)
     assert t.stack.currentIndex() == 0 and t.deck_split.isVisible()
-    drag(t.detail_split, -80)
+    drag(t.split, -60)
     t.view_picks_btn.click()
     wait_until(lambda: t.picks_table.isVisibleTo(t), what="the pick review")      # (loaded off the GUI thread)
     settle()
     assert t.stack.currentIndex() == 1 and t.picks_table.isVisibleTo(t) and not t.deck_split.isVisibleTo(t)
-    assert t.detail_split.sizes()[0] > 300 and t.detail_split.sizes()[1] >= 170
+    assert t.split.sizes()[0] >= 290 and t.split.sizes()[1] >= 420
     t.view_deck_btn.click()
     settle()
-    assert t.stack.currentIndex() == 0 and t.deck_split.isVisible() and all(sz >= 150 for sz in t.deck_split.sizes())
+    assert t.stack.currentIndex() == 0 and t.deck_split.isVisible()
+    assert t.deck_split.sizes()[0] >= 140 and t.deck_split.sizes()[1] >= 80
 
 
 def test_sets_box_keeps_its_height_without_log_and_gives_the_log_room(windows):

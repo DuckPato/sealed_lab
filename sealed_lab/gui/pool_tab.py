@@ -10,6 +10,8 @@ Locking is per set: a set being recalculated blocks only the actions on that set
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from html import escape
 from typing import Any
 
@@ -24,6 +26,8 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QRadioButton,
     QScrollArea,
@@ -41,6 +45,7 @@ from .deck_view import DeckView, fetch_context
 from .deckbuilder import DeckBuilder, ImageStore
 from .set_detector import SetDetector
 from .widgets import (
+    BoButtonProxy,
     BusyStrip,
     CardPreview,
     ElidedCombo,
@@ -48,7 +53,10 @@ from .widgets import (
     FloatingCardPreview,
     FlowLayout,
     ModeBadge,
+    ModeChoice,
     PasteEdit,
+    SET_ICON_H,
+    SET_ICON_W,
     SetCombo,
     SetInfoStore,
     Splitter,
@@ -58,6 +66,7 @@ from .widgets import (
     apply_page_layout,
     color_tag,
     empty_state,
+    heading_font,
     help_button,
     more_button,
     muted,
@@ -124,6 +133,7 @@ class _ClickLabel(QLabel):
 
 
 WATCH_INTERVAL_MS = 2000
+RECENT_MAX = 8                     # pools listed on the Deck Builder's start page
 
 
 def _accepts_kwarg(fn: Any, name: str) -> bool:
@@ -152,10 +162,12 @@ class PoolTab(QWidget):
     busyChanged = Signal(bool)
     busySetChanged = Signal(str)          # the set being built / scored right now ("" = none)
     modeRequested = Signal(str)           # an imported draft pool asks the window for Draft mode
+    boRequested = Signal(str)             # "bo1" | "bo3": proxy / imported event asks for Bo1 or Bo3
+    arenaEventLoaded = Signal(str, str, str)  # (set_code, mode, bo) from importing an Arena log event
     setChanged = Signal(str)              # the set of the pasted pool changed ("" = none)
     archetypeRequested = Signal(str, str, str)   # set, format, color pair: show this archetype on the Report tab (the main window wires it)
     similarPoolsRequested = Signal(str, object)  # set, {card_id: copies}: open Deck Search in Similar pools mode for this pool
-    livePickRequested = Signal()                 # "Live pick": open the Draft Assistant's live pick
+    openEventRequested = Signal(str, str, str)   # (set, event fmt, pool text): the start page opens a pool from My Events
     poolChanged = Signal(str, object)     # (object: a dict with int keys does not survive Qt's own dict conversion)  # set code and {card_id: copies} of the recognised non-basic cards of the pasted pool; ("", {}) when there is none
     bestDeckChanged = Signal(str, str, str)   # set, format, main colors ("WU") of the builder's best deck from this pool; ("", "", "") when there is none
 
@@ -164,6 +176,9 @@ class PoolTab(QWidget):
         self.api = api
         self.statuses: dict[str, Any] = {}           # sets that have a model
         self.set_code: str | None = None
+        self._shared_set: str = ""                   # MainWindow's shared set (for Pool trainer and mismatch note)
+        self._shared_bo: str = "bo1"                 # MainWindow's shared Bo1 | Bo3 choice
+        self._effective_fmt: str = "bo1"             # resolved format for the current pool / mode / Bo
         self.set_source = ""                         # "detected" | "chosen" | ""
         self._set_detail = ""
         self.manual_set: str | None = None           # the user's choice when the cards do not tell the set
@@ -251,8 +266,8 @@ class PoolTab(QWidget):
         ll.setContentsMargins(0, 0, 8, 0)
         ll.setSpacing(8)
         self.header = TabHeader("Deck Builder")
-        self.mode_badge = ModeBadge(self._mode)                # the window's mode: the formats below are the Sealed or the Draft ones
-        self.header.add(self.mode_badge)
+        self.mode_choice = ModeChoice(self._mode)              # Sealed / Draft: the formats below are the Sealed or the Draft ones
+        self.header.add(self.mode_choice)
         self.header.setMinimumHeight(0)                         # (a narrow column: it keeps the pool input and the progress line in view)
         ll.addWidget(self.header)
         srow = QHBoxLayout()
@@ -266,51 +281,52 @@ class PoolTab(QWidget):
         self.set_combo.activated.connect(self._on_set_chosen)
         srow.addWidget(self.set_combo)
         ll.addLayout(srow)
+        self.pool_set_diff_note = muted(QLabel(""))
+        self.pool_set_diff_note.setObjectName("poolSetDiffNote")
+        self.pool_set_diff_note.setWordWrap(True)
+        self.pool_set_diff_note.setVisible(False)
+        ll.addWidget(self.pool_set_diff_note)
 
-        fbox = QFrame()
-        fl = QVBoxLayout(fbox)
-        fl.setContentsMargins(0, 0, 0, 0)
-        fl.setSpacing(2)
-        frow = QHBoxLayout()
-        frow.addWidget(QLabel("<b>Format</b>"))
-        self.format_help = help_button(H.FORMAT_HELP)
-        frow.addWidget(self.format_help)
-        frow.addStretch(1)
-        fl.addLayout(frow)
-        self.fmt_bo1, self.fmt_bo3, self.fmt_dbo1, self.fmt_dbo3 = QRadioButton(), QRadioButton(), QRadioButton(), QRadioButton()
-        self.fmt_radios: dict[str, QRadioButton] = {"bo1": self.fmt_bo1, "bo3": self.fmt_bo3, "dbo1": self.fmt_dbo1, "dbo3": self.fmt_dbo3}
-        self.fmt_labels: dict[str, QLabel] = {}
-        self.fmt_rows: dict[str, QWidget] = {}
-        for f, r in self.fmt_radios.items():
-            r.setToolTip(H.FORMAT_HELP)
-            lab = _ClickLabel(H.FORMAT_LABELS[f], r)
-            lab.setWordWrap(True)
-            lab.setToolTip(H.FORMAT_HELP)
-            self.fmt_labels[f] = lab
-            row = QWidget()
-            rr = QHBoxLayout(row)
-            rr.setContentsMargins(0, 0, 0, 0)
-            rr.setSpacing(2)
-            rr.addWidget(r, 0, Qt.AlignmentFlag.AlignTop)
-            rr.addWidget(lab, 1)
-            fl.addWidget(row)
-            self.fmt_rows[f] = row
-            row.setVisible(f in FORMATS)                     # the draft rows appear only when the set's model has the draft formats
-        self.fmt_group = QButtonGroup(self)
-        for r in self.fmt_radios.values():
-            self.fmt_group.addButton(r)
-        self.fmt_bo3.setChecked(True)
-        for f, r in self.fmt_radios.items():
-            r.clicked.connect(lambda _c=False, f=f: self._on_format_clicked(f))
+        # Format follows the shared Sealed | Draft and Bo1 | Bo3 switches; per-tab notes stay here when a set lacks a format
         self.fmt_note = muted(QLabel(""))
         self.fmt_note.setWordWrap(True)
         self.fmt_note.setVisible(False)
-        fl.addWidget(self.fmt_note)
+        ll.addWidget(self.fmt_note)
         self.draft_note = empty_state(H.DRAFT_FALLBACK_NOTE, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)        # Draft mode, set without draft models: built with the Sealed model
         self.draft_note.setVisible(False)
-        fl.addWidget(self.draft_note)
-        ll.addWidget(fbox)
+        ll.addWidget(self.draft_note)
 
+        # Non-widget compatibility proxies for scripts/ui_screenshots.py (`pt.fmt_bo3.click()`)
+        self.fmt_bo1 = BoButtonProxy(
+            on_click=lambda: self._on_format_clicked("bo1"),
+            is_checked=lambda: self.fmt() == "bo1",
+            is_enabled=lambda: not self.task.running and self._fmt_available("bo1"),
+            get_tip=lambda: self._fmt_tip("bo1"),
+        )
+        self.fmt_bo3 = BoButtonProxy(
+            on_click=lambda: self._on_format_clicked("bo3"),
+            is_checked=lambda: self.fmt() == "bo3",
+            is_enabled=lambda: not self.task.running and self._fmt_available("bo3"),
+            get_tip=lambda: self._fmt_tip("bo3"),
+        )
+        self.fmt_dbo1 = BoButtonProxy(
+            on_click=lambda: self._on_format_clicked("dbo1"),
+            is_checked=lambda: self.fmt() == "dbo1",
+            is_enabled=lambda: not self.task.running and self._fmt_available("dbo1"),
+            get_tip=lambda: H.FORMAT_HELP,
+        )
+        self.fmt_dbo3 = BoButtonProxy(
+            on_click=lambda: self._on_format_clicked("dbo3"),
+            is_checked=lambda: self.fmt() == "dbo3",
+            is_enabled=lambda: not self.task.running and self._fmt_available("dbo3"),
+            get_tip=lambda: H.FORMAT_HELP,
+        )
+        self.fmt_radios: dict[str, Any] = {"bo1": self.fmt_bo1, "bo3": self.fmt_bo3, "dbo1": self.fmt_dbo1, "dbo3": self.fmt_dbo3}
+
+        self.paste_title = QLabel("Or paste a pool")
+        self.paste_title.setFont(sized_font(self.font(), 0, bold=True))
+        self.paste_title.setToolTip("Paste an Arena export (Deck and Sideboard) or plain \"2 Card Name\" lines")
+        ll.addWidget(self.paste_title)
         self.text = _PoolPasteEdit()
         self.text.setMinimumHeight(80)
         ll.addWidget(self.text, 1)
@@ -327,7 +343,7 @@ class PoolTab(QWidget):
         row = FlowLayout(spacing=UI_CONTROL_GAP)        # wraps in a narrow column (wider system fonts) instead of widening it
         self.build_btn = primary_button("Build best decks")
         self.more_btn, self.more_menu = more_button("More", self)
-        self.more_btn.setToolTip("Score only, Pool trainer, and Live pick")
+        self.more_btn.setToolTip("Score only, Import MTGO deck and Pool trainer")
         self.score_action = QAction("Score only", self.more_menu)
         self.score_action.setToolTip("Score the pasted deck (the Deck section) without searching for better builds: fast.  The result opens "
                                      "in the Deck Builder, where you can edit it.")
@@ -338,10 +354,11 @@ class PoolTab(QWidget):
         self.trainer_action = QAction("Pool trainer", self.more_menu)
         self.trainer_action.setToolTip("Practice building a real top-pilot 17Lands Sealed pool blind (model values hidden), then Reveal & grade "
                                        "your 40-card build against the model's #1 family and the 17Lands pilot's actual deck & record.")
-        self.live_pick_action = QAction("Live pick", self.more_menu)
-        self.live_pick_action.setToolTip("Open the Draft Assistant's Live pick: your current Arena draft pack ranked by card value and color fit")
-        self.live_pick_action.triggered.connect(lambda _c=False: self.livePickRequested.emit())
-        for act in (self.score_action, self.trainer_action, self.live_pick_action):
+        self.mtgo_action = QAction("Import MTGO deck…", self.more_menu)
+        self.mtgo_action.setToolTip("Open a deck saved by Magic Online (.dek or .txt): its deck and sideboard become the pool, and the "
+                                    "deck is scored as your build")
+        self.mtgo_action.triggered.connect(self._choose_mtgo_file)
+        for act in (self.score_action, self.mtgo_action, self.trainer_action):
             self.more_menu.addAction(act)
         self.import_btn = QPushButton(self.import_action.text())      # the quickest way to a pool: beside Build, not under More
         self.import_btn.setToolTip(self.import_action.toolTip())
@@ -462,9 +479,19 @@ class PoolTab(QWidget):
         self.strip_copy_btn.setToolTip(self.copy_pool_btn.toolTip())
         self.strip_copy_btn.clicked.connect(self.copy_pool)
         sl.addWidget(self.edit_pool_btn)
-        sl.addWidget(self.strip_copy_btn)
-        sl.addWidget(self.strip_import_btn)
-        sl.addWidget(self.strip_trainer_btn)
+        # the rarer actions sit under More (the buttons stay as objects for callers: hidden, out of the layout)
+        self.strip_more_btn, self.strip_more_menu = more_button("More", self.pool_strip)
+        self.strip_more_btn.setToolTip("Copy pool, Import from Arena, Pool trainer")
+        self._strip_actions: list[tuple[QAction, QPushButton]] = []
+        for b in (self.strip_copy_btn, self.strip_import_btn, self.strip_trainer_btn):
+            act = QAction(b.text(), self.strip_more_menu)
+            self._strip_actions.append((act, b))
+            act.setToolTip(b.toolTip())
+            act.triggered.connect(lambda _c=False, btn=b: btn.click())
+            self.strip_more_menu.addAction(act)
+            b.setParent(self.pool_strip)
+            b.setVisible(False)
+        sl.addWidget(self.strip_more_btn)
         self.pool_strip.setVisible(False)
         tr.addWidget(self.pool_strip, 1)
         tr.addStretch(0)
@@ -507,10 +534,6 @@ class PoolTab(QWidget):
         self.trainer_title.setTextFormat(Qt.TextFormat.RichText)
         self.trainer_title.setWordWrap(True)
         t_top.addWidget(self.trainer_title, 1)
-        self.trainer_set_combo = SetCombo(self.api)
-        self.trainer_set_combo.setToolTip("Set to deal practice pools from")
-        self.trainer_set_combo.activated.connect(lambda _i: self.start_trainer(str(self.trainer_set_combo.currentData() or "")))
-        t_top.addWidget(self.trainer_set_combo)
         self.trainer_mode_combo = ElidedCombo()
         self.trainer_mode_combo.addItem("Strong pilot", "standard")
         self.trainer_mode_combo.addItem("Tricky (7+ of 8 held-out draws)", "tricky")
@@ -519,7 +542,7 @@ class PoolTab(QWidget):
             "Tricky: a strong-pilot pool where the model picks other colors and the model's deck beats the pilot's in 7+ of 8 draws it wasn't chosen on.\n"
             "A disagreement to study, not proof the pilot was wrong."
         )
-        self.trainer_mode_combo.activated.connect(lambda _i: self.start_trainer(str(self.trainer_set_combo.currentData() or "")))
+        self.trainer_mode_combo.activated.connect(lambda _i: self.start_trainer())
         t_top.addWidget(self.trainer_mode_combo)
         self.trainer_reveal_btn = primary_button("Reveal & grade")
         self.trainer_reveal_btn.setToolTip("Unlock model values and grade your deck across the model's 16 bootstrap draws")
@@ -530,7 +553,7 @@ class PoolTab(QWidget):
         self.trainer_similar_btn.setVisible(False)
         self.trainer_next_btn = QPushButton("New pool")
         self.trainer_next_btn.setToolTip("Deal another real Sealed pool")
-        self.trainer_next_btn.clicked.connect(lambda: self.start_trainer(str(self.trainer_set_combo.currentData() or "")))
+        self.trainer_next_btn.clicked.connect(lambda: self.start_trainer())
         self.trainer_exit_btn = QPushButton("Exit trainer")
         self.trainer_exit_btn.setToolTip("Leave Pool trainer mode")
         self.trainer_exit_btn.clicked.connect(self.exit_trainer)
@@ -552,7 +575,8 @@ class PoolTab(QWidget):
         self.tabs.setUsesScrollButtons(False)
         rl.addWidget(self.tabs, 1)
         self.placeholder = empty_state("Results appear here: the deck families the model cannot tell apart, best first.")
-        rl.addWidget(self.placeholder, 1)
+        self.start_page = self._build_start_page()
+        rl.addWidget(self.start_page, 1)
         self.tabs.setVisible(False)
         split.addWidget(right)
         split.setStretchFactor(0, 0)
@@ -587,6 +611,133 @@ class PoolTab(QWidget):
         self._update_formats()
         self._update_buttons()
 
+    # ------------------------------------------------------------------ start page (before a result)
+    def _build_start_page(self) -> QWidget:
+        """What the results side shows before a result: open the latest pool from Arena (main), recent pools, and where results go."""
+        page = QWidget()
+        page.setObjectName("poolStartPage")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 24, 24, 24)
+        lay.setSpacing(10)
+        title = QLabel("Start with a pool")
+        title.setFont(heading_font(self.font(), 1))
+        lay.addWidget(title)
+        row = QHBoxLayout()
+        self.latest_btn = primary_button("Open my latest pool from Arena")
+        self.latest_btn.setToolTip("Open the newest pool My Events knows (read from Arena's log) and build its best decks")
+        self.latest_btn.clicked.connect(self.open_latest_pool)
+        row.addWidget(self.latest_btn)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.latest_note = muted(QLabel("Looking for your pools..."))
+        self.latest_note.setWordWrap(True)
+        lay.addWidget(self.latest_note)
+        self.recent_title = QLabel("Recent pools")
+        self.recent_title.setFont(sized_font(self.font(), 0, bold=True))
+        lay.addWidget(self.recent_title)
+        self.recent_list = QListWidget()
+        self.recent_list.setObjectName("recentPools")
+        self.recent_list.setUniformItemSizes(True)
+        self.recent_list.setIconSize(QSize(SET_ICON_W, SET_ICON_H))
+        self.recent_list.setToolTip("Click a pool to open it")
+        self.recent_list.itemClicked.connect(self._on_recent_clicked)
+        lay.addWidget(self.recent_list)
+        lay.addSpacing(8)
+        lay.addWidget(self.placeholder)
+        lay.addStretch(1)
+        self._recent: list[dict] = []
+        self.recent_task = TaskController(self)
+        self.recent_task.result.connect(self._on_recent_result)
+        self.recent_task.error.connect(lambda tb: self._on_recent_result([]))
+        self._fill_recent()
+        return page
+
+    @staticmethod
+    def _set_primary(b: QPushButton, on: bool) -> None:
+        name = "primary" if on else ""
+        if b.objectName() != name:
+            b.setObjectName(name)
+            b.style().unpolish(b)
+            b.style().polish(b)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self.start_page.isVisible():
+            QTimer.singleShot(0, self.load_recent)
+
+    def _show_start(self, on: bool) -> None:
+        self.start_page.setVisible(on)
+        if on:
+            self.load_recent()
+
+    def load_recent(self) -> None:
+        """Read My Events' journal (not Arena's log: My Events refreshes it) in the background for the start page."""
+        fn = getattr(self.api, "my_events", None)
+        if fn is None:
+            self._on_recent_result([])
+            return
+        self.recent_task.run(lambda progress=None, cancel=None: list(fn() or []), label="recent pools")
+
+    def set_recent_events(self, events: list[dict]) -> None:
+        """My Events has (re)read the journal: the start page shows the same events."""
+        self._on_recent_result(list(events or []))
+
+    def _on_recent_result(self, events: Any) -> None:
+        self._recent = [e for e in (events or []) if e.get("set") and (e.get("builder_text") or e.get("pool_text"))]
+        self._fill_recent()
+
+    def _recent_for_mode(self) -> list[dict]:
+        kind = "draft" if self._mode == "draft" else "sealed"
+        return [e for e in self._recent if str(e.get("kind") or "") == kind][:RECENT_MAX]
+
+    def _fill_recent(self) -> None:
+        from .my_events_tab import record_text, short_date_text
+        if not hasattr(self, "recent_list"):
+            return
+        evs = self._recent_for_mode()
+        word = "draft" if self._mode == "draft" else "Sealed pool"
+        self.recent_list.clear()
+        for e in evs:
+            sc = str(e.get("set") or "").upper()
+            it = QListWidgetItem(self._set_store.icon(sc),
+                                 f"{e.get('label') or e.get('event') or sc}  ·  "
+                                 f"{short_date_text(str(e.get('last_seen') or e.get('first_seen') or ''))}  ·  {record_text(e)}")
+            it.setToolTip(f"{self._set_store.label(sc)}: click to open this pool")
+            it.setData(Qt.ItemDataRole.UserRole, str(e.get("key") or ""))
+            self.recent_list.addItem(it)
+        has = bool(evs)
+        if has:                                            # all rows in view (at most RECENT_MAX), no scroll bar
+            fw = 2 * self.recent_list.frameWidth()
+            self.recent_list.setFixedHeight(len(evs) * max(self.recent_list.sizeHintForRow(0), 1) + fw + 4)
+        self.recent_title.setVisible(has)
+        self.recent_list.setVisible(has)
+        self.latest_btn.setText("Open my latest draft from Arena" if self._mode == "draft" else "Open my latest pool from Arena")
+        self.latest_btn.setEnabled(has)
+        if has:
+            e = evs[0]
+            self.latest_note.setText(f"Your latest {word}: {e.get('label') or e.get('event')}, "
+                                     f"{short_date_text(str(e.get('last_seen') or e.get('first_seen') or ''))}.")
+        else:
+            self.latest_note.setText(f"No {word} from Arena yet: play one in MTG Arena (with Detailed Logs on), then open My Events "
+                                     "once to read it. Or paste a pool on the left.")
+
+    def open_latest_pool(self) -> None:
+        evs = self._recent_for_mode()
+        if evs:
+            self._open_event(evs[0])
+
+    def _on_recent_clicked(self, item: QListWidgetItem) -> None:
+        key = item.data(Qt.ItemDataRole.UserRole)
+        ev = next((e for e in self._recent if str(e.get("key") or "") == key), None)
+        if ev is not None:
+            self._open_event(ev)
+
+    def _open_event(self, ev: dict) -> None:
+        """Same path as My Events' "Open in Deck Builder" (MainWindow.open_event_in_builder)."""
+        text = ev.get("builder_text") or ev.get("pool_text") or ""
+        if text and ev.get("set"):
+            self.openEventRequested.emit(str(ev["set"]).upper(), str(ev.get("fmt") or "bo1"), str(text))
+
     # ------------------------------------------------------------------ small helpers
     def _style_boxes(self) -> None:
         warn = semantic()["warn"]
@@ -602,10 +753,12 @@ class PoolTab(QWidget):
                                         "border-radius: 4px; }")
 
     def fmt(self) -> str:
-        for f in ("dbo1", "dbo3", "bo1"):
-            if self.fmt_radios[f].isChecked():
-                return f
-        return "bo3"
+        return self._effective_fmt
+
+    def _fmt_tip(self, f: str) -> str:
+        st = self.statuses.get(self.set_code or "")
+        gone = dict(getattr(st, "no_sealed", None) or {}) if st is not None else {}
+        return gone.get(f) or H.FORMAT_HELP
 
     def input_visible(self) -> bool:
         return self.split.sizes()[0] > 0
@@ -704,9 +857,6 @@ class PoolTab(QWidget):
             keep=select or "",
             default_index=0,
         )
-        cur_tr = str(self.trainer_set_combo.currentData() or "")
-        tr_codes = [c for c in self.statuses if not getattr(self.statuses[c], "provisional", False)]
-        self.trainer_set_combo.set_codes(tr_codes, keep=cur_tr if cur_tr in tr_codes else "", default_index=0)
 
     def set_calculating(self, sets: set[str]) -> None:
         """Sets being recalculated right now: actions on them wait, everything else stays usable."""
@@ -744,19 +894,22 @@ class PoolTab(QWidget):
                       and getattr(self.api, "sample_trainer_pool", None) is not None)
         self.trainer_action.setEnabled(trainer_ok)
         self.strip_trainer_btn.setEnabled(trainer_ok)
+        for act, b in getattr(self, "_strip_actions", ()):
+            act.setEnabled(b.isEnabled())
+        # one blue main button: "Open my latest pool" while the paste box is empty, "Build best decks" once there is a pool
+        self._set_primary(self.build_btn, has_text)
+        if hasattr(self, "latest_btn"):
+            self._set_primary(self.latest_btn, not has_text)
         if self.trainer_state is not None:
             tb = self.trainer_builder
             can_rev = free and not self.trainer_state.get("revealed") and tb is not None and bool(tb.deck) and (self.trainer_state["set_code"] not in self.calculating)
             self.trainer_reveal_btn.setEnabled(can_rev)
             self.trainer_next_btn.setEnabled(trainer_ok)
-            self.trainer_set_combo.setEnabled(trainer_ok)
             self.trainer_mode_combo.setEnabled(trainer_ok)
             self.trainer_similar_btn.setEnabled(free and bool(self.trainer_state.get("revealed")))
         self.watch_import_btn.setEnabled(free and not self.import_task.running)
         self.text.setReadOnly(self.task.running)
         self.set_combo.setEnabled(free)
-        for f, r in self.fmt_radios.items():
-            r.setEnabled(free and self._fmt_available(f))
         pst = self.statuses.get(self.set_code or "")
         if pst is not None and getattr(pst, "provisional", False):
             from sealed_lab import provisional as _pv
@@ -861,6 +1014,17 @@ class PoolTab(QWidget):
             self.set_label.setText(f"Set: <b>{label}</b> — {tag}" + (f" ({self._set_detail})" if self._set_detail else ""))
         else:
             self.set_label.setText(f"Set: {self._set_detail}" if self._set_detail else "Set: not known yet")
+        self._update_pool_set_diff_note()
+
+    def _update_pool_set_diff_note(self) -> None:
+        sc = (self.set_code or "").upper()
+        shared = (self._shared_set or "").upper()
+        if sc and shared and sc != shared:
+            self.pool_set_diff_note.setText(f"This pool is {sc}")
+            self.pool_set_diff_note.setVisible(True)
+        else:
+            self.pool_set_diff_note.setText("")
+            self.pool_set_diff_note.setVisible(False)
 
     def _refresh_set_display(self) -> None:
         self._render_set_label()
@@ -974,10 +1138,33 @@ class PoolTab(QWidget):
         if mode == self._mode:
             return
         self._mode = mode
-        self.mode_badge.set_mode(mode)
+        self.mode_choice.set_mode(mode)
         self.strip_badge.set_mode(mode)
         self._update_formats()
         self._update_buttons()
+        self._fill_recent()
+
+    def set_shared_choice(self, set_code: str, bo: str) -> None:
+        """Follow MainWindow's shared set (for Pool trainer and mismatch note) and shared Bo1 | Bo3 choice."""
+        sc = (set_code or "").strip().upper()
+        new_bo = "bo3" if bo == "bo3" else "bo1"
+        set_changed = sc != self._shared_set
+        bo_changed = new_bo != self._shared_bo
+        self._shared_set = sc
+        self._shared_bo = new_bo
+        self._update_pool_set_diff_note()
+        if bo_changed:
+            self._fmt_user = None
+            self._update_formats()
+            self._update_buttons()
+        if self.trainer_state is not None and not self.task.running and (set_changed or bo_changed):
+            cur_tr_sc = str(self.trainer_state.get("set_code") or "").upper()
+            cur_tr_fmt = str(self.trainer_state.get("fmt") or "")
+            st = self.statuses.get(sc) if sc else None
+            if st is not None and not getattr(st, "provisional", False) and sc not in self.calculating:
+                want_fmt = new_bo if new_bo in st.formats else (default_format(st) or "bo3")
+                if sc != cur_tr_sc or want_fmt != cur_tr_fmt:
+                    self.start_trainer(sc)
 
     def _mode_fmt(self, f: str, has_draft: bool) -> str:
         """`f` mapped into the current mode: Sealed mode shows the Sealed formats; Draft mode the draft ones (the Sealed model of the same
@@ -989,44 +1176,38 @@ class PoolTab(QWidget):
         st = self.statuses.get(self.set_code or "")
         has_draft = st is not None and any(f in st.formats for f in H.DRAFT_FORMATS)
         show_draft = self._mode == "draft" and has_draft          # (Draft mode without draft models builds with the Sealed ones)
-        for f, r in self.fmt_radios.items():
-            r.setEnabled(not self.task.running and st is not None and f in st.formats)
-            self.fmt_rows[f].setVisible((f in H.DRAFT_FORMATS) == show_draft and (f in FORMATS or (st is not None and f in st.formats)))
-            labels = (H.FORMAT_LABELS_WITH_DRAFT if has_draft
-                      else H.FORMAT_LABELS_DRAFT_FALLBACK if self._mode == "draft" else H.FORMAT_LABELS)   # ("Sealed" says so only next to Draft)
-            self.fmt_labels[f].setText(labels[f])
         fallback = self._mode == "draft" and st is not None and not has_draft
         self.draft_note.setVisible(fallback)
         self.strip_draft_note.setVisible(fallback)
         if st is None:
+            self._effective_fmt = self._shared_bo
+            self.fmt_note.setVisible(False)
             return
         if self._fmt_user and self._fmt_user[0] == self.set_code and self._fmt_available(self._mode_fmt(self._fmt_user[1], has_draft)):
             want = self._mode_fmt(self._fmt_user[1], has_draft)
-        elif show_draft:
-            opts = [f for f in ("dbo3", "dbo1") if f in st.formats]
-            want = max(opts, key=lambda f: st.n_games.get(f, 0))
         else:
-            want = default_format(st) or (self.fmt() if self._fmt_available(self.fmt()) else "bo3")       # (the remembered one is gone: Sealed default)
-        if want != self.fmt():
-            self.fmt_radios[want].setChecked(True)
-        shown = H.DRAFT_FORMATS if show_draft else FORMATS
-        n = {f: st.n_games.get(f, 0) for f in shown if f in st.formats}
+            want = self._mode_fmt(self._shared_bo, has_draft)
+            if want not in st.formats:
+                if show_draft:
+                    opts = [f for f in ("dbo3", "dbo1") if f in st.formats]
+                    want = max(opts, key=lambda f: st.n_games.get(f, 0)) if opts else (default_format(st) or "bo3")
+                else:
+                    want = default_format(st) or (self._shared_bo if self._fmt_available(self._shared_bo) else "bo3")
+        self._effective_fmt = want
         gone = dict(getattr(st, "no_sealed", None) or {})            # a Sealed format whose games were all themed events left out: say why
-        for f in ("bo1", "bo3"):
-            self.fmt_radios[f].setToolTip(gone.get(f) or H.FORMAT_HELP)
-        if (n or gone) and not show_draft:
-            lines = []
-            if n:
-                lines.append("Games in the data: " + " · ".join(f"{f.upper()} {v:,}" for f, v in n.items())
-                             + ("" if self._fmt_user and self._fmt_user[0] == self.set_code else " — preselected: more data"))
-            lines += list(gone.values())
-            self.fmt_note.setText("\n".join(lines))
+        if gone and not show_draft:
+            self.fmt_note.setText("\n".join(gone.values()))
             self.fmt_note.setVisible(True)
         else:
+            self.fmt_note.setText("")
             self.fmt_note.setVisible(False)
 
     def _on_format_clicked(self, f: str) -> None:
+        base = f[1:] if f in H.DRAFT_FORMATS else f
+        self._shared_bo = "bo3" if base == "bo3" else "bo1"
         self._fmt_user = (self.set_code or "", f)
+        self.boRequested.emit(self._shared_bo)
+        self._update_formats()
         self._update_buttons()
 
     # ------------------------------------------------------------------ guessed card names
@@ -1198,6 +1379,43 @@ class PoolTab(QWidget):
         self.import_task.run(job, label="import Arena log")
         self._update_buttons()
 
+    def _choose_mtgo_file(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+
+        path, _f = QFileDialog.getOpenFileName(self, "Import MTGO deck", "", "MTGO decks (*.dek *.txt);;All files (*)")
+        if path:
+            self.import_mtgo_file(path)
+
+    def import_mtgo_file(self, path: str) -> bool:
+        """Put an MTGO deck file (.dek or .txt) into the pool box as Deck / Sideboard text; False (with a note) when it has no cards."""
+        from sealed_lab.deck.arena import parse_mtgo
+
+        p = Path(path)
+        try:
+            raw = p.read_bytes()
+        except OSError as e:
+            self.import_msg.setText(f"Could not read {p.name}: {e}")
+            return False
+        text = ""
+        for enc in ("utf-8-sig", "utf-16", "cp1252"):
+            try:
+                text = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        main, side = parse_mtgo(text)
+        if not main and not side:
+            self.import_msg.setText(f"No cards found in {p.name}: is it a deck saved by Magic Online (.dek or .txt)?")
+            return False
+        lines = ["Deck"] + [f"{n} {name}" for name, n in main.items()]
+        if side:
+            lines += ["", "Sideboard"] + [f"{n} {name}" for name, n in side.items()]
+        self.text.setPlainText("\n".join(lines))              # the set is detected from the cards, like any paste
+        n = sum(main.values()) + sum(side.values())
+        self.import_msg.setText(f"Imported {n} cards from {p.name} (Magic Online).")
+        self.logMessage.emit(f"MTGO deck import: {n} cards from {p}")
+        return True
+
     def _on_import_result(self, payload: object) -> None:
         kind, val = payload  # type: ignore[misc]
         if kind != "ok":
@@ -1208,20 +1426,26 @@ class PoolTab(QWidget):
         self.text.setPlainText(res.text)         # the set is detected from the pasted cards, like any paste
         when = f" ({res.timestamp.replace('T', ' ')})" if res.timestamp else ""
         msg = f"Imported {res.n_cards} cards from event {res.event}{when}."
-        if res.set_code and res.set_code not in self.statuses:
-            msg += f" No model for set {res.set_code} yet."
-        elif getattr(res, "kind", "sealed") == "draft" and getattr(res, "draft_fmt", ""):
-            st = self.statuses.get(res.set_code or "")
-            dname = "Draft (Bo3)" if res.draft_fmt == "dbo3" else "Draft (Bo1)"
-            if st is not None and res.draft_fmt in st.formats:
-                self._fmt_user = (res.set_code or "", res.draft_fmt)      # picked as if by hand: it survives the set detection
+        ev_sc = (res.set_code or "").upper()
+        is_draft = getattr(res, "kind", "sealed") == "draft"
+        draft_fmt = str(getattr(res, "draft_fmt", "") or "")
+        ev_mode = "draft" if is_draft else "sealed"
+        ev_bo = "bo3" if (draft_fmt == "dbo3" or "trad" in str(res.event or "").lower() or "bo3" in str(res.event or "").lower()) else "bo1"
+        if ev_sc and ev_sc not in self.statuses:
+            msg += f" No model for set {ev_sc} yet."
+        elif is_draft and draft_fmt:
+            st = self.statuses.get(ev_sc)
+            dname = "Draft (Bo3)" if draft_fmt == "dbo3" else "Draft (Bo1)"
+            if st is not None and draft_fmt in st.formats:
+                self._fmt_user = (ev_sc, draft_fmt)      # picked as if by hand: it survives the set detection
                 msg += f" It is a draft pool: format {dname} selected."
-                self.modeRequested.emit("draft")                          # (the Draft formats show in Draft mode only)
-                self.set_mode("draft")
-                self._update_formats()
             else:
-                msg += (f" It is a draft pool, but draft models are not built for {res.set_code} (Sets tab: Also build draft models): "
+                msg += (f" It is a draft pool, but draft models are not built for {ev_sc} (Sets tab: Also build draft models): "
                         "your format selection is kept.")
+        self._shared_bo = ev_bo
+        self.set_mode(ev_mode)
+        self.arenaEventLoaded.emit(ev_sc, ev_mode, ev_bo)
+        self._update_formats()
         self.import_msg.setText(msg + ("  " + " ".join(res.warnings) if res.warnings else ""))
         self.logMessage.emit(msg)
         for w in res.warnings:
@@ -1542,7 +1766,7 @@ class PoolTab(QWidget):
             self.user_builder.set_alternatives([(labels[j], res.decks[j]) for j in range(len(res.decks))], compare_first=True)
         has = bool(res.decks) or res.user_deck is not None
         self.tabs.setVisible(has)
-        self.placeholder.setVisible(not has)
+        self._show_start(not has)
         if not has:
             self.placeholder.setText("No legal deck could be built from this pool.")
         self.set_calculating(self.calculating)
@@ -1569,7 +1793,7 @@ class PoolTab(QWidget):
         self.builders.append(b)
         self.user_builder, self.user_view = b, v
         self.tabs.setVisible(True)
-        self.placeholder.setVisible(False)
+        self._show_start(False)
         self.set_calculating(self.calculating)
 
     # ------------------------------------------------------------------ Sealed Pool Trainer
@@ -1615,11 +1839,18 @@ class PoolTab(QWidget):
         real = [c for c, st_ in self.statuses.items() if not getattr(st_, "provisional", False)]
         if not real:
             return False
-        sc = (set_code or self.set_code or real[0]).upper()
+        if set_code:
+            sc = set_code.upper()
+        elif self._shared_set and self._shared_set in self.statuses:
+            sc = self._shared_set
+        elif self.set_code and self.set_code in real:
+            sc = self.set_code.upper()
+        else:
+            sc = real[0]
         if sc not in self.statuses or sc in self.calculating or getattr(self.statuses[sc], "provisional", False):
             return False
         st = self.statuses[sc]
-        fmt = self.fmt() if self.fmt() in st.formats else (default_format(st) or "bo3")
+        fmt = self._shared_bo if self._shared_bo in st.formats else (default_format(st) or "bo3")
         use_mode = mode or str(self.trainer_mode_combo.currentData() or "standard")
         if mode is not None:
             ix = self.trainer_mode_combo.findData(use_mode)
@@ -1665,17 +1896,12 @@ class PoolTab(QWidget):
         self.builders = [b]
         self.trainer_builder = b
         self.trainer_state = dict(set_code=sc, fmt=fmt, sample=sample, info=info, revealed=False)
-        self.trainer_set_combo.blockSignals(True)
-        idx = self.trainer_set_combo.findData(sc)
-        if idx >= 0:
-            self.trainer_set_combo.setCurrentIndex(idx)
-        self.trainer_set_combo.blockSignals(False)
         self.trainer_reveal_btn.setVisible(True)
         self.trainer_similar_btn.setVisible(False)
         self.trainer_detail.setVisible(False)
         self._set_tab_text(self.tabs.addTab(b, "Your blind build"), "Your blind build")
         self.tabs.setVisible(True)
-        self.placeholder.setVisible(False)
+        self._show_start(False)
         self.trainer_banner.setVisible(True)
         self._refresh_trainer_counts()
         self.strip.end("Practice pool ready — build blind, then Reveal & grade")
@@ -1850,7 +2076,7 @@ class PoolTab(QWidget):
         self.trainer_similar_btn.setVisible(True)
         self.trainer_banner.setVisible(True)
         self.tabs.setVisible(True)
-        self.placeholder.setVisible(False)
+        self._show_start(False)
         self.strip.end("Graded")
         self._update_buttons()
 
@@ -1863,7 +2089,7 @@ class PoolTab(QWidget):
         self._reset_results()
         self.result, self.result_key = None, None
         self.tabs.setVisible(False)
-        self.placeholder.setVisible(True)
+        self._show_start(True)
         if not self.input_visible():
             self._toggle_input()
         self._update_buttons()

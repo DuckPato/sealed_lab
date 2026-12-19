@@ -197,7 +197,7 @@ def test_deck_builder_banner_for_a_provisional_set_only(make_win):
     pt._set_current("TST", "chosen")
     QApplication.processEvents()
     assert not pt.prov_banner.isVisibleTo(pt)
-    assert pt.trainer_set_combo.findData("PRV") < 0 and pt.trainer_set_combo.findData("TST") >= 0      # the trainer needs real pools
+    assert pt.start_trainer("PRV") is False and "TST" in pt.statuses      # the trainer needs real pools
 
 
 def test_deck_builder_builds_for_a_provisional_set(make_win):
@@ -333,17 +333,13 @@ def test_format_explorer_shows_a_pick_set_from_its_pick_files(make_win):
     win.tabs.setCurrentWidget(win.format_explorer_tab)
     win.format_explorer_tab.show_pair_cards()
     p = win.format_explorer_tab.pair_page
-    wait_until(lambda: p.set_combo.findData("PRV") >= 0, what="PRV listed")
-    ix = p.set_combo.findData("PRV")
-    p.set_combo.setCurrentIndex(ix)
-    p.set_combo.activated.emit(ix)
+    wait_until(lambda: "PRV" in p.statuses, what="PRV listed")
+    win.set_shared_choice(set_code="PRV", mode="draft")
     wait_until(lambda: p.data is not None and p.data.get("set_code") == "PRV" and not p.task.running, what="PRV data")
     assert p.fmt() == "draft" and p.data["source"] == "picks" and p.chart.points
     assert p.source_banner.isVisible() and "pick files" in p.source_banner.text()
     assert "in deck win rate" in p.summary.text() and p.panel_table.horizontalHeaderItem(1).text() == "In deck"
-    ix = p.set_combo.findData("TST")                          # back to a set with game data: the banner goes
-    p.set_combo.setCurrentIndex(ix)
-    p.set_combo.activated.emit(ix)
+    win.set_shared_choice(set_code="TST", mode="sealed")                # back to a set with game data: the banner goes
     wait_until(lambda: p.data is not None and p.data.get("set_code") == "TST" and not p.task.running, what="TST data")
     assert not p.source_banner.isVisible() and "in hand win rate" in p.summary.text()
 
@@ -353,5 +349,5 @@ def test_format_explorer_leaves_out_a_pick_set_without_a_model(make_win):
     win.tabs.setCurrentWidget(win.format_explorer_tab)
     win.format_explorer_tab.show_pair_cards()
     p = win.format_explorer_tab.pair_page
-    wait_until(lambda: p.set_combo.count() >= 1, what="sets listed")
-    assert p.set_combo.findData("PRV") < 0
+    wait_until(lambda: bool(p.statuses), what="sets listed")
+    assert "PRV" not in p.statuses

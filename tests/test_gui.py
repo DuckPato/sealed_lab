@@ -155,8 +155,9 @@ def test_window_structure(win):
     assert (win.width(), win.height()) == (1400, 900)
     assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == ["Sets", "Report", "Deck Builder", "Draft Assistant", "Format Discovery", "My Events"]
     from sealed_lab.attribution import DATASETS_URL, LICENSE_URL
-    credit = win.tabs.cornerWidget(Qt.Corner.TopRightCorner)                # 17Lands credit, visible at the top level
-    assert credit is win.credit and credit.isVisible() and credit.openExternalLinks()
+    assert win.tabs.cornerWidget(Qt.Corner.TopRightCorner) is win.choice_bar
+    credit = win.credit                                                      # 17Lands credit, visible at the top level
+    assert credit.isVisible() and credit.openExternalLinks()
     assert DATASETS_URL in credit.text() and LICENSE_URL in credit.text() and "not affiliated" in credit.text()
     st = win.sets_tab
     assert st.workers_spin.minimum() == 1 and st.workers_spin.maximum() == (os.cpu_count() or 1)
@@ -366,9 +367,8 @@ def test_set_statistics_panel(win):
     d = p.data_label.text()
     assert "Draft" in d and "Bo1 Sealed" in d and "Bo3 Traditional Sealed" in d and "49,977" in d and "20,310" in d
     assert "83,410" in d and "2026-09-03" in d and "Replay games" in d and "57,000" in d
-    top = p.top_label.text()
-    assert top.count("Iron Knight") == 2 or top.count("pp</b>") == 10                          # 5 cards per format, two formats
-    assert "Bo3 Traditional Sealed" in top and "Bo1 Sealed" in top
+    assert not hasattr(p, "top_label") and "pp</b>" not in d                                 # card values are the Report's, not the Sets tab's
+    assert "17Lands" in p.data_intro.text()
     assert p.report_btn.isVisibleTo(p) and p.report_btn.isEnabled()
     # Technical details (all model stats + files) starts collapsed and keeps everything unchanged
     assert not p.tech_details.toggle.isChecked() and not p.model_box.isVisibleTo(p)
@@ -577,24 +577,19 @@ def test_format_is_two_radio_buttons_with_the_more_data_default(win):
 
     pt = win.pool_tab
     assert not hasattr(pt, "fmt_combo")
-    assert pt.fmt_labels["bo1"].text() == "Bo1 — Arena Sealed: single games, no sideboarding"
-    assert pt.fmt_labels["bo3"].text() == "Bo3 — Traditional Sealed: best-of-three, sideboard between games"
-    for tip in (pt.format_help.toolTip(), pt.fmt_bo1.toolTip(), pt.fmt_bo3.toolTip(), pt.fmt_labels["bo1"].toolTip()):
-        assert tip == H.FORMAT_HELP
     assert "separately for each format" in H.FORMAT_HELP and "faster, more aggressive" in H.FORMAT_HELP
     assert "more data" in H.FORMAT_HELP and "sideboard plans" in H.FORMAT_HELP
     paste(win, fake_api.sample_pool_text())
-    assert pt.fmt() == "bo1" and pt.fmt_bo1.isChecked() and "preselected" in pt.fmt_note.text()       # TST: Bo1 49,977 games vs Bo3 20,310
-    assert "BO1 49,977" in pt.fmt_note.text() and "BO3 20,310" in pt.fmt_note.text()
-    pt.fmt_bo3.click()                                                                                # the user's own choice is kept
-    assert pt.fmt() == "bo3"
-    pt.fmt_labels["bo1"].mouseReleaseEvent(_click_event())                                            # the label picks the radio, too
-    assert pt.fmt() == "bo1"
-    pt.fmt_bo3.click()
+    assert pt.fmt() == "bo1" and win.bo() == "bo1"
+    win.bo_switch.buttons["bo3"].click()                                                              # the shared Bo toggle sets the format
+    assert pt.fmt() == "bo3" and win.bo() == "bo3"
+    win.bo_switch.buttons["bo1"].click()
+    assert pt.fmt() == "bo1" and win.bo() == "bo1"
+    win.bo_switch.buttons["bo3"].click()
     fake_api._models["TST"]["n_games"] = {"draft": 1, "bo1": 100, "bo3": 20_000}
     win.sets_tab.refresh()
     wait_until(lambda: idle(win), what="refresh")
-    assert pt.fmt() == "bo3" and "preselected" not in pt.fmt_note.text()
+    assert pt.fmt() == "bo3" and win.bo() == "bo3"
 
 
 def _click_event():
@@ -1444,6 +1439,8 @@ def test_report_tab_more_detail_blocks_and_card_explorer(win):
     for needle in ("how the format changed", "best of 1 against best of 3", "about these numbers", "got better", "got worse", "played more by the end",
                    "for reference: the builder handles curve and land count through the model"):
         assert needle in texts, needle
+    for s in rt._secs.values():                                          # (sections after the first two start folded)
+        s.set_open(True)
     blocks = {c.toggle.text(): c for c in rt.findChildren(Collapsible)}
     for t in ("More detail: all cards", "More detail: each color pair", "More detail: win rate by land count and creatures", "More detail: both formats side by side"):
         assert t in blocks and not blocks[t].toggle.isChecked() and not blocks[t].content.isVisibleTo(rt), t          # collapsed at first
@@ -2445,12 +2442,12 @@ def test_one_report_tab_with_the_summary_as_first_section(win):
     assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == ["Sets", "Report", "Deck Builder", "Draft Assistant", "Format Discovery", "My Events"]
     assert not hasattr(win, "written_tab")
     rt = report_ready(win)
-    codes = lambda c: [c.itemData(i) for i in range(c.count())]
-    assert codes(rt.set_combo) == ["ALL", "TST"] and rt.set_code() == "TST"            # "All sets" first, never the default
+    assert rt.all_sets_btn.isVisibleTo(rt) and not rt.all_sets_btn.isChecked() and rt.set_code() == "TST"            # "All sets" available, never the default
     keys = list(rt._secs)
-    assert keys[0] == "summary" and keys[1:4] == ["glance", "pairs", "cards"]
+    assert keys[:4] == ["glance", "summary", "pairs", "cards"]          # the tiles on top, then the written summary (UI polish step 8)
     sec = rt._secs["summary"]
-    assert sec.title == "Summary" and rt.summary.parent() is sec and rt.body_lay.itemAt(1).widget() is sec      # (item 0 is the message)
+    assert sec.title == "Summary" and rt.summary.parent() is sec.content
+    assert [rt._secs[k].is_open() for k in keys[:3]] == [True, True, False]       # the first two open, the rest folded
     v = rt.summary.view
     assert "White-Blue is the best pair" in v.toPlainText() and "<!--" not in v.toPlainText()
     assert v.maximumWidth() <= 820 and v.font().pointSizeF() > rt.font().pointSizeF()      # a readable column, a little larger text
@@ -2563,16 +2560,21 @@ def test_section_list_jumps_and_follows_the_scrolling(win):
     keys = [rt.nav.item(i).data(Qt.ItemDataRole.UserRole) for i in range(n)]
     assert keys == list(rt._secs) and rt.nav.isVisibleTo(rt)
     shorts = [rt.nav.item(i).text() for i in range(n)]
-    assert shorts[:4] == ["Summary", "Set at a glance", "Color pairs", "Cards"] and "About the numbers" in shorts
-    assert rt.nav.currentItem().data(Qt.ItemDataRole.UserRole) == "summary" and rt.nav.width() < 220
+    assert shorts[:4] == ["Set at a glance", "Summary", "Color pairs", "Cards"] and "About the numbers" in shorts
+    assert rt.nav.currentItem().data(Qt.ItemDataRole.UserRole) == "glance" and rt.nav.width() < 220
     bar = rt.scroll.verticalScrollBar()
     # a click on a name jumps there
     for key in ("archetypes", "cards"):
         item = rt.nav.item(keys.index(key))
         rt.nav.itemClicked.emit(item)
-        wait_until(lambda: abs(section_top(rt, key) - bar.value()) < 40, what=f"jump to {key}")
+        # the section opens and comes into view (at the top, unless the folded sections below are too short to scroll that far)
+        wait_until(lambda: rt._secs[key].is_open() and (abs(section_top(rt, key) - bar.value()) < 40
+                                                         or (bar.value() == bar.maximum() and 0 <= section_top(rt, key) - bar.value()
+                                                             < rt.scroll.viewport().height() - 40)), what=f"jump to {key}")
         assert rt.nav.currentItem().data(Qt.ItemDataRole.UserRole) == key
-    # scrolling moves the highlight
+    # scrolling moves the highlight (every section opened, so each can reach the top)
+    for s in rt._secs.values():
+        s.set_open(True)
     for key in ("pairs", "shape", "summary"):
         bar.setValue(max(0, section_top(rt, key) + 3))
         wait_until(lambda: rt.nav.currentItem().data(Qt.ItemDataRole.UserRole) == key, what=f"highlight {key}")
@@ -2585,7 +2587,7 @@ def test_section_list_jumps_and_follows_the_scrolling(win):
     rt.current = rep
     rt.render()
     keys2 = [rt.nav.item(i).data(Qt.ItemDataRole.UserRole) for i in range(rt.nav.count())]
-    assert "evolution" not in keys2 and "archetypes" not in keys2 and keys2[0] == "summary" and "pairs" in keys2 and keys2 == list(rt._secs)
+    assert "evolution" not in keys2 and "archetypes" not in keys2 and keys2[0] == "glance" and "pairs" in keys2 and keys2 == list(rt._secs)
     # nothing to list without a report
     rt._show_message("x")
     assert rt.nav.count() == 0 and not rt.nav.isVisibleTo(rt)
@@ -2715,9 +2717,7 @@ def test_all_sets_summary_and_a_click_jumps_to_the_lesson(win):
 
     rt = report_ready(win)
     rt.FLASH_MS = 350
-    i = rt.set_combo.findData("ALL")
-    rt.set_combo.setCurrentIndex(i)
-    rt.set_combo.activated.emit(i)
+    rt.all_sets_btn.click()
     wait_until(lambda: rt.cross is not None and rt._loaded_key == ("ALL", "") and rt.summary is not None, what="all sets")
     v = rt.summary.view
     assert v.isVisibleTo(rt) and "playing first did better" in v.toPlainText() and "<!--" not in v.toPlainText()
@@ -2745,9 +2745,7 @@ def test_all_sets_summary_and_a_click_jumps_to_the_lesson(win):
         assert p.message.isVisibleTo(rt) and "No written report yet" in p.message.text() and not p.view.isVisibleTo(rt)
     finally:
         fake_api.FAKE_WRITTEN_NONE = False
-    j = rt.set_combo.findData("TST")
-    rt.set_combo.setCurrentIndex(j)
-    rt.set_combo.activated.emit(j)
+    rt.all_sets_btn.click()
     wait_until(lambda: rt._loaded_key == ("TST", rt.fmt()) and rt.current is not None, what="back to TST")
     assert rt.export_action.isEnabled()
 
@@ -2844,9 +2842,7 @@ def test_all_sets_report_tab_shows_the_lessons(win):
     rt = win.report_tab
     win.tabs.setCurrentWidget(rt)
     wait_until(lambda: not rt.task.running and rt.current is not None, what="report")
-    i = rt.set_combo.findData("ALL")
-    rt.set_combo.setCurrentIndex(i)
-    rt.set_combo.activated.emit(i)
+    rt.all_sets_btn.click()
     wait_until(lambda: rt.cross is not None and rt._loaded_key == ("ALL", ""), what="cross-set lessons")
     assert not rt.fmt_bo1.isEnabled() and not rt.fmt_bo3.isEnabled() and not rt.export_action.isEnabled() and not rt.refresh_action.isEnabled()
     assert "not available for all sets" in rt.export_action.toolTip().lower()
@@ -2860,9 +2856,7 @@ def test_all_sets_report_tab_shows_the_lessons(win):
     assert "AAA" in texts and "BBB" in texts and "Best of 1" in texts and "Best of 3" in texts           # the set x format table
     assert any(t.startswith("+5.0 Strong") for t in texts) and any("WU +2.0 Likely" in t for t in texts)
     grab(win, "report_all_sets.png")
-    j = rt.set_combo.findData("TST")
-    rt.set_combo.setCurrentIndex(j)
-    rt.set_combo.activated.emit(j)
+    rt.all_sets_btn.click()
     wait_until(lambda: rt.current is not None and rt._loaded_key == ("TST", rt.fmt()), what="report of TST")
     assert rt.fmt_bo3.isEnabled() and rt.export_action.isEnabled() and not rt.body.findChildren(QFrame, "cross_L1")
 
@@ -2960,22 +2954,24 @@ def test_for_your_pool_section_appears_only_for_the_pools_set(win):
     from sealed_lab.gui.report_tab import POOL_HINT, CardLink
 
     assert "pool" not in rt._secs and rt._pool_sec is None
-    assert [rt.nav.item(r).text() for r in range(rt.nav.count())][:3] == ["Summary", "Set at a glance", "Color pairs"]
+    assert [rt.nav.item(r).text() for r in range(rt.nav.count())][:3] == ["Set at a glance", "Summary", "Color pairs"]
     assert rt.pool_hint is not None and rt.pool_hint.isVisibleTo(rt) and rt.pool_hint.text() == POOL_HINT
     assert rt._secs["summary"].isAncestorOf(rt.pool_hint)
     assert not any(l.owned() for l in rt.findChildren(CardLink))                          # no pool: no marks
     paste(win, fake_api.sample_pool_text())
     wait_until(lambda: rt._pool_sec is not None, what="the pool section")
     keys = list(rt._secs)
-    assert keys[:3] == ["summary", "pool", "glance"]
-    assert [rt.nav.item(r).text() for r in range(3)] == ["Summary", "Your pool", "Set at a glance"]
+    assert keys[:3] == ["glance", "summary", "pool"]
+    assert [rt.nav.item(r).text() for r in range(3)] == ["Set at a glance", "Summary", "Your pool"]
+    assert rt._secs["pool"].is_open()                                                         # open, like the tiles and the Summary
     assert rt._secs["pool"].title == "For your pool" and not rt.pool_hint.isVisibleTo(rt)
     ys = [section_top(rt, k) for k in keys[:3]]
     assert ys[0] < ys[1] < ys[2]                                                              # right after the Summary
-    assert rt.body_lay.itemAt(1).widget() is rt._secs["summary"] and rt.body_lay.itemAt(2).widget() is rt._secs["pool"]
+    items = [rt.body_lay.itemAt(i).widget() for i in range(rt.body_lay.count())]
+    assert items.index(rt._secs["pool"]) == items.index(rt._secs["summary"]) + 1
     # the pool is of TST: another set's report has none of it
     calculate(win, "NEO")
-    wait_until(lambda: "NEO" in [rt.set_combo.itemData(i) for i in range(rt.set_combo.count())], what="NEO in the report's sets")
+    wait_until(lambda: "NEO" in rt.statuses and win.set_combo.findData("NEO") >= 0, what="NEO in the report's sets")
     rt.select_set("NEO")
     wait_until(lambda: rt._loaded_key is not None and rt._loaded_key[0] == "NEO" and not rt.task.running, what="NEO report")
     assert "pool" not in rt._secs and rt._pool_sec is None and rt.pool_hint.isVisibleTo(rt)
@@ -2991,7 +2987,7 @@ def test_for_your_pool_section_appears_only_for_the_pools_set(win):
     wait_until(lambda: rt._pool_sec is not None, what="back")
     win.pool_tab.text.clear()
     wait_until(lambda: rt._pool_sec is None and "pool" not in rt._secs, what="section removed")
-    assert rt.pool_hint.isVisibleTo(rt) and [rt.nav.item(r).text() for r in range(rt.nav.count())][:2] == ["Summary", "Set at a glance"]
+    assert rt.pool_hint.isVisibleTo(rt) and [rt.nav.item(r).text() for r in range(rt.nav.count())][:2] == ["Set at a glance", "Summary"]
 
 
 def test_for_your_pool_section_contents(win):
@@ -3223,16 +3219,12 @@ def test_deck_builder_lists_draft_formats_only_when_the_model_has_them(win):
     pt = win.pool_tab
     wait_until(lambda: "TST" in pt.statuses, what="set known")
     paste(win, fake_api.sample_pool_text())
-    assert not pt.fmt_rows["dbo1"].isVisibleTo(pt) and not pt.fmt_rows["dbo3"].isVisibleTo(pt)
-    assert pt.fmt_labels["bo1"].text() == "Bo1 — Arena Sealed: single games, no sideboarding"           # today's labels
+    assert pt.fmt() in ("bo1", "bo3")
     enable_draft(win, draft_mode=False)
-    assert not pt.fmt_rows["dbo1"].isVisibleTo(pt) and pt.fmt_rows["bo1"].isVisibleTo(pt)              # Sealed mode: only the Sealed rows
+    assert pt.fmt() in ("bo1", "bo3")                                                  # Sealed mode: Sealed format
     win.set_mode("draft")
-    assert pt.fmt_rows["dbo1"].isVisibleTo(pt) and pt.fmt_rows["dbo3"].isVisibleTo(pt)
-    assert not pt.fmt_rows["bo1"].isVisibleTo(pt) and not pt.fmt_rows["bo3"].isVisibleTo(pt)
+    assert pt.fmt() in ("dbo1", "dbo3")
     win.set_mode("sealed")
-    assert pt.fmt_labels["dbo1"].text().startswith("Draft (Bo1)") and pt.fmt_labels["dbo3"].text().startswith("Draft (Bo3)")
-    assert pt.fmt_labels["bo1"].text().startswith("Sealed (Bo1)") and pt.fmt_labels["bo3"].text().startswith("Sealed (Bo3)")
     assert pt.fmt() in ("bo1", "bo3")                                                  # the preselection stays Sealed (Sealed mode)
 
 
@@ -3293,8 +3285,7 @@ def test_remembered_draft_format_falls_back_when_the_set_loses_it(win):
     win.sets_tab.refresh()
     wait_until(lambda: idle(win) and "dbo1" not in pt.statuses["TST"].formats, what="refresh")
     assert pt.fmt() in ("bo1", "bo3") and pt.fmt_radios[pt.fmt()].isEnabled()
-    assert not pt.fmt_rows["dbo1"].isVisibleTo(pt)
-    assert pt.fmt_labels["bo1"].text().startswith("Bo1 —")                              # and today's labels again
+    assert pt.draft_note.isVisibleTo(pt)
 
 
 def test_arena_import_of_a_draft_course_preselects_the_draft_format(win):
@@ -3334,8 +3325,9 @@ def test_every_set_dropdown_lists_the_newest_release_first(win):
 
     want = ["TDM", "BLB", "AFR", "ZZZ"]
     assert [s.set_code for s in win.sets_tab.statuses] == want
+    assert items(win.set_combo) == want
     assert items(win.pool_tab.set_combo)[1:] == want                 # (after "choose the set")
-    assert items(win.report_tab.set_combo)[1:] == want               # (after "All sets")
+    assert list(win.report_tab.statuses) == want
     assert items(win.deck_search_tab.set_combo) == want
 
 

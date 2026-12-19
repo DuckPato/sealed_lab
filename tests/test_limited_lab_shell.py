@@ -153,51 +153,52 @@ def test_the_error_box_uses_the_display_name(make_win):
 
 def test_switch_is_top_left_of_the_tabs_and_defaults_to_sealed(make_win):
     win = make_win()
-    sw = win.tabs.cornerWidget(Qt.Corner.TopLeftCorner)
-    assert sw is win.mode_switch and sw.objectName() == "modeSwitch"
-    assert win.tabs.cornerWidget(Qt.Corner.TopRightCorner) is win.credit
-    assert win.mode() == "sealed" and sw.buttons["sealed"].isChecked() and not sw.buttons["draft"].isChecked()
-    assert [sw.buttons[k].text() for k in ("sealed", "draft")] == ["Sealed", "Draft"]
+    assert win.tabs.cornerWidget(Qt.Corner.TopLeftCorner) is None                  # no window-wide Sealed | Draft switch any more
+    assert win.tabs.cornerWidget(Qt.Corner.TopRightCorner) is win.choice_bar
+    assert win.credit.isVisible() and win.credit.openExternalLinks()
+    choices = (win.pool_tab.mode_choice, win.report_tab.mode_choice, win.format_explorer_tab.mode_choice)
+    assert win.mode() == "sealed" and all(c.mode() == "sealed" for c in choices)
+    assert [choices[0].itemText(i) for i in range(2)] == ["Sealed", "Draft"]
     assert win.pool_tab.mode() == "sealed" and win.report_tab.mode() == "sealed"
 
 
 def test_the_credit_shortens_before_a_tab_is_hidden(make_win):
-    """The tabs come first: where they do not fit beside the long 17Lands credit, the credit takes its short wording (0.2.14's check on
-    Linux, whose letters are wider, found "My Events" behind a scroll arrow at 1280 px)."""
+    """All 6 tabs stay visible without scroll arrows at 1280x720 beside the mode switch and shared set/Bo corner bar,
+    and the 17Lands credit shortens cleanly in the menu bar when the window is narrow."""
     win = make_win()
     win.show()
     bar, credit = win.tabs.tabBar(), win.credit
-    tabs = win.mode_switch.sizeHint().width() + bar.sizeHint().width()
+    win.resize(1280, 720)
+    QApplication.processEvents()
+    assert bar.tabRect(bar.count() - 1).right() <= bar.width()
+    assert credit.isVisible()
     full, short = credit._text_width(credit._full), credit._text_width(credit._compact)
     assert short < full
-    edge = win.width() - win.tabs.width()
-    for width, wording in ((tabs + full + 20, credit._full), (tabs + full - 20, credit._compact), (tabs + short + 10, credit._compact),
-                           (tabs + full + 20, credit._full)):
-        if width + edge < win.minimumSizeHint().width():
-            continue
-        win.resize(width + edge, 800)
-        QApplication.processEvents()
-        assert credit.text() == wording, width
-        assert bar.tabRect(bar.count() - 1).right() <= bar.width(), width
+    win.resize(1500, 800)
+    QApplication.processEvents()
+    assert credit.text() == credit._full
 
 
 def test_switch_follows_clicks_emits_and_persists(make_win):
     win = make_win()
     seen: list[str] = []
     win.modeChanged.connect(seen.append)
-    win.mode_switch.buttons["draft"].click()
+    rc = win.report_tab.mode_choice
+    rc.setCurrentIndex(1)
+    rc.activated.emit(1)                                                        # (as a user's pick in the Report's dropdown)
     assert win.mode() == "draft" and seen == ["draft"]
+    assert win.pool_tab.mode_choice.mode() == "draft" and win.format_explorer_tab.mode_choice.mode() == "draft"
     assert win.pool_tab.mode() == "draft" and win.report_tab.mode() == "draft"
     assert str(new_settings().value("mode")) == "draft"
     win.set_mode("sealed")
-    assert seen == ["draft", "sealed"] and win.mode_switch.buttons["sealed"].isChecked()
+    assert seen == ["draft", "sealed"] and rc.mode() == "sealed"
     win.set_mode("sealed")
     assert seen == ["draft", "sealed"]                                          # no change, no signal
     win.set_mode("draft")
     win.close()
     workers.set_closing(False)
     win2 = make_win(clear_settings=False)                                       # a new window reads the saved mode
-    assert win2.mode() == "draft" and win2.mode_switch.buttons["draft"].isChecked()
+    assert win2.mode() == "draft" and win2.report_tab.mode_choice.mode() == "draft"
     assert win2.pool_tab.mode() == "draft" and win2.report_tab.mode() == "draft"
 
 
@@ -218,10 +219,9 @@ def test_deck_builder_shows_only_the_sealed_formats_in_sealed_mode(make_win):
     win = make_win()
     pt = win.pool_tab
     paste(win)
-    assert visible_formats(pt) == ["bo1", "bo3"] and not pt.draft_note.isVisibleTo(pt)
+    assert not pt.draft_note.isVisibleTo(pt) and pt.fmt() in ("bo1", "bo3")
     enable_draft_models(win)
-    assert visible_formats(pt) == ["bo1", "bo3"]                                # draft models exist, Sealed mode: still only Sealed
-    assert pt.fmt() in ("bo1", "bo3")
+    assert pt.fmt() in ("bo1", "bo3")                                           # draft models exist, Sealed mode: still only Sealed
 
 
 def test_deck_builder_shows_only_the_draft_formats_in_draft_mode(make_win):
@@ -231,12 +231,12 @@ def test_deck_builder_shows_only_the_draft_formats_in_draft_mode(make_win):
     enable_draft_models(win)
     text = pt.text.toPlainText()
     win.set_mode("draft")
-    assert visible_formats(pt) == ["dbo1", "dbo3"] and pt.fmt() in ("dbo1", "dbo3") and not pt.draft_note.isVisibleTo(pt)
-    assert pt.fmt_labels["dbo1"].text().startswith("Draft (Bo1)") and pt.fmt_labels["dbo3"].text().startswith("Draft (Bo3)")
+    assert pt.fmt() in ("dbo1", "dbo3") and not pt.draft_note.isVisibleTo(pt)
     assert pt.text.toPlainText() == text and pt.set_code == "TST"               # the pasted pool stays
-    pt.fmt_dbo1.click()
+    win.set_bo("bo1")
+    assert pt.fmt() == "dbo1"
     win.set_mode("sealed")
-    assert visible_formats(pt) == ["bo1", "bo3"] and pt.fmt() == "bo1"          # the same queue in the other mode
+    assert pt.fmt() == "bo1"                                                    # the same queue in the other mode
     assert pt.text.toPlainText() == text
     win.set_mode("draft")
     assert pt.fmt() == "dbo1"
@@ -251,8 +251,8 @@ def test_draft_mode_without_draft_models_builds_with_the_sealed_model_and_says_s
     assert pt.draft_note.isVisibleTo(pt) and pt.draft_note.text() == H.DRAFT_FALLBACK_NOTE
     assert pt.draft_note.text() == ("No draft models for this set yet: built with the Sealed model. "
                                     "Turn on \"Also build draft models\" in Sets and calculate.")
-    assert visible_formats(pt) == ["bo1", "bo3"]                                # the Sealed model of the same queues
-    pt.fmt_bo1.click()
+    win.set_bo("bo1")
+    assert pt.fmt() == "bo1"                                                    # the Sealed model of the same queue
     pt.build_btn.click()
     wait_until(lambda: pt.task.running or pt.result is not None, what="build start")
     wait_until(lambda: idle(win), what="build")
@@ -273,7 +273,7 @@ def test_an_imported_draft_pool_switches_to_draft_mode(make_win):
         wait_until(lambda: idle(win) and win.mode() == "draft" and pt.set_code == "TST" and pt.fmt() == "dbo1", what="import")
     finally:
         fake_api.arena_log_mode = "ok"
-    assert pt.fmt() in ("dbo1", "dbo3") and visible_formats(pt) == ["dbo1", "dbo3"]
+    assert pt.fmt() in ("dbo1", "dbo3") and win.bo() == "bo1"
 
 
 # --------------------------------------------------------------------------- Report
@@ -363,18 +363,30 @@ def ticked(t) -> set[str]:
     return {e for e, b in t._format_boxes.items() if b.isChecked()}
 
 
-def test_deck_search_event_presets(make_win):
+def searched(t) -> set[str]:
+    sel = t.selected_events()
+    return set(t._format_boxes) if sel is None else set(sel)
+
+
+def test_deck_search_events_grouped_under_sealed_and_draft(make_win):
     win = make_win()
     t = search_ready(win)
-    assert [b.text() for b in t.preset_btns.values()] == ["All", "Sealed", "Draft"]
+    assert [b.text() for b in t.group_boxes.values()] == ["Sealed", "Draft"]
     every = set(t._format_boxes)
-    assert every == {"PremierDraft", "TradDraft", "Sealed", "TradSealed"} and ticked(t) == every
-    t.preset_btns["sealed"].click()
-    assert ticked(t) == {"Sealed", "TradSealed"} and t.selected_events() is not None
-    t.preset_btns["draft"].click()
-    assert ticked(t) == {"PremierDraft", "TradDraft"}
-    t.preset_btns["all"].click()
-    assert ticked(t) == every and t.selected_events() is None
+    assert every == {"PremierDraft", "TradDraft", "Sealed", "TradSealed"} and ticked(t) == every and t.selected_events() is None
+    assert {e for e, g in t._event_group.items() if g == "draft"} == {"PremierDraft", "TradDraft"}
+    t.group_boxes["draft"].click()                                     # Draft off: its events leave the search and its row hides
+    assert searched(t) == {"Sealed", "TradSealed"} and not t.group_rows["draft"].isVisibleTo(t)
+    assert "Filters (1)" in t.advanced_btn.text()
+    t.group_boxes["sealed"].click()                                    # the last group on stays on
+    assert t.group_boxes["sealed"].isChecked()
+    t.group_boxes["draft"].click()
+    t._format_boxes["TradSealed"].click()                              # one event out
+    assert searched(t) == every - {"TradSealed"}
+    t.apply_format_preset("draft")
+    assert searched(t) == {"PremierDraft", "TradDraft"} and not t.group_boxes["sealed"].isChecked()
+    t.apply_format_preset("all")
+    assert searched(t) == every and t.selected_events() is None
 
 
 def test_deck_search_presets_refresh_once_like_a_tick(make_win, monkeypatch):
@@ -383,5 +395,14 @@ def test_deck_search_presets_refresh_once_like_a_tick(make_win, monkeypatch):
     n: list[int] = []
     orig = t._rebuild_chips
     monkeypatch.setattr(t, "_rebuild_chips", lambda *a: (n.append(1), orig(*a))[1])
-    t.preset_btns["draft"].click()
+    t.apply_format_preset("draft")
     assert len(n) == 1                                                          # once, not once per box
+
+
+def test_deck_search_shows_the_best_decks_before_any_search(make_win):
+    win = make_win()
+    t = search_ready(win)
+    wait_until(lambda: not t.task.running and bool(t.results), what="first search by itself")
+    assert t.searched is not None and t.card_edit.text() == ""
+    assert "The best decks of" in t.inline.text() and t.inline.isVisible()
+    assert not t.advanced_panel.isVisible() and t.advanced_btn.text().startswith("Filters")

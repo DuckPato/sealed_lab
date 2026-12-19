@@ -21,7 +21,9 @@ The full tour of every tab, setting and number. New here? Start with the [README
 
 ---
 
-**Day or night:** the button at the top right switches between light and dark colors and remembers your choice. **View > Theme > Same as
+**Shared set and format:** the shared **set picker** (newest first) and **Bo1 | Bo3** toggle sit at the top right. The Report, Deck Builder and Format Discovery each have a **Sealed / Draft** dropdown next to their title; the choice is shared, so picking Draft in one shows Draft in the others. Report, Draft Assistant, Format Discovery (including Cards by color pair, Pair specialists, and Sealed vs Draft), Pool trainer, and Deck Search's starting set all follow them, and your choice is remembered between sessions. When you follow a live draft in Arena or open an event from My Events or Arena's log, the shared set, mode and Bo1/Bo3 follow that event automatically (never while another set is calculating).
+
+**Day or night:** the half-filled circle at the top right of the menu bar switches between light and dark colors and remembers your choice. **View > Theme > Same as
 the system** follows your computer's own setting; that is how the app starts until you choose.
 
 ## 1. Sets tab
@@ -156,14 +158,23 @@ On the right-hand set panel, **Also build draft models** is off by default:
 
 ## 3. Deck Builder tab
 
+### Starting
+
+Before a result, the right side is a start page:
+
+- **Open my latest pool from Arena** (in Draft mode: **Open my latest draft from Arena**) opens the newest pool My Events knows and
+  sets the set and format from it, like My Events' **Open in Deck Builder**. When there is none yet, a line says why.
+- **Recent pools**: up to 8 of your Sealed pools (or drafts, in Draft mode), newest first, with the date and record. One click opens one.
+
 ### Pasting a pool
 
-Paste the Arena export of the whole pool (deck and sideboard).
+**Or paste a pool**: paste the Arena export of the whole pool (deck and sideboard).
 
 - **Set:** detected from the cards ("Set: HOB — detected (240/240 cards matched)"). A chooser of the sets with a model appears
-  only when the cards do not tell.
-- **Format:** two buttons, **Bo1** (Arena Sealed) and **Bo3** (Traditional Sealed), preselected to the format with more data for
-  the set. The help "?" explains why values are fitted per format.
+  only when the cards do not tell. Detecting a pasted pool does not change the window's shared set; if the pool is from another set,
+  one quiet line says so (for example "This pool is HOB").
+- **Format:** follows the tab's **Sealed / Draft** dropdown and the shared **Bo1 | Bo3** switch. If the pool's set lacks that format (for example,
+  a set without draft models or a themed Sealed Bo1 event left out), a note explains what is used instead without changing your shared choice.
 - **Guessed names:** card names that are not exact are guessed and listed in a yellow box ("3 card names were guessed — please
   confirm") with the five closest names and "Remove this card". Builds use the guesses; changing one marks the result out of date.
   **These are right** writes all the guessed names into your list.
@@ -184,6 +195,7 @@ If the paste is an Arena **deck export with Deck and Sideboard sections**, the D
 
 - a first tab **Your deck** (fully editable, compared with the best family) comes before the families;
 - **More > Score only** scores it without searching (fast).
+- **More > Import MTGO deck…** opens a deck saved by Magic Online (`.dek` or `.txt`): its deck and sideboard become the pool, and the deck is scored as your build. A `.dek` file pasted into the box works too.
 
 ### Deck families
 
@@ -223,7 +235,7 @@ sources, and the mana simulation.
 ### Full-width view and shortcuts
 
 When a result arrives the pool input hides itself, so the builder gets the full width. A one-line strip (set, format, card count,
-**Edit pool**, **Import from Arena**) stands in for it, and a floating card preview follows the pointer over the cards.
+**Edit pool**, and **More** with Copy pool, Import from Arena and Pool trainer) stands in for it, and a floating card preview follows the pointer over the cards.
 "◀ Hide pool input" and dragging the divider still work.
 
 | Keys | Action |
@@ -266,11 +278,12 @@ One page per set, or **All sets**.
 
 ### Summary and sections
 
-- The written **Summary** comes first:
+- **The set at a glance** comes first: the main numbers as tiles (game length, playing first, mulligans, decks studied).
+- Then the written **Summary**:
   - hover a sentence for the figures behind it;
   - click it to jump to the section that holds them (the section flashes; the click may switch Best of 1 / Best of 3 for you);
   - a card name in the text shows the card.
-- Then the analysis in plain language: the set at a glance, color pairs, cards where players misjudge, archetypes, winning deck
+- Then the analysis in plain language: color pairs, cards where players misjudge, archetypes, winning deck
   shape, **Pool luck**, splash economics, opening-hand keep & mulligan rates, how the format changed, Best of 1 against Best of 3,
   and a note on the numbers.
 - **Pool luck** (Sealed, information only) scores each Sealed pool by its best 23 nonland cards in its best three colors (measured on
@@ -278,7 +291,9 @@ One page per set, or **All sets**.
   more the best 20% of pools win than the worst 20% for equally skilled players (with its 95% range). When enough 100+-game players
   are in the data, one extra line compares the best and weakest 20% of those players. Shown when the format has at least 2,000
   Sealed events; ready-made sets carry it when built with this version. It never changes card values, the Deck Builder, or Live pick.
-- A list of sections on the left jumps to one and follows the scrolling.
+- A list of sections on the left jumps to one (opening it) and follows the scrolling.
+- Each section folds: click its title. The tiles, the Summary and **For your pool** start open, the rest folded; what you open or
+  fold stays so until the app closes.
 
 ### How sure?
 
@@ -301,7 +316,7 @@ your best 23 playable cards in its colors. The Deck Builder's **See in Report** 
 
 ### Draft mode
 
-Flip the top-left **Sealed | Draft** switch to **Draft** to see the Draft sections:
+Pick **Draft** in the Report's **Sealed / Draft** dropdown to see the Draft sections:
 
 - **Draft: value** — cards drafted later or earlier than their value suggests, plus early-vs-late pick drift.
 - **Draft: colors** — how quickly drafters settle into two colors across picks 1–42.
@@ -324,9 +339,9 @@ All three are under the **More** button at the top right of the tab (Sealed mode
 ## 5. Format Discovery tab
 
 Six pages, switched at the top: **Meta map**, **Archetypes**, **Card relations** (with **Cards by color pair** and **Pair
-specialists** inside it), **Over time**, **Sealed vs Draft** and **Deck Search**. The first four have a **Draft / Sealed Bo1 / Sealed
-Bo3** switch: Draft means Premier Draft, and numbers of one format are never mixed with another's. How every number is made:
-[format_discovery/METHODS.md](format_discovery/METHODS.md).
+specialists** inside it), **Over time**, **Sealed vs Draft** and **Deck Search**. All pages except Deck Search's own filters follow
+the shared **set** and **Bo1 | Bo3** switches and the tab's **Sealed / Draft** dropdown, left of the pages (Draft means Premier Draft, and numbers of one format are
+never mixed with another's). How every number is made: [format_discovery/METHODS.md](format_discovery/METHODS.md).
 
 ### Meta map
 
@@ -367,7 +382,7 @@ Older pages:
 
 ### Cards by color pair
 
-A picture of each card, placed by how it did in one two-color pair. It follows the Sealed / Draft switch (Draft, or Sealed Bo1); the Format box changes it.
+A picture of each card, placed by how it did in one two-color pair. It follows the shared set, the **Sealed / Draft** dropdown and **Bo1 | Bo3**.
 
 - **Up and down:** better or worse than the pair's average card, in win-rate points. The players' skill, play or draw and mulligans are taken out first.
 - **Left and right:** better in this pair (right) or in the card's other pairs (left).
@@ -380,7 +395,7 @@ A picture of each card, placed by how it did in one two-color pair. It follows t
   underlined. **Clear** ends it.
 - **How specialized** says how much the card's effect differs between the pairs it fits, with the luck taken out.
 - **Deck shape** (Draft) lists what the winning decks of the pair have in common: how many creatures, removal spells, flyers and so on.
-- **Arena Direct / Qualifier Sealed** is a format of its own in the Format box when the set has those games.
+- **Arena Direct / Qualifier Sealed** appears as a checkbox beside the chart filters when the set has those games.
 - **Find decks with this card** opens Deck Search for that card, in decks with exactly this pair's colors.
 - A format with too few games shows a note: most cards sit near 0.
 - A set with pick data only gets its Draft numbers from decks rebuilt from the picks. Differences then come out about half as large;
@@ -388,11 +403,17 @@ A picture of each card, placed by how it did in one two-color pair. It follows t
 
 ### Deck Search
 
-Real 17Lands decks, searched by card.
+Real 17Lands decks, searched by card. One row on top: the card name, **Set** and **Sort**. When the tab opens (and when the set
+changes) it already shows the best decks of the set, with a grey line saying so.
 
-- **All / Sealed / Draft** buttons sit next to the event filters.
-- **Advanced search** filters by colors (exact or including), splash, land count, pilot rank and skill, trophy runs, excluded
-  cards, and cards left in the sideboard.
+- **Filters** opens the rest; its number counts the filters changed from their defaults, and **Reset filters** puts them all back.
+  - **Date**: all, or the last 2 months, month, 2 weeks or week.
+  - **Events**: two main boxes, **Sealed** and **Draft** (either or both). Under each, every event of the set with its number of
+    runs and its own box: Sealed, Traditional Sealed and the competitive ones (Arena Direct, Qualifier Play-In, Qualifier Weekend);
+    Premier, Traditional and the other drafts, then the competitive ones (Contender, Limited Championship Qualifier). Unticking
+    Sealed or Draft leaves all its events out; one of the two stays on.
+  - Colors (exact or including), splash, land count, pilot rank and skill, trophy runs, excluded cards, and cards left in the
+    sideboard.
 - Sorting by **Model score** uses the Deck Builder's score.
 - **Corpus insights** sums the matches by color pair; click a pair to filter to it.
 - **Show draft** (beside **Open in Deck Builder**) opens a window showing how that player drafted the selected deck, pick by pick:
@@ -434,7 +455,8 @@ On both pages, rest the mouse on a row to see the card with a small chart of its
 
 ## 6. Draft Assistant tab
 
-Choose the set and **Format** at the top; the three sub-tabs share that choice.
+It follows the set and **Bo1 | Bo3** chosen at the top right. The whole tab is **Live pick**; **Colors so far** opens beside it
+with its button.
 
 > Live pick is a guide, not a rule: it knows card values, typical mana and curve help, and your colors, not your own curve or synergies.
 
@@ -442,8 +464,10 @@ Choose the set and **Format** at the top; the three sub-tabs share that choice.
 
 **Reading the pack**
 
-- **Read Arena log** loads your current pack.
-- **Auto-watch Player.log** re-reads it whenever Arena writes. Both need Arena's Detailed Logs.
+- **Watch Arena** is ticked from the start: each new pack appears by itself whenever Arena writes its log. A line beside it says
+  whether the app is watching or cannot find Arena's log yet. Untick it to stop; the choice is remembered.
+- **Read Arena log** reads it once. Both need Arena's Detailed Logs.
+- Before a draft starts, the pack area says what will happen and where else to look (pasting a pack, or My Events for past drafts).
 - **Paste pack / test manually** ranks a pasted pack, with optional picks so far.
 
 **The pack in pictures**
@@ -503,7 +527,6 @@ for the **Value**, and does not use these win rates.
 | Order | How it ranks |
 |---|---|
 | **Score (recommended)** (default) | the **Score**: the value, plus the card's average mana and curve help, plus any land adjustment, less a penalty for cards that do not fit your colors |
-| **Color fit first, then value** | every card in your colors before every other card |
 | **Plain value (color fit tiebreak)** | your colors only break ties |
 | **Win rate when drawn** | the win rate over all decks, without your colors; cards with few games are pulled toward the average. Not tested |
 
@@ -529,18 +552,8 @@ pick recommendation. It needs Arena's log, and shows only when the pack matches 
 
 ### Colors so far
 
-Counts, colored pips, pip share, total and average value per color, and the list of your picks.
-
-### Pick list
-
-Every card of the set with:
-
-- its value and average pick (**ATA**);
-- taken-when-seen in picks 1–5, 6–9 and 10–14;
-- **Wheel %** (seen at a pack's first pick: share of packs with the card at pick 1 where it is still there at pick 9);
-- whether players draft it later or earlier than its value suggests.
-
----
+The **Colors so far** button opens it beside Live pick: counts, colored pips, pip share, total and average value per color, and the list
+of your picks. It is empty until you have picked cards.
 
 ## 7. My Events tab
 
@@ -549,11 +562,12 @@ Your own Sealed and Draft events, read from Arena's log and kept in a local jour
 > Arena keeps only its last few sessions of logs, so open this tab at least every few days. If the 17Lands client runs on your
 > computer, the app also reads the event records in that client's log, which goes back about a week.
 
-- **Columns:** date, event, format, record, model score and cards. Arena Direct events count as Sealed.
-- **Deck** shows the deck and the rest of the pool.
-- **Picks** shows a draft's pick-by-pick review: your pick, its value, the card Live pick's default order (**Score (recommended)**)
-  puts first, your card's rank in that order, and its color fit. A grey row is a pick that scored 2 points or more below the first card.
-- **Open in Deck Builder** loads the pool.
+- **Summary on top:** events count, matches/games won–lost, win rate in color (green above 50%, red below 50%, grey at 50% or when no results are recorded yet), and your best color pair (most wins among pairs with at least 3 events shown). The summary updates with the Sealed/Draft and set filters.
+- **Your stats** (button at the top) shows how you draft and build, for the events shown: a ring of the color pairs you played (each slice in its two colors) with their record and win rate, how often each color is in your decks and how often you splash (a spell of a third color and a basic land of it), and your results by event (record, win rate, trophies, average wins). Click an event in the list to go back to it. Bo1 / Bo3 at the top right is hidden on this tab: it lists all your events.
+- **Event list:** one compact line per event with its set symbol, event name, date, and colored result badge. Arena Direct events count as Sealed.
+- **Deck:** card pictures grouped by mana value (hover any card for a larger picture), with the plain text list one click away behind **Show as text**.
+- **Pick by pick** (draft events): opens the draft's pick-by-pick review in one click — your pick, its value, the card Live pick's default order (**Score (recommended)**) puts first, your card's rank in that order, and its color fit. A grey row is a pick that scored 2 points or more below the first card.
+- **Open in Deck Builder** sits at the top of the event details and loads the pool.
 
 **Missing results**
 

@@ -79,7 +79,6 @@ def test_header_follows_the_draft(api, tab):
     _read(tab.live_panel)
     assert tab.fmt() == "bo1" and tab.live_panel.last_result["fmt"] == "bo1"
     assert api.rates[-1] == ("TST", "bo1") and "Best of 1" in tab.live_panel.pack_header.text()
-    _wait_until(lambda: tab.pick_list_panel._loaded_key == ("TST", "bo1") and not tab.pick_list_panel.task.running)
 
     tab.refresh_sets([_status("TST")])                          # a refresh of the set list does not bring Best of 3 back
     assert tab.fmt() == "bo1"

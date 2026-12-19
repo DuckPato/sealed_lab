@@ -360,7 +360,7 @@ def test_live_pick_panel_gui_offscreen():
     panel.refresh_sets(fake_api.list_sets())
     panel.show()
 
-    # Honest framing note is visible and auto-watch is off by default (no spinning timers)
+    # Honest framing note is visible; the stand-alone panel does not watch by itself (the Draft Assistant does)
     assert "a guide, not a rule" in panel.disclaimer_label.text()
     assert "not tested in real games" in panel.disclaimer_detail.text()
     assert panel.auto_watch_cb.isChecked() is False
@@ -382,12 +382,10 @@ def test_live_pick_panel_gui_offscreen():
     bo3_vals = {t.card["name"]: t.card["value_pp"] for t in panel.grid.tiles}
     assert bo3_vals != bo1_vals
 
-    # 3) Toggle sort mode to color_fit
+    # 3) The Order box: Score, Plain value, Win rate ("Color fit first" left it in 1.0)
+    assert [panel.sort_combo.itemData(i) for i in range(panel.sort_combo.count())] == ["color_penalty", "value", "winrate"]
     panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("value"))
-    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("color_fit"))
-    _wait_until(qapp, lambda: panel.last_result["sort"] == "color_fit" and not panel.rank_task.running, what="color_fit sort")
-    fits = [c["fit_score"] for c in panel.last_result["cards"]]
-    assert fits == sorted(fits, reverse=True)
+    _wait_until(qapp, lambda: panel.last_result["sort"] == "value" and not panel.rank_task.running, what="value sort")
 
     # 4) Manual pack ranking
     panel.manual_section.set_expanded(True)
@@ -411,7 +409,7 @@ def test_live_pick_panel_gui_offscreen():
             "Sets", "Report", "Deck Builder", "Draft Assistant", "Format Discovery", "My Events"]
         win.open_live_pick()
         assert win.tabs.currentWidget() is win.draft_assistant_tab
-        assert win.draft_assistant_tab.tabs.currentWidget() is win.draft_assistant_tab.live_panel
+        assert win.draft_assistant_tab.live_page.isVisibleTo(win.draft_assistant_tab)
     finally:
         win.close()
         qapp.processEvents()

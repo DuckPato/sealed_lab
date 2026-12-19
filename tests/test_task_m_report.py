@@ -77,8 +77,8 @@ def test_item13_report_refresh_checks_cc_and_drp_with_refresh_false():
     try:
         captured = []
         tab.task.run = lambda job, label="": (captured.append(job), True)[1]  # type: ignore[method-assign]
-        tab.set_combo.addItem("AAA", "AAA")
-        tab.set_combo.setCurrentIndex(0)
+        tab._set_code = "AAA"
+        tab._bo = "bo3"
 
         tab.load(refresh=False)
         res1 = captured.pop()(lambda _f, _m="": None, threading.Event())

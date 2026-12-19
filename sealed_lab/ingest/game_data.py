@@ -169,6 +169,9 @@ def process_game_file(
         # a 17Lands Combined file mixes events: each row keeps its own (`event_type`), and rows of the other Sealed events are set
         # aside (config.combined_keeps)
         combined = bool(ev) and is_combined_file(path) and "event_type" in hset
+        # a file of a competitive Sealed event on its own (config.COMPETITIVE_SEALED_EVENTS): every row is set aside like those rows
+        # of a Combined file (fmt EXTRA_SEALED_FMT, in no model)
+        competitive = bool(ev) and not combined and ev in config.COMPETITIVE_SEALED_EVENTS
         aside: dict[str, int] = {}
         themed = config.themed_sealed(set_code, ev) if ev else None       # themed Sealed event whose games are left out (config.THEMED_SEALED)
         themed_games = 0
@@ -321,6 +324,9 @@ def process_game_file(
                 passes = [(valid & keep, False)]
                 if fmt in ("bo1", "bo3") and (valid & ~keep).any():
                     passes.append((valid & ~keep, True))
+            elif competitive:
+                aside[ev] = aside.get(ev, 0) + int(valid.sum())
+                passes = [(valid, True)]
             g_all, Dm_all, Om_all, Am_all, Sm_all, dk_all, gk_all = g, Dm, Om, Am, Sm, deck_key, gk
             for sel, extra in passes:
                 if sel.all():

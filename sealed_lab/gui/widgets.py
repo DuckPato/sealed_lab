@@ -439,13 +439,15 @@ QToolButton:pressed, QToolButton:checked {{ background-color: {t['btn_press']}; 
 QToolButton:focus {{ border-color: {t['accent']}; }}
 QWidget#modeSwitch QToolButton {{ background-color: {t['btn']}; border: 1px solid {t['border']}; padding: 0.3em 1.1em; font-weight: 600;
     color: {t['tab_idle']}; }}
-QWidget#modeSwitch QToolButton:hover {{ background-color: {t['btn_hover']}; border-color: {t['accent']}; }}
-QWidget#modeSwitch QToolButton[segment="left"] {{ border-top-right-radius: 0; border-bottom-right-radius: 0; border-top-left-radius: 0.4em; border-bottom-left-radius: 0.4em; }}
-QWidget#modeSwitch QToolButton[segment="right"] {{ border-top-left-radius: 0; border-bottom-left-radius: 0; border-top-right-radius: 0.4em; border-bottom-right-radius: 0.4em; border-left: 0; }}
-QWidget#modeSwitch QToolButton:checked {{ background-color: {t['accent']}; color: white; border-color: {t['accent_press']}; }}
+QWidget#boSwitch QToolButton {{ background-color: {t['btn']}; border: 1px solid {t['border']}; padding: 0.3em 0.8em; font-weight: 600;
+    color: {t['tab_idle']}; }}
+QWidget#modeSwitch QToolButton:hover, QWidget#boSwitch QToolButton:hover {{ background-color: {t['btn_hover']}; border-color: {t['accent']}; }}
+QWidget#modeSwitch QToolButton[segment="left"], QWidget#boSwitch QToolButton[segment="left"] {{ border-top-right-radius: 0; border-bottom-right-radius: 0; border-top-left-radius: 0.4em; border-bottom-left-radius: 0.4em; }}
+QWidget#modeSwitch QToolButton[segment="right"], QWidget#boSwitch QToolButton[segment="right"] {{ border-top-left-radius: 0; border-bottom-left-radius: 0; border-top-right-radius: 0.4em; border-bottom-right-radius: 0.4em; border-left: 0; }}
+QWidget#modeSwitch QToolButton:checked, QWidget#boSwitch QToolButton:checked {{ background-color: {t['accent']}; color: white; border-color: {t['accent_press']}; }}
 QLabel#modeBadge {{ background-color: {t['accent_tint']}; color: {t['accent_text']}; border: 1px solid {t['accent']}; border-radius: 0.6em;
     padding: 0.1em 0.7em; font-weight: 600; }}
-QToolButton#themeSwitch {{ border-color: transparent; padding: 0.15em 0.8em; margin-right: 6px; }}
+QToolButton#themeSwitch {{ border-color: transparent; padding: 0.15em 0.45em; margin-right: 6px; }}
 QToolButton#foldWeak:checked,QToolButton#foldWeak:pressed {{ background-color: transparent; }}        /* a text link that folds rows, not a pressed button */
 
 /* ---- tabs: the main ones large, the nested ones lighter; the selected one carries the accent */
@@ -455,7 +457,7 @@ QTabBar::tab:hover {{ background-color: {t['hover']}; }}
 QTabBar::tab:selected {{ color: {t['accent_text']}; border-bottom: 2px solid {t['accent']}; }}
 QTabWidget#mainTabs > QStackedWidget {{ border: 0; border-top: 1px solid {t['border_soft']}; }}
 QTabWidget#mainTabs::pane {{ top: -1px; }}
-QTabWidget#mainTabs > QTabBar::tab {{ padding: 0.65em 1.7em; font-size: 1.12em; border-bottom: 3px solid transparent; }}
+QTabWidget#mainTabs > QTabBar::tab {{ padding: 0.65em 1.2em; font-size: 1.12em; border-bottom: 3px solid transparent; }}
 QTabWidget#mainTabs > QTabBar::tab:selected {{ border-bottom: 3px solid {t['accent']}; }}
 
 /* ---- fields */
@@ -575,6 +577,9 @@ def _refresh_theme(app: QApplication) -> None:
         link = QColor("#7fb2ff") if dark else QColor(ACCENT)          # rich-text links (the 17Lands credit) readable in both looks
         pal.setColor(QPalette.ColorRole.Link, link)
         pal.setColor(QPalette.ColorRole.LinkVisited, link)
+        # Clear the style sheet first: from one full sheet straight to the other, Qt re-styles every widget far more slowly
+        # (measured with all tabs open, 4,243 widgets: 2.3 s, against 0.35 s to clear + 0.35 s to apply).  Nothing is drawn in between.
+        app.setStyleSheet("")
         app.setPalette(pal)
         app.setStyleSheet(app_qss(dark))
         retint(app.allWidgets(), before, _look_colors())
@@ -691,8 +696,26 @@ def retint(widgets, old: list[QColor], new: list[QColor]) -> int:
     return n
 
 
+def contrast_icon(color: QColor) -> QIcon:
+    """The light / dark symbol: a ring with its right half filled, in `color` (the menu text's)."""
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(color, 5.0))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(QPointF(32, 32), 24, 24)
+    half = QPainterPath()
+    half.moveTo(32, 8)
+    half.arcTo(QRectF(8, 8, 48, 48), 90, -180)
+    half.closeSubpath()
+    p.fillPath(half, QBrush(color))
+    p.end()
+    return QIcon(pm)
+
+
 def theme_icon(sun: bool, color: QColor) -> QIcon:
-    """A small sun or moon in `color`, for the day / night button."""
+    """A small sun or moon in `color` (kept for callers outside the window; the window's button uses `contrast_icon`)."""
     pm = QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
@@ -895,7 +918,7 @@ class ModeBadge(QLabel):
         super().__init__("", parent)
         self.setObjectName("modeBadge")
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.setToolTip("The window's Sealed | Draft switch (top left) decides what this tab shows")
+        self.setToolTip("Sealed or Draft: what this part of the tab shows")
         self.set_mode(mode)
 
     def set_mode(self, mode: str) -> None:
@@ -905,6 +928,31 @@ class ModeBadge(QLabel):
 
     def mode(self) -> str:
         return self._mode
+
+
+class ModeChoice(QComboBox):
+    """The Sealed / Draft dropdown of a tab that shows one or the other (Report, Deck Builder, Format Discovery).  The choice is
+    shared: picking Draft here shows Draft in the other tabs too, like the set and Bo1 / Bo3 at the top right."""
+    chosen = Signal(str)                                        # "sealed" | "draft", only when the user picks
+
+    def __init__(self, mode: str = "sealed", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("modeChoice")
+        self.addItem("Sealed", "sealed")
+        self.addItem("Draft", "draft")
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setToolTip("Sealed or Draft: what this tab shows. The Report, Deck Builder and Format Discovery follow the same choice.")
+        self.set_mode(mode)
+        self.activated.connect(lambda _i: self.chosen.emit(self.mode()))
+
+    def set_mode(self, mode: str) -> None:
+        self.blockSignals(True)
+        self.setCurrentIndex(1 if mode == "draft" else 0)
+        self.blockSignals(False)
+
+    def mode(self) -> str:
+        return str(self.currentData() or "sealed")
 
 
 class ElidedLabel(QLabel):
@@ -2797,18 +2845,15 @@ class ResultBadgeDelegate(FullTextTipDelegate):
             return
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         painter.save()
-        if option.state & QStyle.StateFlag.State_Selected:
-            painter.fillRect(option.rect, option.palette.highlight())
-        elif option.features & QStyleOptionViewItem.ViewItemFeature.Alternate:         # (striped only when the table is)
-            painter.fillRect(option.rect, option.palette.alternateBase())
-        bg, bd, fg = result_badge_colors(str(tone), option.palette)
-        selected = bool(option.state & QStyle.StateFlag.State_Selected)
-        if selected:
-            fg = option.palette.highlightedText().color()
-            bg = QColor(fg)
-            bg.setAlpha(45)
-            bd = QColor(fg)
-            bd.setAlpha(180)
+        # the cell's background (selection and stripes) drawn by the view's own style, as for the row's other cells: the table's style
+        # sheet may give the selection a color other than the palette's highlight
+        bg_opt = QStyleOptionViewItem(option)
+        self.initStyleOption(bg_opt, index)
+        bg_opt.text = ""
+        bg_opt.icon = QIcon()
+        w = bg_opt.widget
+        (w.style() if w is not None else QApplication.style()).drawControl(QStyle.ControlElement.CE_ItemViewItem, bg_opt, painter, w)
+        bg, bd, fg = result_badge_colors(str(tone), option.palette)          # the pill keeps its result colors when the row is selected
         f = QFont(option.font)
         f.setBold(True)
         painter.setFont(f)
@@ -3126,3 +3171,27 @@ def bulk_fill(*attrs: str):
                     tbl.setUpdatesEnabled(upd)
         return wrapper
     return deco
+
+
+class BoButtonProxy:
+    """Thin non-widget compatibility wrapper for scripts or callers that still invoke `.fmt_bo1.click()` / `.fmt_bo3.click()`
+    after the duplicate per-tab Bo radio buttons were replaced by the shared top-right switch."""
+
+    def __init__(self, on_click, is_checked, is_enabled=None, get_tip=None):
+        self._on_click = on_click
+        self._is_checked = is_checked
+        self._is_enabled = is_enabled or (lambda: True)
+        self._get_tip = get_tip or (lambda: "")
+
+    def click(self) -> None:
+        if self._is_enabled():
+            self._on_click()
+
+    def isChecked(self) -> bool:
+        return bool(self._is_checked())
+
+    def isEnabled(self) -> bool:
+        return bool(self._is_enabled())
+
+    def toolTip(self) -> str:
+        return str(self._get_tip() or "")

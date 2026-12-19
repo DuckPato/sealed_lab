@@ -6,6 +6,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtGui import QBrush, QColor, QPalette  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem  # noqa: E402
 
 from sealed_lab.gui import fake_api, widgets as W  # noqa: E402
@@ -81,15 +82,18 @@ def test_window_switch_changes_and_remembers_the_look(app):
 
     win = MainWindow(fake_api, auto_refresh=False)
     try:
-        assert win.theme_btn.text() == "Night" and win.theme_actions["light"].isChecked()
-        w = win.theme_btn.minimumWidth()
-        win.theme_btn.click()
-        assert W.is_dark() and W.saved_theme() == "dark" and win.theme_btn.text() == "Day" and win.theme_actions["dark"].isChecked()
-        assert win.theme_btn.minimumWidth() == w
+        b = win.theme_btn
+        assert b.text() == "" and b.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly and not b.icon().isNull()
+        assert "dark" in b.toolTip() and win.theme_actions["light"].isChecked()
+        w = b.sizeHint().width()
+        b.click()
+        assert W.is_dark() and W.saved_theme() == "dark" and "light" in b.toolTip().split(".")[0] and win.theme_actions["dark"].isChecked()
+        assert b.sizeHint().width() == w                                            # nothing moves when the look changes
         win.theme_actions["auto"].trigger()
         assert W.saved_theme() == "auto" and W.theme_mode() == "auto"
         win.theme_actions["light"].trigger()
-        assert not W.is_dark() and win.theme_btn.text() == "Night"
+        assert not W.is_dark() and "dark" in b.toolTip().split(".")[0]
+        assert "QLabel#modeBadge" in QApplication.instance().styleSheet()           # the sheet is back after the quick clear
     finally:
         win.close()
         win.deleteLater()

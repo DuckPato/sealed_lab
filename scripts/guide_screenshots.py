@@ -278,7 +278,6 @@ def main() -> None:
     da = win.draft_assistant_tab
     until(app, lambda: da.set_combo.count() >= 1, 30, "draft assistant sets")
     lp = da.live_panel
-    da.tabs.setCurrentWidget(lp)
     # Pick 4 invented TST cards already drafted (3 White + 1 Blue) so color fit is active, and paste an 8-card pack
     nonlands = [d["name"] for d in fake_api._CARDS.values() if not d["is_land"]]
     w_cards = [d["name"] for d in fake_api._CARDS.values() if not d["is_land"] and d["colors"] == "W"]
@@ -308,15 +307,10 @@ def main() -> None:
     fake_api._live_wheel = False
 
     # Colors so far (populated from the picks ranked in Live pick)
-    da.tabs.setCurrentWidget(da.colors_panel)
+    da.show_colors()
     pump(app, 0.6)
     shot("16_draft_colors_so_far")
 
-    # Pick list of the set
-    da.tabs.setCurrentWidget(da.pick_list_panel)
-    until(app, lambda: da.pick_list_panel.current is not None and not da.pick_list_panel.task.running, 30, "pick list loaded")
-    pump(app, 0.6)
-    shot("17_draft_pick_list")
 
     # 12. My Events (the example journal: invented events, with the pick-by-pick review open)
     win.tabs.setCurrentWidget(win.my_events_tab)

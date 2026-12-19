@@ -489,7 +489,7 @@ def test_gui_report_tab_embeds_draft_rank_panel_and_preserves_nav(qapp, tmp_path
 
         wait_loaded("TST", "bo3")
         shorts = [tab.nav.item(i).text() for i in range(tab.nav.count())]
-        assert shorts[:4] == ["Summary", "Set at a glance", "Color pairs", "Cards"]
+        assert shorts[:4] == ["Set at a glance", "Summary", "Color pairs", "Cards"]
         tab.set_mode("draft")                       # (Limited Lab: the Drafting sections show in Draft mode; Sealed nav checked above)
         assert "draft_ranks" in tab._secs
 
@@ -501,10 +501,8 @@ def test_gui_report_tab_embeds_draft_rank_panel_and_preserves_nav(qapp, tmp_path
 
         # Unavailable sets (ECL, NOPK): plain message, no empty tables
         for sc in ("ECL", "NOPK"):
-            ix = tab.set_combo.findData(sc)
-            assert ix >= 0
-            tab.set_combo.setCurrentIndex(ix)
-            tab._apply_set()
+            assert sc in tab.statuses
+            tab.select_set(sc)
             wait_loaded(sc, "bo3")
             dsec = tab._secs["draft_ranks"]
             joined = " ".join(w.text() for w in dsec.findChildren(QLabel))
