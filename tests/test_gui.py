@@ -1194,10 +1194,10 @@ def test_builder_toolbar_is_one_row_and_the_headers_are_not_cut(win):
     build(win)
     b = pt.builders[0]
     QApplication.processEvents()
-    ys = {w.y() for w in (b.group_combo, b.sort_combo, b.split_cb, b.values_cb, b.badge_combo, b.size_slider,
+    ys = {w.y() for w in (b.values_cb, b.badge_combo, b.size_slider,
                           b.undo_btn, b.reset_btn, b.rebuild_btn, b.copy_btn)
           if w.window() is win}
-    tops = {b.mapFromGlobal(w.mapToGlobal(w.rect().topLeft())).y() for w in (b.group_combo, b.sort_combo, b.badge_combo, b.undo_btn, b.copy_btn)}
+    tops = {b.mapFromGlobal(w.mapToGlobal(w.rect().topLeft())).y() for w in (b.values_cb, b.badge_combo, b.undo_btn, b.copy_btn)}
     bar = b.toolbar
     items = [bar.itemAt(i) for i in range(bar.count()) if not bar.itemAt(i).isEmpty()]
     need = sum(it.sizeHint().width() for it in items) + bar._spacing * (len(items) - 1)
@@ -1534,11 +1534,10 @@ def test_deck_builder_shows_deck_and_rest_of_pool(win):
     assert sorted(b.side_pile.ids) == sorted(c for c, n in side.items() for _ in range(n))
     # grouping: every card lands in exactly one column, rows split creatures / the rest
     for mode in ("cmc", "color", "type", "rarity"):
-        b.group_combo.setCurrentIndex(b.group_combo.findData(mode))
+        b.deck_ctrl.choose(group=mode)
         cols = b.deck_pile.columns()
         assert sum(len(ids) for _, row in cols for _, ids in row) == 40
-    b.group_combo.setCurrentIndex(b.group_combo.findData("cmc"))
-    b.split_cb.setChecked(True)
+    b.deck_ctrl.choose(group="cmc", split=True)
     assert [r for r, _ in b.deck_pile.columns()] == ["Creatures", "Non-creatures"]
     assert card_group({"is_land": True}, "cmc")[1] == "Lands"
     assert card_group({"mana_value": 9}, "cmc")[1] == "7+"
@@ -1628,6 +1627,123 @@ def test_deck_builder_drop_between_piles(win):
     b.side_pile.dropEvent(QDropEvent(QPointF(20, 20), Qt.DropAction.MoveAction, md2, Qt.MouseButton.LeftButton,
                                      Qt.KeyboardModifier.NoModifier))
     assert sum(b.deck.values()) == 39      # same-zone drops are ignored
+
+
+def _drop_card(pile, payload: str, pos, source=None):
+    """Drop `payload` on `pile` at `pos`; `source` stands in for QDropEvent.source() (the pile itself for a move inside it)."""
+    from unittest import mock
+
+    from PySide6.QtCore import QMimeData, QPointF, Qt
+    from PySide6.QtGui import QDropEvent
+
+    from sealed_lab.gui.deckbuilder import MIME
+
+    md = QMimeData()
+    md.setData(MIME, payload.encode())
+    ev = QDropEvent(QPointF(*pos), Qt.DropAction.MoveAction, md, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    with mock.patch.object(QDropEvent, "source", lambda _self: source):
+        pile.dropEvent(ev)
+
+
+def test_deck_builder_each_pile_sorts_on_its_own(win):
+    build(win)
+    b = win.pool_tab.builders[0]
+    b.deck_ctrl.choose(group="cmc")
+    b.side_ctrl.choose(group="color", split=False)
+    assert b.side_ctrl.text() == "Sort: Color" and b.deck_ctrl.text() == "Sort: Mana value"
+    assert b.deck_pile.opts["group"] == "cmc" and b.side_pile.opts["group"] == "color"
+    deck_heads = [lab for _, row in b.deck_pile.columns() for lab, _ in row]
+    side_rows = b.side_pile.columns()
+    assert [r for r, _ in side_rows] == [None]                               # the sideboard: one row, by color
+    assert set(lab for lab, _ in side_rows[0][1]) <= {"White", "Blue", "Black", "Red", "Green", "Multicolor", "Colorless", "Lands"}
+    assert any(lab.isdigit() for lab in deck_heads)                         # the deck: by mana value
+    from sealed_lab.gui.widgets import new_settings
+    assert new_settings().value("builder/side_group") == "color"
+
+
+def test_deck_builder_cards_move_by_hand_until_sort(win):
+    build(win)
+    b = win.pool_tab.builders[0]
+    pile = b.deck_pile
+    b.deck_ctrl.choose(group="cmc", split=False)
+    assert not pile.is_arranged()
+    before = pile.columns()
+    assert len(before[0][1]) >= 3
+    # the first card of the first column goes to the bottom of the third column
+    cid = before[0][1][0][1][0]
+    _r, _c, x3, cy3, n3 = next(g for g in pile._cols_geom if g[1] == 2)
+    w, h, peek = pile._geometry()
+    _drop_card(pile, f"deck:{cid}:0:0:0", (x3 + w / 2, cy3 + n3 * peek + h), source=pile)
+    after = pile.columns()
+    assert pile.is_arranged()
+    third = before[0][1][2][1]
+    target = next(ids for _, ids in after[0][1] if ids[:-1] == third)
+    assert target[-1] == cid
+    assert sum(b.deck.values()) == 40 and sorted(pile.ids) == sorted(c for _, r in after for _, col in r for c in col)
+    mixed = next(lab for lab, ids in after[0][1] if ids is not None and ids == target)
+    assert mixed == "" and f"{len(target)} cards" in [t for _, t in pile._headers]     # a mixed column: just its count
+    # a new column at the right
+    cid2 = after[0][1][0][1][0]
+    last = [g for g in pile._cols_geom if g[0] == 0][-1]
+    _drop_card(pile, f"deck:{cid2}:0:0:0", (last[2] + w + GAP_PX + 5, last[3] + 5), source=pile)
+    assert pile.columns()[0][1][-1][1] == [cid2]
+    # the sorting choices no longer move the cards; editing the deck keeps the user's columns
+    arranged = [list(ids) for _, ids in pile.columns()[0][1]]
+    out = next(c for c in b.deck if not b._is_basic(c) and c not in (cid, cid2))
+    b.move(out, "deck")
+    for col in reversed(arranged):                        # the last copy leaves
+        if out in col:
+            del col[len(col) - 1 - col[::-1].index(out)]
+            break
+    assert [list(ids) for _, ids in pile.columns()[0][1]] == [c for c in arranged if c]
+    b.move(out, "side")                                   # back in: it joins the column of its mana value, not a new one
+    assert pile.is_arranged() and sum(len(c) for _, r in pile.columns() for _, c in r) == 40
+    # Sort puts everything back
+    b.deck_ctrl.click()
+    assert not pile.is_arranged()
+    _r, _c, x0, cy0, _n = pile._cols_geom[1]
+    _drop_card(pile, f"deck:{pile.columns()[0][1][0][1][0]}:0:0:0", (x0 + 5, cy0 + 1), source=pile)
+    assert pile.is_arranged()
+    b.deck_ctrl.choose(group="color")                    # a new grouping sorts the pile too
+    assert not pile.is_arranged() and pile.opts["group"] == "color"
+    assert pile.columns() == pile._sorted_columns()
+
+
+def test_deck_builder_drop_from_the_other_pile_lands_where_dropped(win):
+    build(win)
+    b = win.pool_tab.builders[0]
+    b.deck_ctrl.choose(split=False)
+    deck = b.deck_pile
+    cid = next(c for c in b.side() if not b._is_basic(c))
+    _r, _c, x, cy, n = deck._cols_geom[0]
+    _drop_card(deck, f"side:{cid}:0:0:0", (x + 5, cy + 1))                       # on top of the first column
+    assert b.deck.get(cid, 0) >= 1 and deck.columns()[0][1][0][1][0] == cid and deck.is_arranged()
+    # dragged back to the sideboard: the copy leaves the deck and the deck keeps its arrangement
+    side = b.side_pile
+    _drop_card(side, f"deck:{cid}:0:0:0", (10, 10))
+    assert cid not in deck.ids and deck.is_arranged()
+    # a new deck (another build) starts sorted again
+    pt = win.pool_tab
+    b.load(b.set_code, b.fmt, pt.result.decks[0], b.pool, b.info)
+    assert not deck.is_arranged()
+
+
+def test_deck_builder_drop_mark_on_column_edges(win):
+    """A drag over the exact edge between two columns (or past the last one) once raised StopIteration."""
+    from PySide6.QtCore import QPointF
+
+    build(win)
+    b = win.pool_tab.builders[0]
+    for pile in (b.deck_pile, b.side_pile):
+        w, _h, _peek = pile._geometry()
+        for _r, _c, x, cy, _n in pile._cols_geom:
+            for edge in (x - GAP_PX / 2, x, x + w, x + w + GAP_PX / 2, x + w + GAP_PX):
+                for y in (0.0, cy, cy + 1, pile.height() + 50.0):
+                    r, c, i = pile.drop_target(QPointF(edge, y))
+                    assert r >= 0 and c >= 0 and i >= 0
+
+
+GAP_PX = 10
 
 
 # --------------------------------------------------------------------------- explanation, swaps, locks, compare, Arena import

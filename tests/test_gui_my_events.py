@@ -26,7 +26,6 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from sealed_lab.gui import clipcheck, fake_api, workers  # noqa: E402
-from sealed_lab.gui.card_grid import CardTile  # noqa: E402
 from sealed_lab.gui.my_events_tab import (  # noqa: E402
     EMPTY_DETAILED_OFF,
     EMPTY_NO_EVENTS,
@@ -110,17 +109,21 @@ def test_filter(tab):
 
 def test_details_card_pictures_text_toggle_and_view_switch(tab):
     tab.table.selectRow(0)                                    # unfinished Premier Draft
-    # Card pictures shown by default (using CardTile grouped by mana value)
+    # Card pictures shown by default, in the Deck Builder's columns (by mana value, creatures on top); view only
+    from sealed_lab.gui.deckbuilder import ReadOnlyPile
+
     assert not tab.show_text_btn.isChecked()
     assert tab.deck_mode_stack.currentWidget() is tab.deck_cards_view
     assert tab.rest_mode_stack.currentWidget() is tab.rest_cards_view
-    assert len(tab.deck_cards_view.tiles) == 25
-    assert all(isinstance(t, CardTile) for t in tab.deck_cards_view.tiles)
-    group_names = [g for g, _tiles in tab.deck_cards_view.groups]
-    assert "Lands" in group_names and any("mana" in g for g in group_names)
-    # Multi-copy cards show a copy badge (e.g. "9×" on Plains)
-    plains = next(t for t in tab.deck_cards_view.tiles if t.card["name"] == "Plains")
-    assert plains.badge == "9\u00d7"
+    view = tab.deck_cards_view
+    assert isinstance(view.pile, ReadOnlyPile) and not view.pile.acceptDrops() and not view.pile.free
+    assert view.pile.opts["group"] == "cmc" and view.pile.opts["split"]
+    # the basic lands are one line above the columns (as the Deck Builder's land strip), every other card is in the pile
+    assert "9 Plains" in view.basics_label.text() and "8 Island" in view.basics_label.text()
+    assert len(view.pile.ids) == 40 - 9 - 8
+    heads = [lab for _row, cols in view.pile.columns() for lab, _ids in cols]
+    assert heads and all(lab for lab in heads)                   # sorted columns, each with its mana value
+    assert view.pile.columns() == view.pile._sorted_columns()
     # Text list is still available behind "Show as text"
     tab.show_text_btn.click()
     assert tab.show_text_btn.isChecked()

@@ -174,3 +174,12 @@ def test_featurize_speed():
             break
     ts = [min(meds)]
     assert np.median(ts) < 0.010, f"median {np.median(ts) * 1000:.1f} ms"
+
+
+@pytest.mark.parametrize("n", [8, 10, 12, 15, 16])
+def test_small_decks_run_out_of_library_without_error(n):
+    """A deck of 8-15 cards (cards dragged out in the Deck Builder) once raised IndexError: the draws ran past the library."""
+    cards = make_cards([PLAINS, W2])
+    lands = n // 2
+    out = manasim.simulate({0: lands, 1: n - lands}, cards, 500)
+    assert all(np.isfinite(v) for v in out.values() if isinstance(v, float))

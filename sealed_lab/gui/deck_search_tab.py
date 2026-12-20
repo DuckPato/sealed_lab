@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import EXTRA_SEALED_FMT
-from .deckbuilder import ImageStore, PileView
+from .deckbuilder import ImageStore, PileView, ReadOnlyPile
 from .widgets import resizable_columns
 from .widgets import (
     BusyStrip,
@@ -169,24 +169,6 @@ def _hdivider() -> QFrame:
 def _pill_style(compact: bool = False) -> str:
     pad = "0.18em 0.65em" if compact else "0.24em 0.75em"
     return f"QPushButton {{ padding: {pad}; border-radius: 0.75em; }}"
-
-
-class ReadOnlyPile(PileView):
-    """A PileView that only shows cards (and reports the hovered one): no drag, drop, double-click or context menu."""
-
-    def __init__(self, zone: str, store: ImageStore, parent: QWidget | None = None):
-        super().__init__(zone, store, parent)
-        self.accepts = set()
-        self.setAcceptDrops(False)
-
-    def mousePressEvent(self, event) -> None:
-        event.ignore()
-
-    def mouseDoubleClickEvent(self, event) -> None:
-        event.ignore()
-
-    def contextMenuEvent(self, event) -> None:
-        event.ignore()
 
 
 class CheckDropdown(QComboBox):

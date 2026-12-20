@@ -447,6 +447,8 @@ QWidget#modeSwitch QToolButton[segment="right"], QWidget#boSwitch QToolButton[se
 QWidget#modeSwitch QToolButton:checked, QWidget#boSwitch QToolButton:checked {{ background-color: {t['accent']}; color: white; border-color: {t['accent_press']}; }}
 QLabel#modeBadge {{ background-color: {t['accent_tint']}; color: {t['accent_text']}; border: 1px solid {t['accent']}; border-radius: 0.6em;
     padding: 0.1em 0.7em; font-weight: 600; }}
+QToolButton#pileSort {{ padding: 0.15em 1.9em 0.15em 0.55em; }}        /* the Deck Builder's Sort buttons: room for the menu arrow */
+QToolButton#pileSort::menu-button {{ width: 1.4em; border-left: 1px solid {t['border_soft']}; }}
 QToolButton#themeSwitch {{ border-color: transparent; padding: 0.15em 0.45em; margin-right: 6px; }}
 QToolButton#foldWeak:checked,QToolButton#foldWeak:pressed {{ background-color: transparent; }}        /* a text link that folds rows, not a pressed button */
 

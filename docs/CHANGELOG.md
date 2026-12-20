@@ -3,6 +3,18 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 1.0.1 (2026-12-20)
+
+- **Deck Builder, sorting per pile:** the deck and the sideboard each have their own **Group by**, **Then by** and **Split
+  creatures** (remembered per pile), next to the pile they sort: for example the deck by mana value and the sideboard by color.
+- **Deck Builder, cards stay where you put them:** drag a card to any column of its pile, or to the right for a new column; a
+  card dragged from the other pile lands where it is dropped. The pile keeps your order until you press its new **Sort** button
+  (or change how it is grouped). A column that mixes groups shows only its card count.
+- **Deck Builder fixes:** dragging a card over the exact edge between two columns no longer shows an error; a deck of 8 to
+  15 cards (while you move cards out) gets a score again instead of an error in the log.
+- **My Events:** the deck and the rest of the pool are shown in the Deck Builder's columns (by mana value, creatures on
+  top, the basic lands as one line above), view only, instead of rows of pictures.
+
 ## 1.0.0 (2026-12-19)
 
 Limited Lab 1.0: every tab tidied so each one does its own job, and a few things added. Card values, the builder and the pick

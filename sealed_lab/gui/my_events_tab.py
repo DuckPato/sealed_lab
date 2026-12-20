@@ -30,8 +30,7 @@ from PySide6.QtWidgets import (
 from sealed_lab import deck_help
 from sealed_lab.types import SetBusy
 
-from .card_grid import CardTile
-from .deckbuilder import ImageStore
+from .deckbuilder import ImageStore, ReadOnlyPile, unknown_info
 from .pick_review_table import (
     MISS_PP,
     PICK_COLUMNS,
@@ -54,7 +53,7 @@ from .widgets import (
     ColorPips,
     ElidedLabel,
     FloatingCardPreview,
-    FlowLayout,
+    new_settings,
     ResultBadge,
     ResultBadgeDelegate,
     SetCombo,
@@ -94,7 +93,6 @@ MODEL_TIP = "The set model's score of this deck (0-100: 50 is an average real bu
 _WUBRG = "WUBRG"
 _BASIC_COLOR = {"plains": "W", "island": "U", "swamp": "B", "mountain": "R", "forest": "G"}
 BEST_PAIR_MIN_EVENTS = 3
-CARD_TILE_W = 86
 LIST_MIN_W = 290                    # px: narrowest compact event list
 DETAILS_MIN_W = 420                 # px: narrowest selected-event details pane
 DECK_MIN_H = 140                    # px: narrowest Deck section
@@ -455,187 +453,85 @@ class _SummaryTile(QFrame):
         super().changeEvent(event)
 
 
-class _EventCardTile(CardTile):
-    """Card picture tile reusing `CardTile` + `ImageStore` with hover `FloatingCardPreview`."""
+class _EventPileView(QScrollArea):
+    """A deck (or the rest of the pool) as the Deck Builder shows it: stacked card pictures in columns by mana value, creatures
+    on top, other spells below; the basic lands as one line above.  View only: no dragging, the hovered card shows beside the
+    pointer.  The card size follows the Deck Builder's size slider."""
 
-    def __init__(
-        self,
-        store: ImageStore,
-        set_code: str,
-        card: dict[str, Any],
-        width: int,
-        *,
-        badge: str = "",
-        preview: FloatingCardPreview | None = None,
-        preview_caption: str = "",
-        tooltip: str = "",
-        parent: QWidget | None = None,
-    ):
-        self._preview = preview
-        self._preview_caption = preview_caption
-        super().__init__(store, set_code, card, width, lines=[], badge=badge, tooltip=tooltip, parent=parent)
-        if card.get("name"):
-            store.pixmap(set_code, str(card["name"]), width)
-        ref = weakref.ref(self)
-
-        def _on_ready(nm: str) -> None:
-            obj = ref()
-            if obj is not None and nm == str(obj.card.get("name") or ""):
-                try:
-                    obj.update()
-                except RuntimeError:
-                    pass
-
-        self._ready_cb = _on_ready
-        store.ready.connect(_on_ready)
-
-    def enterEvent(self, event) -> None:
-        self.active = True
-        self.update()
-        if self._preview is not None and self.set_code:
-            name = str(self.card.get("name") or "")
-            if name:
-                self._preview.show_card(self.set_code, name, self._preview_caption, QCursor.pos())
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self.active = False
-        self.update()
-        if self._preview is not None:
-            self._preview.hide()
-        super().leaveEvent(event)
-
-    def hideEvent(self, event) -> None:
-        if self._preview is not None:
-            self._preview.hide()
-        super().hideEvent(event)
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self._preview is not None:
-            self._preview.hide()
-        super().mousePressEvent(event)
-
-
-class _ManaGroupCardsView(QScrollArea):
-    """Scrollable card picture view grouped by mana value using `CardTile` + `ImageStore`."""
-
-    def __init__(self, store: ImageStore, preview: FloatingCardPreview, card_w: int = CARD_TILE_W,
-                 parent: QWidget | None = None):
+    def __init__(self, store: ImageStore, preview: FloatingCardPreview, parent: QWidget | None = None):
         super().__init__(parent)
-        self.store = store
         self._preview = preview
-        self.card_w = int(card_w)
-        self.tiles: list[_EventCardTile] = []
-        self.groups: list[tuple[str, list[_EventCardTile]]] = []
-        self._sections: list[QWidget] = []
-        self._flows: list[tuple[QWidget, FlowLayout]] = []
-
+        self.set_code = ""
+        self.zone_label = "deck"
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setStyleSheet("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }")
-
-        self._host = QWidget()
-        self._vlay = QVBoxLayout(self._host)
-        self._vlay.setContentsMargins(2, 2, 2, 2)
-        self._vlay.setSpacing(8)
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(4)
+        self.basics_label = muted(QLabel(""))
+        self.basics_label.setWordWrap(True)
+        self.basics_label.hide()
         self._empty = muted(QLabel(""))
         self._empty.setWordWrap(True)
         self._empty.hide()
-        self._vlay.addWidget(self._empty)
-        self._vlay.addStretch(1)
-        self.setWidget(self._host)
+        self.pile = ReadOnlyPile("deck", store, host)
+        self.pile.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
+        self.pile.hovered.connect(self._on_hover)
+        lay.addWidget(self.basics_label)
+        lay.addWidget(self._empty)
+        lay.addWidget(self.pile, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addStretch(1)
+        self.setWidget(host)
 
-    def set_cards(
-        self,
-        set_code: str,
-        cards: list[dict],
-        card_info: dict[int, dict] | None = None,
-        *,
-        zone_label: str = "deck",
-        empty_text: str = "",
-    ) -> None:
+    def set_cards(self, set_code: str, cards: list[dict], card_info: dict[int, dict] | None = None, *,
+                  zone_label: str = "deck", empty_text: str = "") -> None:
         self._preview.hide()
-        for w in self._sections:
-            self._vlay.removeWidget(w)
-            w.hide()
-            w.setParent(None)
-            w.deleteLater()
-        self._sections.clear()
-        self._flows.clear()
-        self.tiles.clear()
-        self.groups.clear()
-
-        grouped = group_event_cards(cards, card_info)
-        if not grouped:
-            self._empty.setText(empty_text)
-            self._empty.setVisible(bool(empty_text))
-            self.verticalScrollBar().setValue(0)
-            return
-
-        self._empty.hide()
-        sc = str(set_code or "").upper()
-        self.store.prefetch(sc, [c["name"] for _g, items in grouped for c in items])
-
-        insert_at = self._vlay.count() - 1      # keep the bottom stretch last
-        hdr_font = sized_font(self.font(), -0.5, bold=True)
-        for group_label, items in grouped:
-            sec = QWidget(self._host)
-            slay = QVBoxLayout(sec)
-            slay.setContentsMargins(0, 0, 0, 0)
-            slay.setSpacing(4)
-            total_n = sum(int(c["n"]) for c in items)
-            hdr = muted(QLabel(f"{group_label} ({total_n})"))
-            hdr.setFont(hdr_font)
-            slay.addWidget(hdr)
-            row_w = QWidget(sec)
-            flow = FlowLayout(row_w, spacing=6)
-            group_tiles: list[_EventCardTile] = []
-            for c in items:
-                n = int(c["n"])
-                badge = f"{n}×" if n > 1 else ""
-                cap = f"{n}× in {zone_label}" + (f" · {group_label}" if group_label not in ("Spells", "Other spells") else "")
-                tip = f"{n}× {c['name']}"
-                tile = _EventCardTile(
-                    self.store,
-                    sc,
-                    c,
-                    self.card_w,
-                    badge=badge,
-                    preview=self._preview,
-                    preview_caption=cap,
-                    tooltip=tip,
-                    parent=row_w,
-                )
-                flow.addWidget(tile)
-                tile.show()
-                group_tiles.append(tile)
-                self.tiles.append(tile)
-            slay.addWidget(row_w)
-            self._vlay.insertWidget(insert_at, sec)
-            insert_at += 1
-            sec.show()
-            self._sections.append(sec)
-            self._flows.append((row_w, flow))
-            self.groups.append((group_label, group_tiles))
+        self.set_code, self.zone_label = str(set_code or "").upper(), zone_label
+        by_name = {str(d.get("name") or "").casefold(): (int(cid), d) for cid, d in (card_info or {}).items() if d.get("name")}
+        ids: list[int] = []
+        info: dict[int, dict] = {}
+        basics: list[str] = []
+        for i, c in enumerate(cards or []):
+            name = str(c.get("name") or "").strip()
+            n = int(c.get("n") or 1)
+            if not name:
+                continue
+            cid, d = by_name.get(name.casefold(), (-1000 - i, None))     # -1 means no card under the pointer
+            d = dict(d) if d is not None else unknown_info(name)
+            if d.get("is_basic") or (name in BASIC_NAMES):
+                basics.append(f"{n} {name}")
+                continue
+            info[cid] = d
+            ids += [cid] * n
+        self.basics_label.setText("Basic lands: " + ", ".join(basics) if basics else "")
+        self.basics_label.setVisible(bool(basics))
+        self._empty.setText(empty_text if not cards else "")
+        self._empty.setVisible(bool(empty_text) and not cards)
+        if self.set_code and info:
+            self.pile.store.prefetch(self.set_code, [d["name"] for d in info.values()])
+        w = int(new_settings().value("builder/card_w", 130) or 130)
+        self.pile.set_content(self.set_code, ids, info, {}, dict(
+            group="cmc", split=True, card_w=max(80, min(240, w)), show_values=False, sort="mv", badge="avg"))
+        self.pile.setVisible(bool(ids))
         self.verticalScrollBar().setValue(0)
-        self._relayout()
+        self.horizontalScrollBar().setValue(0)
 
-    def _relayout(self) -> None:
-        vw = max(self.viewport().width() - 8, self.card_w + 12)
-        for row_w, flow in self._flows:
-            flow.invalidate()
-            h = flow.heightForWidth(vw)
-            if h > 0:
-                row_w.setMinimumHeight(h)
+    def _on_hover(self, cid: int) -> None:
+        name = str((self.pile.info.get(cid) or {}).get("name", ""))
+        if not name:
+            self._preview.hide()
+            return
+        n = self.pile.ids.count(cid)
+        self._preview.show_card(self.set_code, name, f"{n}\u00d7 in {self.zone_label}", QCursor.pos())
 
     def _on_theme_changed(self) -> None:
-        for t in self.tiles:
-            t.update()
+        self.pile.update()
 
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        QTimer.singleShot(0, self, self._relayout)
+    def hideEvent(self, event) -> None:
+        self._preview.hide()
+        super().hideEvent(event)
 
 
 # ------------------------------------------------------------------ tab
@@ -802,7 +698,7 @@ class MyEventsTab(QWidget):
         # Deck & Rest panes: each supports Card pictures (default) or Plain text ("Show as text")
         self.deck_title = QLabel("Deck")
         self.deck_title.setFont(sized_font(self.font(), 0, bold=True))
-        self.deck_cards_view = _ManaGroupCardsView(self._image_store, self._preview)
+        self.deck_cards_view = _EventPileView(self._image_store, self._preview)
         self.deck_list = QListWidget()
         self.deck_mode_stack = QStackedWidget()
         self.deck_mode_stack.addWidget(self.deck_cards_view)
@@ -818,7 +714,7 @@ class MyEventsTab(QWidget):
 
         self.rest_title = QLabel("Rest of the pool")
         self.rest_title.setFont(sized_font(self.font(), 0, bold=True))
-        self.rest_cards_view = _ManaGroupCardsView(self._image_store, self._preview)
+        self.rest_cards_view = _EventPileView(self._image_store, self._preview)
         self.rest_list = QListWidget()
         self.rest_mode_stack = QStackedWidget()
         self.rest_mode_stack.addWidget(self.rest_cards_view)

@@ -362,9 +362,9 @@ def simulate_v1(deck: dict[int, int], cards, n_trials: int = DEFAULT_TRIALS, ext
     for t in range(1, N_TURNS + 1):
         # draw
         j = t - 2 + ondraw_i
-        m = j >= 0
+        m = (j >= 0) & (j < lib.shape[1])                  # a deck under 16 cards runs out of library: no draw
         if m.any():
-            cj = lib[ar, np.maximum(j, 0)]
+            cj = lib[ar, np.clip(j, 0, lib.shape[1] - 1)]
             if m.all():
                 H[cj, ar] += 1
             else:

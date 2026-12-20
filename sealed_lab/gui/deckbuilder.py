@@ -1,6 +1,8 @@
 """Visual deck builder (MTGO style): card images stacked in columns, deck on top and the rest of the pool below.
 
-Columns group by mana value / color / type / rarity, optionally split into a creature row and a non-creature row.
+Columns group by mana value / color / type / rarity, optionally split into a creature row and a non-creature row; the deck and
+the sideboard each have their own choices.  Cards can also be dragged to any column of their pile and stay where they are put
+until the pile's Sort button is pressed.
 Double-click, drag & drop or the context menu move cards between deck and sideboard; basics are added with the
 steppers of the side panel. Every change re-evaluates the deck in the background (`api.evaluate_deck`, a few ms)
 and the side panel shows win rate, score, curve, color requirements and the mana simulation live.
@@ -17,7 +19,7 @@ from typing import Any
 from html import escape
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QAction, QBrush, QColor, QDrag, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QPainterPath, QPalette, QPen,
+from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDrag, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QPainterPath, QPalette, QPen,
                            QPixmap, QShortcut)
 from PySide6.QtWidgets import (
     QApplication,
@@ -278,6 +280,7 @@ class PileView(QWidget):
     dropped = Signal(int, str)         # card_id, zone it came from
     moveRequested = Signal(int, bool)  # card_id, all copies
     lockRequested = Signal(int, str)   # card_id, "lock" | "lock1" | "exclude" | "clear"
+    arrangedChanged = Signal(bool)     # True once cards were moved by hand (the pile no longer follows the sort)
 
     def __init__(self, zone: str, store: ImageStore, parent: QWidget | None = None):
         super().__init__(parent)
@@ -298,6 +301,14 @@ class PileView(QWidget):
         self.opts = dict(group="cmc", split=True, card_w=130, show_values=True, sort="mv", badge="avg")
         self.empty_text = ""
         self._items: list[tuple[QRectF, int]] = []      # paint order
+        self._item_pos: list[tuple[int, int, int]] = []  # (row, column, index) of each item
+        self._rows_geom: list[tuple[int, float, float]] = []            # (row, top, bottom)
+        self._cols_geom: list[tuple[int, int, float, float, int]] = []  # (row, column, x, top of the first card, cards)
+        self.free = False                 # True: cards may be moved by hand inside the pile (the Deck Builder)
+        self._arr: list | None = None     # the user's arrangement [(row label, [[card ids]])]; None = sorted
+        self._pending: tuple[int, int, int, int] | None = None    # (card, row, column, index) of a card dropped from the other pile
+        self._drag_src: tuple[int, int, int, int] | None = None   # (row, column, index, card) of the card being dragged out
+        self._drop_at: tuple[int, int, int] | None = None         # insertion mark while a card is dragged over the pile
         self._headers: list[tuple[QRectF, str]] = []
         self._hover = -1
         self._press: tuple[QPoint, int] | None = None
@@ -309,27 +320,201 @@ class PileView(QWidget):
     # ------------------------------------------------------------------ content
     def set_content(self, set_code: str, ids: list[int], info: dict[int, dict], values: dict[int, tuple[float, bool]],
                     opts: dict) -> None:
+        new_set = set_code != self.set_code
         self.set_code, self.ids, self.info, self.values = set_code, list(ids), info, values
         self.opts = dict(opts)
+        if self._arr is not None:
+            if new_set:
+                self._set_arr(None)
+            else:
+                self._reconcile()
+        self._relayout()
+
+    # ------------------------------------------------------------------ free arrangement (cards moved by hand)
+    def is_arranged(self) -> bool:
+        """True once cards were moved by hand: the pile keeps the user's columns until `sort` (the Sort button)."""
+        return self._arr is not None
+
+    def sort(self) -> None:
+        """Every card back in its sorted column (Group by / Then by / Split creatures)."""
+        self._set_arr(None)
+        self._relayout()
+
+    def forget_arrangement(self) -> None:
+        """A new deck: the next `set_content` sorts (no relayout of the old content)."""
+        self._set_arr(None)
+
+    def _set_arr(self, arr) -> None:
+        was = self._arr is not None
+        self._arr = arr
+        if was != (arr is not None):
+            self.arrangedChanged.emit(arr is not None)
+
+    def _materialize(self) -> None:
+        """The sorted columns become the user's arrangement (the first hand move)."""
+        if self._arr is None:
+            self._set_arr([(row, [list(ids) for _, ids in cols]) for row, cols in self._sorted_columns()])
+
+    def _snapshot(self) -> list:
+        return [(row, [list(c) for c in cols]) for row, cols in (self._arr or [])]
+
+    def _prune(self) -> None:
+        self._arr[:] = [(row, [c for c in cols if c]) for row, cols in self._arr if any(cols)]
+
+    def _insert_at(self, cid: int, r: int, c: int, i: int) -> None:
+        if not self._arr:
+            self._arr.append(("Creatures" if self._split_rows() and self._d(cid).get("is_creature") else
+                              "Non-creatures" if self._split_rows() else None, []))
+        r = max(0, min(r, len(self._arr) - 1))
+        cols = self._arr[r][1]
+        if c >= len(cols):
+            cols.append([cid])
+            return
+        col = cols[max(0, c)]
+        col.insert(max(0, min(i, len(col))), cid)
+
+    def _insert_natural(self, cid: int) -> None:
+        """A card that came in (double-click, a basic land, Undo …) joins the column of its group, in sort order; a new column
+        where its group has none."""
+        d = self._d(cid)
+        mode = self.opts["group"]
+        row_label = None
+        if self._split_rows():
+            row_label = "Creatures" if d.get("is_creature") and not d.get("is_land") else "Non-creatures"
+        rows = self._arr
+        ri = next((k for k, (lab, _) in enumerate(rows) if lab == row_label), None)
+        if ri is None:
+            if row_label is None and rows:
+                ri = 0
+            else:
+                ri = 0 if row_label == "Creatures" else len(rows)
+                rows.insert(ri, (row_label, []))
+        cols = rows[ri][1]
+        g = card_group(d, mode)
+        key = self._sort_key
+        for col in cols:
+            if any(card_group(self._d(x), mode) == g for x in col):
+                k = key(cid)
+                col.insert(next((j for j, x in enumerate(col) if key(x) > k), len(col)), cid)
+                return
+
+        def order(col: list[int]):
+            return min(card_group(self._d(x), mode) for x in col) if col else (999, "")
+        cols.insert(next((j for j, col in enumerate(cols) if order(col) > g), len(cols)), [cid])
+
+    def _reconcile(self) -> None:
+        """Bring the user's arrangement in line with `ids`: copies that left go (the dragged copy first), copies that came in
+        go where they were dropped, or else to their group's column."""
+        want = collections.Counter(self.ids)
+        have = collections.Counter(c for _, cols in self._arr for col in cols for c in col)
+        surplus, missing = have - want, want - have
+        if surplus and self._drag_src is not None:
+            r, c, i, cid = self._drag_src
+            try:
+                if surplus[cid] > 0 and self._arr[r][1][c][i] == cid:
+                    self._arr[r][1][c].pop(i)
+                    surplus[cid] -= 1
+            except IndexError:
+                pass
+        for _, cols in reversed(self._arr):
+            for col in reversed(cols):
+                for i in range(len(col) - 1, -1, -1):
+                    if surplus[col[i]] > 0:
+                        surplus[col[i]] -= 1
+                        col.pop(i)
+        for cid in list(dict.fromkeys(self.ids)):
+            while missing[cid] > 0:
+                if self._pending is not None and self._pending[0] == cid:
+                    self._insert_at(cid, *self._pending[1:])
+                    self._pending = None
+                else:
+                    self._insert_natural(cid)
+                missing[cid] -= 1
+        self._prune()
+
+    def drop_target(self, pos) -> tuple[int, int, int]:
+        """(row, column, index) a card dropped at `pos` goes to; column = the number of columns: a new column at the right."""
+        if not self._rows_geom:
+            return 0, 0, 0
+        x, y = pos.x(), pos.y()
+        ri = self._rows_geom[-1][0]
+        for r, top, bottom in self._rows_geom:
+            if y < bottom + GAP / 2:
+                ri = r
+                break
+        w, _h, peek = self._geometry()
+        cols = [g for g in self._cols_geom if g[0] == ri]
+        if not cols or x >= cols[-1][2] + w + GAP / 2:
+            return ri, len(cols), 0
+        # the first column whose right edge (plus half the gap) is past x; the test above leaves at least the last one
+        _r, ci, _x, cy, n = next((g for g in cols if x < g[2] + w + GAP / 2), cols[-1])
+        return ri, ci, max(0, min(n, int((y - cy) / peek + 0.5)))
+
+    def _move_within(self, cid: int, src: tuple[int, int, int] | None, tgt: tuple[int, int, int]) -> None:
+        was_tidy = self._arr is None
+        self._materialize()
+        before = self._snapshot()
+        found = None
+        if src is not None:
+            try:
+                if self._arr[src[0]][1][src[1]][src[2]] == cid:
+                    found = src
+            except IndexError:
+                pass
+        if found is None:
+            found = next(((r, c, i) for r, (_, cols) in enumerate(self._arr) for c, col in enumerate(cols)
+                          for i, x in enumerate(col) if x == cid), None)
+        if found is None:
+            return
+        sr, sc, si = found
+        tr, tc, ti = tgt
+        self._arr[sr][1][sc].pop(si)
+        if (sr, sc) == (tr, tc) and si < ti:
+            ti -= 1
+        self._insert_at(cid, tr, tc, ti)
+        self._prune()
+        if self._snapshot() == before:
+            if was_tidy:
+                self._set_arr(None)
+            return
         self._relayout()
 
     def _d(self, cid: int) -> dict:
         return self.info.get(cid) or unknown_info(str(cid))
 
-    def columns(self) -> list[tuple[str | None, list[tuple[str, list[int]]]]]:
-        """[(row label, [(column label, [card ids, one per copy])])] in display order."""
-        mode, sort = self.opts["group"], self.opts["sort"]
+    def _sort_key(self, cid: int):
+        d = self._d(cid)
+        mv = float(d.get("mana_value") or 0.0)
+        name = d.get("name") or ""
+        sort = self.opts["sort"]
+        if sort == "value":
+            return (-(self.values.get(cid, (0.0, False))[0]), mv, name)
+        if sort == "name":
+            return (name,)
+        cols = d.get("colors") or ""
+        return (mv, len(cols) > 1, "WUBRG".find(cols[:1]) if cols else 9, name)
 
-        def key(cid: int):
-            d = self._d(cid)
-            mv = float(d.get("mana_value") or 0.0)
-            name = d.get("name") or ""
-            if sort == "value":
-                return (-(self.values.get(cid, (0.0, False))[0]), mv, name)
-            if sort == "name":
-                return (name,)
-            cols = d.get("colors") or ""
-            return (mv, len(cols) > 1, "WUBRG".find(cols[:1]) if cols else 9, name)
+    def _split_rows(self) -> bool:
+        return bool(self.opts["split"]) and self.opts["group"] != "type"
+
+    def columns(self) -> list[tuple[str | None, list[tuple[str, list[int]]]]]:
+        """[(row label, [(column label, [card ids, one per copy])])] in display order.  A pile arranged by hand shows the
+        user's columns; a column label is "" when its cards do not share one group."""
+        if self._arr is None:
+            return self._sorted_columns()
+        mode = self.opts["group"]
+        out = []
+        for row_label, cols in self._arr:
+            labelled = []
+            for ids in cols:
+                groups = {card_group(self._d(c), mode) for c in ids}
+                labelled.append((next(iter(groups))[1] if len(groups) == 1 else "", list(ids)))
+            out.append((row_label, labelled))
+        return out
+
+    def _sorted_columns(self) -> list[tuple[str | None, list[tuple[str, list[int]]]]]:
+        mode = self.opts["group"]
+        key = self._sort_key
 
         def build(ids: list[int]) -> list[tuple[str, list[int]]]:
             groups: dict[tuple[int, str], list[int]] = {}
@@ -337,7 +522,7 @@ class PileView(QWidget):
                 groups.setdefault(card_group(self._d(cid), mode), []).append(cid)
             return [(g[1], sorted(v, key=key)) for g, v in sorted(groups.items())]
 
-        if self.opts["split"] and mode != "type":
+        if self._split_rows():
             cre = [c for c in self.ids if self._d(c).get("is_creature") and not self._d(c).get("is_land")]
             cre_set = set(cre)
             rest = [c for c in self.ids if c not in cre_set]
@@ -357,26 +542,36 @@ class PileView(QWidget):
     def _relayout(self) -> None:
         w, h, peek = self._geometry()
         hh = self.header_h()
-        self._items, self._headers = [], []
+        self._items, self._headers, self._item_pos = [], [], []
+        self._rows_geom, self._cols_geom = [], []
         y = MARGIN
         max_x = 0
-        for row_label, cols in self.columns():
+        for ri, (row_label, cols) in enumerate(self.columns()):
+            top = y
             if row_label:
                 n = sum(len(c) for _, c in cols)
                 self._headers.append((QRectF(MARGIN, y, 600, hh), f"{row_label} ({n})"))
                 y += hh
             tallest = 0
             x = MARGIN
-            for label, ids in cols:
-                head = f"MV {label}" if self.opts["group"] == "cmc" and label != "Lands" else label
-                self._headers.append((QRectF(x, y, w, hh - 4), f"{head}  ({len(ids)})"))
+            for ci, (label, ids) in enumerate(cols):
+                if not label:
+                    head = f"{len(ids)} card{'s' if len(ids) != 1 else ''}"
+                else:
+                    head = f"{'MV ' if self.opts['group'] == 'cmc' and label != 'Lands' else ''}{label}  ({len(ids)})"
+                self._headers.append((QRectF(x, y, w, hh - 4), head))
                 cy = y + hh
+                self._cols_geom.append((ri, ci, x, cy, len(ids)))
                 for i, cid in enumerate(ids):
                     self._items.append((QRectF(x, cy + i * peek, w, h), cid))
+                    self._item_pos.append((ri, ci, i))
                 tallest = max(tallest, hh + (len(ids) - 1) * peek + h)
                 x += w + GAP
+            if self.free:
+                x += w // 2                       # room at the right of the last column: a drop there starts a new column
             max_x = max(max_x, x)
             y += tallest + GAP
+            self._rows_geom.append((ri, top, y - GAP))
         self.setMinimumSize(QSize(max(max_x + MARGIN, 200), max(int(y) + MARGIN, 120)))
         self.update()
 
@@ -388,6 +583,13 @@ class PileView(QWidget):
             if r.contains(QRectF(pos.x(), pos.y(), 1, 1).topLeft()):
                 return cid
         return -1
+
+    def pos_at(self, pos) -> tuple[int, int, int] | None:
+        """(row, column, index) of the card under `pos` (the top one where cards overlap)."""
+        for k in range(len(self._items) - 1, -1, -1):
+            if self._items[k][0].contains(QRectF(pos.x(), pos.y(), 1, 1).topLeft()):
+                return self._item_pos[k]
+        return None
 
     def _on_image(self, name: str) -> None:
         if any((self.info.get(cid) or {}).get("name") == name for cid in set(self.ids)):
@@ -428,6 +630,27 @@ class PileView(QWidget):
             if not r.toAlignedRect().intersects(clip):
                 continue
             self._paint_card(p, r, cid, dpr)
+        if self._drop_at is not None:
+            self._paint_drop_mark(p)
+
+    def _paint_drop_mark(self, p: QPainter) -> None:
+        """Where a dragged card will go: a bar across the column (or a vertical bar for a new column at the right)."""
+        ri, ci, i = self._drop_at
+        w, h, peek = self._geometry()
+        pen = QPen(self.palette().color(QPalette.ColorRole.Highlight), 4)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        col = next((g for g in self._cols_geom if g[0] == ri and g[1] == ci), None)
+        if col is None:
+            row = next((g for g in self._rows_geom if g[0] == ri), None)
+            last = [g for g in self._cols_geom if g[0] == ri]
+            x = (last[-1][2] + w + GAP / 2) if last else MARGIN
+            top, bottom = (row[1], row[2]) if row else (MARGIN, MARGIN + h)
+            p.drawLine(QPoint(int(x), int(top)), QPoint(int(x), int(bottom)))
+            return
+        _r, _c, x, cy, n = col
+        y = cy + i * peek - 3 if i < n else cy + max(0, n - 1) * peek + h + 3
+        p.drawLine(QPoint(int(x + 4), int(y)), QPoint(int(x + w - 4), int(y)))
 
     def _paint_card(self, p: QPainter, r: QRectF, cid: int, dpr: float) -> None:
         d = self._d(cid)
@@ -617,7 +840,7 @@ class PileView(QWidget):
             start, pcid = self._press
             if (event.position().toPoint() - start).manhattanLength() >= QApplication.startDragDistance() and pcid >= 0:
                 self._press = None
-                self._start_drag(pcid)
+                self._start_drag(pcid, self.pos_at(start))
 
     def _header_tip(self, pos) -> str:
         """Full text of the column header under the mouse (headers are elided when the column is narrow)."""
@@ -701,12 +924,13 @@ class PileView(QWidget):
                 m.addAction(clr)
         m.exec(event.globalPos())
 
-    def _start_drag(self, cid: int) -> None:
+    def _start_drag(self, cid: int, at: tuple[int, int, int] | None = None) -> None:
         if self._hover != -1:                     # the pointer is busy dragging: the floating card preview goes away
             self._hover = -1
             self.hovered.emit(-1)
         md = QMimeData()
-        md.setData(MIME, f"{self.zone}:{cid}".encode())
+        md.setData(MIME, (f"{self.zone}:{cid}" + (":%d:%d:%d" % at if at is not None else "")).encode())
+        self._drag_src = (*at, cid) if at is not None else None
         drag = QDrag(self)
         drag.setMimeData(md)
         w, h, _ = self._geometry()
@@ -714,35 +938,187 @@ class PileView(QWidget):
         if pm is not None:
             drag.setPixmap(pm)
             drag.setHotSpot(QPoint(int(pm.width() / pm.devicePixelRatio() / 2), 12))
-        drag.exec(Qt.DropAction.MoveAction)
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self._drag_src = None
 
-    def _payload(self, event) -> tuple[str, int] | None:
+    @staticmethod
+    def parse_payload(data: bytes) -> tuple[str, int, tuple[int, int, int] | None] | None:
+        """(zone, card id, (row, column, index) it was dragged from or None) of a dragged card."""
+        try:
+            parts = bytes(data).decode().split(":")
+            src = tuple(int(x) for x in parts[2:5]) if len(parts) >= 5 else None
+            return parts[0], int(parts[1]), src
+        except (ValueError, IndexError):
+            return None
+
+    def _payload(self, event) -> tuple[str, int, tuple[int, int, int] | None] | None:
         md = event.mimeData()
         if not md.hasFormat(MIME):
             return None
-        try:
-            zone, cid = bytes(md.data(MIME)).decode().split(":")
-            return zone, int(cid)
-        except ValueError:
-            return None
+        return self.parse_payload(md.data(MIME))
+
+    def _takes(self, event, pl) -> bool:
+        """A card from the other pile, or (Deck Builder) one of this pile's own cards moved by hand."""
+        return pl is not None and (pl[0] in self.accepts or (self.free and pl[0] == self.zone and event.source() is self))
 
     def dragEnterEvent(self, event) -> None:
         pl = self._payload(event)
-        if pl is not None and pl[0] in self.accepts:
+        if self._takes(event, pl):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event) -> None:
         pl = self._payload(event)
-        if pl is not None and pl[0] in self.accepts:
+        if self._takes(event, pl):
             event.acceptProposedAction()
+            if self.free:
+                at = self.drop_target(event.position())
+                if at != self._drop_at:
+                    self._drop_at = at
+                    self.update()
+
+    def dragLeaveEvent(self, event) -> None:
+        if self._drop_at is not None:
+            self._drop_at = None
+            self.update()
 
     def dropEvent(self, event) -> None:
         pl = self._payload(event)
-        if pl is not None and pl[0] in self.accepts:
-            event.acceptProposedAction()
-            self.dropped.emit(pl[1], pl[0])
+        self._drop_at = None
+        self.update()
+        if not self._takes(event, pl):
+            return
+        event.acceptProposedAction()
+        zone, cid, src = pl
+        if zone == self.zone:
+            self._move_within(cid, src, self.drop_target(event.position()))
+            return
+        if self.free:
+            self._materialize()
+            self._pending = (cid, *self.drop_target(event.position()))
+        try:
+            self.dropped.emit(cid, zone)
+        finally:
+            self._pending = None
+
+
+class ReadOnlyPile(PileView):
+    """A PileView that only shows cards (and reports the hovered one): no drag, drop, double-click or context menu."""
+
+    def __init__(self, zone: str, store: ImageStore, parent: QWidget | None = None):
+        super().__init__(zone, store, parent)
+        self.accepts = set()
+        self.setAcceptDrops(False)
+
+    def mousePressEvent(self, event) -> None:
+        event.ignore()
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        event.ignore()
+
+    def contextMenuEvent(self, event) -> None:
+        event.ignore()
+
+
+class PileControls(QToolButton):
+    """The Sort button of one pile (deck or sideboard): a click sorts the pile; its menu chooses how (Group by, Then by, Split
+    creatures), remembered per pile, and choosing sorts at once.  Cards moved by hand stay put until the pile is sorted."""
+
+    changed = Signal()          # a choice changed (the pile is sorted with it)
+    sortRequested = Signal()
+
+    def __init__(self, zone: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.zone = zone
+        s = new_settings()
+        self.setObjectName("pileSort")
+        self.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        m = QMenu(self)
+        m.setToolTipsVisible(True)
+        self.group_actions: dict[str, QAction] = {}
+        self.sort_actions: dict[str, QAction] = {}
+        for title, modes, store, setting, default in (("Group by", GROUP_MODES, self.group_actions, "group", "cmc"),
+                                                      ("Then by", SORT_MODES, self.sort_actions, "sort", "mv")):
+            if m.actions():
+                m.addSeparator()
+            head = m.addAction(title)                     # a heading (menu sections show no title in every style)
+            head.setEnabled(False)
+            grp = QActionGroup(self)
+            grp.setExclusive(True)
+            want = str(s.value(f"builder/{zone}_{setting}", s.value(f"builder/{setting}", default)))
+            for label, key in modes:
+                act = QAction(label, m)
+                act.setCheckable(True)
+                act.setData(key)
+                grp.addAction(act)
+                m.addAction(act)
+                store[key] = act
+            (store.get(want) or store[default]).setChecked(True)
+            for act in store.values():
+                act.triggered.connect(self._on_change)
+        m.addSeparator()
+        self.split_action = QAction("Split creatures", m)
+        self.split_action.setCheckable(True)
+        self.split_action.setToolTip("Creatures in one row, everything else in a second row")
+        self.split_action.setChecked(str(s.value(f"builder/{zone}_split", s.value("builder/split", "true"))).lower() in ("true", "1"))
+        self.split_action.triggered.connect(self._on_change)
+        m.addAction(self.split_action)
+        self.setMenu(m)
+        self.clicked.connect(self.sortRequested)
+        self._label()
+
+    @staticmethod
+    def _checked(actions: dict[str, QAction]) -> str:
+        return next(k for k, a in actions.items() if a.isChecked())
+
+    def group(self) -> str:
+        return self._checked(self.group_actions)
+
+    def order(self) -> str:
+        return self._checked(self.sort_actions)
+
+    def choose(self, group: str | None = None, order: str | None = None, split: bool | None = None) -> None:
+        """Pick menu choices as the user would (each one sorts the pile)."""
+        if group is not None:
+            self.group_actions[group].trigger()
+        if order is not None:
+            self.sort_actions[order].trigger()
+        if split is not None and self.split_action.isChecked() != split:
+            self.split_action.trigger()
+
+    def _label(self) -> None:
+        name = dict((k, lab) for lab, k in GROUP_MODES)[self.group()]
+        self.setText(f"Sort: {name}")
+        then = dict((k, lab) for lab, k in SORT_MODES)[self.order()]
+        self.setToolTip(f"Sort this pile: columns by {name.lower()}, then by {then.lower()}"
+                        + (", creatures in their own row" if self.split_action.isChecked() else "") + ".  "
+                        "Drag cards anywhere: they stay where you drop them until you sort again.  The arrow changes how "
+                        "the pile is sorted.")
+
+    def _on_change(self, *_args) -> None:
+        s = new_settings()
+        s.setValue(f"builder/{self.zone}_group", self.group())
+        s.setValue(f"builder/{self.zone}_sort", self.order())
+        s.setValue(f"builder/{self.zone}_split", self.split_action.isChecked())
+        self._label()
+        self.changed.emit()
+
+    def opts(self, blind: bool) -> dict:
+        sort_mode = self.order()
+        if blind and sort_mode == "value":
+            sort_mode = "mv"
+        return dict(group=self.group(), sort=sort_mode, split=self.split_action.isChecked())
+
+    def set_blind(self, blind: bool) -> None:
+        """Sorting by the model's Value is not offered while the trainer hides the model."""
+        self.sort_actions["value"].setEnabled(not blind)
+        if blind and self.order() == "value":
+            self.sort_actions["mv"].setChecked(True)
+            self._label()
 
 
 # --------------------------------------------------------------------------- basic lands
@@ -896,11 +1272,10 @@ class BasicLandStrip(QFrame):
         md = event.mimeData()
         if not md.hasFormat(MIME):
             return None
-        try:
-            zone, cid = bytes(md.data(MIME)).decode().split(":")
-            cid = int(cid)
-        except ValueError:
+        pl = PileView.parse_payload(md.data(MIME))
+        if pl is None:
             return None
+        zone, cid, _src = pl
         return cid if zone == "deck" and self.accepts_basic(cid) else None
 
     def dragEnterEvent(self, event) -> None:
@@ -1231,14 +1606,6 @@ class DeckBuilder(QWidget):
 
         bar = FlowLayout(spacing=10)                   # one row where the width allows, wraps (whole groups) where it does not
         self.toolbar = bar
-        self.group_combo = QComboBox()
-        for label, key in GROUP_MODES:
-            self.group_combo.addItem(label, key)
-        self.sort_combo = QComboBox()
-        for label, key in SORT_MODES:
-            self.sort_combo.addItem(label, key)
-        self.split_cb = QCheckBox("Split creatures")
-        self.split_cb.setToolTip("Creatures in one row, everything else in a second row")
         self.values_cb = QCheckBox("Show values")
         self.values_cb.setToolTip("Badge on each card: change in game win rate (pp) from removing it (deck) or adding it "
                                   "(sideboard).  Yellow = little data in this format: the value leans on the Bo1 / draft prior.")
@@ -1246,19 +1613,12 @@ class DeckBuilder(QWidget):
         self.size_slider.setRange(80, 240)
         self.size_slider.setFixedWidth(14 * QFontMetrics(self.font()).horizontalAdvance("0"))       # a slider: sized from the font
         self.size_slider.setToolTip("Card size")
-        i = self.group_combo.findData(str(s.value("builder/group", "cmc")))
-        self.group_combo.setCurrentIndex(max(i, 0))
-        i = self.sort_combo.findData(str(s.value("builder/sort", "mv")))
-        self.sort_combo.setCurrentIndex(max(i, 0))
-        self.split_cb.setChecked(str(s.value("builder/split", "true")).lower() in ("true", "1"))
         self.values_cb.setChecked(str(s.value("builder/values", "true")).lower() in ("true", "1"))
         try:
             self.size_slider.setValue(int(s.value("builder/card_w", 130)))
         except (TypeError, ValueError):
             self.size_slider.setValue(130)
-        for w, text in ((self.group_combo, "Group by"), (self.sort_combo, "Sort by")):
-            bar.addWidget(self._tool_group(muted(QLabel(text)), w))
-        bar.addWidget(self._tool_group(self.split_cb, self.values_cb))
+        bar.addWidget(self.values_cb)
         self.badge_combo = QComboBox()
         for label, key in BADGE_MODES:
             self.badge_combo.addItem(label, key)
@@ -1296,25 +1656,36 @@ class DeckBuilder(QWidget):
         self.deck_pile.empty_text = "Double-click or drag cards from the sideboard to add them."
         self.side_pile = PileView("side", self.store)
         self.side_pile.empty_text = "Every card of the pool is in the deck."
+        self.deck_ctrl = PileControls("deck")
+        self.side_ctrl = PileControls("side")
+        for pile in (self.deck_pile, self.side_pile):
+            pile.free = True
         self.steppers = BasicSteppers()
         self.basic_strip = BasicLandStrip(self.store)
         self.basic_strip.accepts_basic = self._is_basic
-        for title, pile, extra in ((self.deck_title, self.deck_pile, self.steppers),
-                                   (self.side_title, self.side_pile, self.basic_strip)):
+        for title, pile, extra, ctrl in ((self.deck_title, self.deck_pile, self.steppers, self.deck_ctrl),
+                                         (self.side_title, self.side_pile, self.basic_strip, self.side_ctrl)):
             box = QWidget()
             bl = QVBoxLayout(box)
             bl.setContentsMargins(0, 0, 0, 0)
             bl.setSpacing(2)
-            head_host = QWidget()                               # the title with its basics beside it where they fit, under it where they do not
+            left = QWidget()                                    # the title with the pile's Sort button beside it
+            ll = QHBoxLayout(left)
+            ll.setContentsMargins(0, 0, 0, 0)
+            ll.setSpacing(10)
+            ll.addWidget(title)
+            ll.addWidget(ctrl, 0, Qt.AlignmentFlag.AlignVCenter)
+            ll.addStretch(1)
+            head_host = QWidget()                               # ... and its basics beside them where they fit, under them where they do not
             head = HeaderLayout(head_host)                     # (the title is never elided to make room for them)
-            head.addWidget(title)
+            head.addWidget(left)
             head.addWidget(extra)
             bl.addWidget(head_host)
             sc = QScrollArea()
             sc.setWidgetResizable(True)
             sc.setWidget(pile)
             sc.setFrameShape(QFrame.Shape.StyledPanel)
-            sc.setMinimumHeight(4 * QFontMetrics(self.font()).lineSpacing())
+            sc.setMinimumHeight(3 * QFontMetrics(self.font()).lineSpacing())   # 3 lines: room for the Sort button in a short window
             bl.addWidget(sc, 1)
             self.vsplit.addWidget(box)
         self.vsplit.setStretchFactor(0, 3)
@@ -1339,10 +1710,11 @@ class DeckBuilder(QWidget):
             w.addRequested.connect(lambda c: self.add_basic(c, +1))
             w.removeRequested.connect(lambda c: self.add_basic(c, -1))
         self.basic_strip.dropRemove.connect(lambda cid: self.move(cid, "deck"))
-        for w in (self.group_combo, self.sort_combo, self.badge_combo):
-            w.currentIndexChanged.connect(self._opts_changed)
-        for w in (self.split_cb, self.values_cb):
-            w.toggled.connect(self._opts_changed)
+        self.badge_combo.currentIndexChanged.connect(self._opts_changed)
+        self.values_cb.toggled.connect(self._opts_changed)
+        for pile, ctrl in ((self.deck_pile, self.deck_ctrl), (self.side_pile, self.side_ctrl)):
+            ctrl.changed.connect(lambda p=pile: self._pile_opts_changed(p))
+            ctrl.sortRequested.connect(pile.sort)
         self.size_slider.valueChanged.connect(self._opts_changed)
         self.undo_btn.clicked.connect(self.undo)
         # keyboard shortcuts (active while this builder is the visible one: a hidden tab's builder does not take part)
@@ -1732,16 +2104,8 @@ class DeckBuilder(QWidget):
                     self.sections[k].set_expanded(True)
         self.values_cb.setEnabled(not blind)
         self.badge_combo.setEnabled(not blind)
-        # Disable sorting by model Value while blind
-        val_idx = self.sort_combo.findData("value")
-        if val_idx >= 0:
-            model_sc = self.sort_combo.model()
-            if hasattr(model_sc, "item"):
-                item = model_sc.item(val_idx)
-                if item is not None:
-                    item.setEnabled(not blind)
-            if blind and self.sort_combo.currentIndex() == val_idx:
-                self.sort_combo.setCurrentIndex(max(self.sort_combo.findData("mv"), 0))
+        for ctrl in (self.deck_ctrl, self.side_ctrl):        # no sorting by the model's Value while blind
+            ctrl.set_blind(blind)
 
     def load_blind(self, set_code: str, fmt: str, pool: dict[int, int], info: dict[int, dict] | None) -> None:
         """Initialise an empty 0-card deck over `pool` in blind trainer mode (no model values, swaps, or win-rate numbers)."""
@@ -1780,6 +2144,8 @@ class DeckBuilder(QWidget):
         self.status.setText("Blind practice mode: model values and win rates stay hidden until you click Reveal & grade.")
         self.warnings.set_lines([])
         self.store.prefetch(set_code, [self.info[c]["name"] for c in list(self.pool) + list(self._basic_ids.values()) if c in self.info])
+        self.deck_pile.forget_arrangement()
+        self.side_pile.forget_arrangement()
         self._refresh()
 
     def load(self, set_code: str, fmt: str, deck: DeckEval, pool: dict[int, int] | None, info: dict[int, dict] | None,
@@ -1857,6 +2223,8 @@ class DeckBuilder(QWidget):
         self.store.prefetch(set_code, [self.info[c]["name"] for c in list(self.pool) + list(self.deck) + list(self._basic_ids.values())
                                        if c in self.info])
         self._rebuild_compare_items()
+        self.deck_pile.forget_arrangement()          # a new deck starts sorted
+        self.side_pile.forget_arrangement()
         self._refresh()
         self._refresh_explain()
         self._refresh_insight()
@@ -2495,20 +2863,19 @@ class DeckBuilder(QWidget):
         self.side_pile.update()
 
     # ------------------------------------------------------------------ display
-    def _opts(self) -> dict:
-        sort_mode = self.sort_combo.currentData()
-        if self.blind and sort_mode == "value":
-            sort_mode = "mv"
-        return dict(group=self.group_combo.currentData(), sort=sort_mode, split=self.split_cb.isChecked(),
-                    card_w=self.size_slider.value(), show_values=(False if self.blind else self.values_cb.isChecked()),
-                    badge=self.badge_combo.currentData())
+    def _opts(self, zone: str = "deck") -> dict:
+        ctrl = self.deck_ctrl if zone == "deck" else self.side_ctrl
+        return dict(ctrl.opts(self.blind), card_w=self.size_slider.value(),
+                    show_values=(False if self.blind else self.values_cb.isChecked()), badge=self.badge_combo.currentData())
+
+    def _pile_opts_changed(self, pile: PileView) -> None:
+        """A pile's Group by / Then by / Split creatures changed: that pile is sorted with the new choice."""
+        pile.forget_arrangement()
+        self._refresh()
 
     def _opts_changed(self, *_args) -> None:
         o = self._opts()
         s = new_settings()
-        s.setValue("builder/group", o["group"])
-        s.setValue("builder/sort", o["sort"])
-        s.setValue("builder/split", o["split"])
         s.setValue("builder/values", o["show_values"])
         s.setValue("builder/card_w", o["card_w"])
         s.setValue("builder/badge", o["badge"])
@@ -2567,7 +2934,7 @@ class DeckBuilder(QWidget):
             pile.locks, pile.excluded = dict(self.locked), set(self.excluded)
             pile.rarely_played = rp
         self.deck_pile.set_content(self.set_code, self._expand(self.deck), self.info, self._values("deck"), o)
-        self.side_pile.set_content(self.set_code, self._expand(side), self.info, self._values("side"), o)
+        self.side_pile.set_content(self.set_code, self._expand(side), self.info, self._values("side"), self._opts("side"))
         nl, ne = sum(self.locked.values()), len(self.excluded)
         self.lock_info.setText("" if not (nl or ne) else
                                f"🔒 {nl} locked cop{'y' if nl == 1 else 'ies'} · ✕ {ne} excluded card{'s' if ne != 1 else ''}")
@@ -2626,7 +2993,7 @@ class DeckBuilder(QWidget):
         if o["show_values"]:
             self.deck_pile.update()
             self.side_pile.update()
-        if o["sort"] == "value":
+        if any(self._opts(z)["sort"] == "value" for z in ("deck", "side")):
             self._refresh()
 
     def _show_eval(self, d: DeckEval) -> None:

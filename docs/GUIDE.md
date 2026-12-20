@@ -210,9 +210,13 @@ The builder returns the **deck families** the model cannot tell apart: 1 to 5, o
 
 Every tab opens in the visual deck builder (MTGO style): card images in columns, the deck on top and the rest of the pool below.
 
-- **View:** group by mana value / color / type / rarity, split creatures from non-creatures, sort, resize the cards, and toggle
-  the value badge (pp of game win rate; yellow = little data).
-- **Moving cards:** double-click, drag and drop, or right-click. **Undo** / **Reset**.
+- **View:** the deck and the sideboard each have their own **Group by** (mana value / color / type / rarity), **Then by** (the
+  order inside a column) and **Split creatures**: for example the deck by mana value and the sideboard by color. Above the piles:
+  resize the cards and toggle the value badge (pp of game win rate; yellow = little data).
+- **Moving cards:** double-click, drag and drop, or right-click. **Undo** / **Reset**. Drag a card to any column of its own pile,
+  or to the empty space at the right for a new column; a card dragged from the other pile lands where you drop it. Cards you
+  place stay there; a card that comes in some other way (double-click, Undo) joins the column of its group. **Sort** puts the
+  pile back in order; changing a pile's Group by / Then by also sorts it, and so does opening another build.
 - **Basic lands** (unlimited): a strip of the five basics sits beside the sideboard title. Double-click one or drag it into the
   deck; drag a deck basic onto the strip, or double-click it in the deck, to take it out. The "Basics: − ● n +" buttons above
   the deck add or remove each color. Every change is one Undo step.
@@ -565,7 +569,7 @@ Your own Sealed and Draft events, read from Arena's log and kept in a local jour
 - **Summary on top:** events count, matches/games won–lost, win rate in color (green above 50%, red below 50%, grey at 50% or when no results are recorded yet), and your best color pair (most wins among pairs with at least 3 events shown). The summary updates with the Sealed/Draft and set filters.
 - **Your stats** (button at the top) shows how you draft and build, for the events shown: a ring of the color pairs you played (each slice in its two colors) with their record and win rate, how often each color is in your decks and how often you splash (a spell of a third color and a basic land of it), and your results by event (record, win rate, trophies, average wins). Click an event in the list to go back to it. Bo1 / Bo3 at the top right is hidden on this tab: it lists all your events.
 - **Event list:** one compact line per event with its set symbol, event name, date, and colored result badge. Arena Direct events count as Sealed.
-- **Deck:** card pictures grouped by mana value (hover any card for a larger picture), with the plain text list one click away behind **Show as text**.
+- **Deck:** the deck and the rest of the pool in the Deck Builder's columns (by mana value, creatures on top, the basic lands as one line above; hover any card for a larger picture), with the plain text list one click away behind **Show as text**.
 - **Pick by pick** (draft events): opens the draft's pick-by-pick review in one click — your pick, its value, the card Live pick's default order (**Score (recommended)**) puts first, your card's rank in that order, and its color fit. A grey row is a pick that scored 2 points or more below the first card.
 - **Open in Deck Builder** sits at the top of the event details and loads the pool.
 
