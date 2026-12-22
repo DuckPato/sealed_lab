@@ -38,7 +38,7 @@ def _app() -> QApplication:
 
 
 # ---------------------------------------------------------------------------------------------
-# Item 13: Report Refresh sets need_cc=True and need_drp=True and calls both with refresh=False
+# Item 13: Recalculate report asks for color commitment and Diamond+ picks again, both with refresh=False
 # ---------------------------------------------------------------------------------------------
 
 def test_item13_report_refresh_checks_cc_and_drp_with_refresh_false():
@@ -77,17 +77,23 @@ def test_item13_report_refresh_checks_cc_and_drp_with_refresh_false():
     try:
         captured = []
         tab.task.run = lambda job, label="": (captured.append(job), True)[1]  # type: ignore[method-assign]
+        tab.draft_task.run = lambda job, label="": (job(None, threading.Event()), True)[1]  # type: ignore[method-assign]
+        tab._mode = "draft"
         tab._set_code = "AAA"
         tab._bo = "bo3"
 
         tab.load(refresh=False)
         res1 = captured.pop()(lambda _f, _m="": None, threading.Event())
         tab._on_result(res1)
+        assert calls == []                                    # the report does not wait for the draft sections
+        tab.current = tab.reports[("AAA", "bo3")]
+        tab._load_draft_pieces()
         assert calls == [("cc", False), ("drp", False)]
 
         tab.load(refresh=True)
         res2 = captured.pop()(lambda _f, _m="": None, threading.Event())
         tab._on_result(res2)
+        tab._load_draft_pieces()
         assert calls == [("cc", False), ("drp", False), ("cc", False), ("drp", False)]
     finally:
         tab.close()

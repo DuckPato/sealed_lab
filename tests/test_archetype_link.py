@@ -116,7 +116,7 @@ def _pair(**kw):
 def test_line_wording_follows_the_stored_figures():
     t = L.compose(_pair(), "UB", 0)["text"]
     assert t == ("Color pair: Blue-Black (UB+r/g). Decks in this pair: +1.8 points (Likely). Style: closer to the 'low curve / 2-drops' end "
-                 "(that end: +2.2 points, Likely). Observed in 17lands data; the builder does not use archetypes.")
+                 "(that end: +2.2 points, Likely). Observed in 17Lands data; the builder does not use archetypes.")
     weak_end = L.compose(_pair(), "UB", 2)
     assert "'high curve / fliers' end (that end shows no clear difference from an average deck)" in weak_end["text"]
     assert weak_end["spectrum"]["end"] == "b" and weak_end["spectrum"]["states_effect"] is False and "-0.3" not in weak_end["text"]

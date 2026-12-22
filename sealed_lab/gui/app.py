@@ -6,7 +6,7 @@ import sys
 from typing import Any
 
 from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QPalette
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QPalette
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMessageBox, QMainWindow, QTabWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -18,6 +18,7 @@ from .deck_search_tab import DeckSearchTab
 from .draft_assistant_tab import DraftAssistantTab
 from .format_explorer import FormatExplorerTab
 from .my_events_tab import MyEventsTab
+from .page_preparer import PagePreparer
 from .pool_tab import PoolTab
 from .report_tab import ReportTab
 from .sets_tab import SetsTab
@@ -178,6 +179,9 @@ class _ChoiceBar(QWidget):
         lay.addWidget(self.set_combo)
         self.bo_switch = _BoSwitch(self)
         self.bo_switch.changed.connect(self.boChanged)
+        keep = self.bo_switch.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)                 # hidden on My Events: the set picker beside it stays where it is
+        self.bo_switch.setSizePolicy(keep)
         lay.addWidget(self.bo_switch)
 
     def _on_set_activated(self, _index: int) -> None:
@@ -278,9 +282,9 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.tabs, 1)
         self.setCentralWidget(central)
         menu = self.menuBar().addMenu("&Data")
-        self.check_action = menu.addAction("Check for new 17lands data")
+        self.check_action = menu.addAction("Check for new 17Lands data")
         self.check_action.triggered.connect(lambda: self.check_datasets(manual=True))
-        self.folder_action = menu.addAction("17lands data folder…")
+        self.folder_action = menu.addAction("17Lands data folder…")
         self.folder_action.triggered.connect(self.sets_tab.choose_folder)
 
         self._install_theme_menu()
@@ -290,8 +294,12 @@ class MainWindow(QMainWindow):
         self.setStatusBar(ElidedStatusBar())                 # a long message is elided, not cut off
         self._status = QLabel("")
         self.statusBar().addPermanentWidget(self._status)
+        # the slow pages (Draft report, Format Discovery) of the sets in use are worked out ahead, in the background
+        self.preparer = PagePreparer(self.api, self)
+        self.preparer.statusChanged.connect(self._status.setText)
         backend = "fake backend" if getattr(self.api, "IS_FAKE", False) else ""
-        self._status.setText(backend)
+        if backend:
+            self._status.setText(backend)
 
         for tab in (self.sets_tab, self.pool_tab, self.report_tab, self.draft_assistant_tab, self.deck_search_tab, self.my_events_tab):
             tab.errorOccurred.connect(self.show_error)
@@ -338,6 +346,10 @@ class MainWindow(QMainWindow):
         # per-set locking: a calculation blocks only its own set elsewhere (Pool tab builds, dataset downloads); a build of a
         # set holds back that set's calculation in the queue
         self.sets_tab.calcSetChanged.connect(self._on_calc_set)
+        self.sets_tab.setCalculated.connect(self.preparer.set_calculated)
+        for page in (self.report_tab, self.format_explorer_tab):
+            for t in page.findChildren(TaskController):
+                self.preparer.follow(t)
         self.pool_tab.busySetChanged.connect(self.sets_tab.set_pool_busy)
         # one data folder, shared by the Sets tab and the "new data" panel
         self.sets_tab.dataDirChanged.connect(lambda d: self.datasets.set_data_dir(d, notify=False))
@@ -487,6 +499,7 @@ class MainWindow(QMainWindow):
             self.format_explorer_tab.set_shared_choice(sc, mode, bo)
         if set_changed and sc:
             self.deck_search_tab.set_shared_set(sc)
+            self.preparer.set_chosen(sc)
         self._sync_bo_tooltips()
 
     def set_shared_choice(self, set_code: str | None = None, mode: str | None = None, bo: str | None = None, *,
@@ -618,6 +631,7 @@ class MainWindow(QMainWindow):
         self.format_explorer_tab.set_calculating(sets)
         self.draft_assistant_tab.set_calculating(sets)
         self.datasets.set_locked_sets(sets)
+        self.preparer.set_calculating(bool(code))
 
     def show_archetype(self, code: str, fmt: str, pair: str) -> None:
         """The Deck Builder's "See in Report" link: Report tab, that set and format, that color pair's block."""
@@ -802,8 +816,10 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName("sealed_lab")
     if sys.platform.startswith("linux"):
         app.setDesktopFileName("sealed_lab")             # matches sealed_lab.desktop, so the dock shows the icon
+    from . import gcguard
     from .icon import app_icon
 
+    gcguard.install(app)                                 # parts of the window are never destroyed by a background task's thread
     app.setWindowIcon(app_icon())
     apply_theme(app)
     win = MainWindow()

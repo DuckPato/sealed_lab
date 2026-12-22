@@ -317,7 +317,7 @@ def test_untracked_sets_are_greyed_and_can_be_tracked(win, data_dir):
     select_set(win, "XYZ")
     p = st.panel
     assert p.untracked_box.isVisibleTo(p) and p.add_btn.isVisibleTo(p) and p.choose_btn.isVisibleTo(p)
-    assert "XYZ" in p.untracked_label.text() and "2 17lands file" in p.untracked_label.text()
+    assert "XYZ" in p.untracked_label.text() and "2 17Lands file" in p.untracked_label.text()
     assert not st.recalc_action.isEnabled()
     select_set(win, "QQQ")
     assert p.add_btn.isVisibleTo(p) and "10 MB" in p.add_btn.text() and p.choose_btn.isVisibleTo(p)
@@ -340,7 +340,7 @@ def test_set_can_have_its_own_folder(win, tmp_path):
     win.sets_tab.errorOccurred.connect(lambda m, t: errs.append(m))
     win.sets_tab.track_set("EMPTY", str(tmp_path))
     wait_until(lambda: errs, what="no files message")
-    assert "No 17lands files for EMPTY" in errs[0]
+    assert "No 17Lands files for EMPTY" in errs[0]
 
 
 def test_drop_a_folder_tracks_it_a_file_registers_it(win, tmp_path, data_dir):
@@ -630,15 +630,19 @@ def test_guessed_card_names_are_flagged_and_can_be_changed(win):
     pt = win.pool_tab
     assert pt.guess_box.isHidden()
     paste(win, _typo_pool())
-    assert pt.guess_box.isVisibleTo(pt) and "2 card names were guessed — please confirm" in pt.guess_title.text()
+    assert pt.guess_box.isVisibleTo(pt) and "Check 3 card names in your list" in pt.guess_title.text()
+    assert "closest card is used" in pt.guess_explain.text() and "left out unless you pick one" in pt.guess_explain.text()
     raws = [r for r, _l, _c in pt.guess_rows]
     assert raws == ["Dawn Knigth", "Dawn Drak", "Unknown Card Name"]                    # guesses first, then the unrecognised name
-    assert "1 name is not a card of this set" in pt.guess_title.text()
     by_raw = {r: (lab, cb) for r, lab, cb in pt.guess_rows}
     lab, cb = by_raw["Dawn Knigth"]
-    assert lab.text().startswith("‘Dawn Knigth’ →") and cb.currentData() == "Dawn Knight" and cb.currentText().startswith("Dawn Knight  (")
+    assert lab.text() == "‘Dawn Knigth’" and cb.currentData() == "Dawn Knight" and cb.currentText().startswith("Dawn Knight  (")
+    assert cb.currentText().endswith("% match)")
+    # every row is on screen: the list is as tall as its rows (it once kept a height measured before they were laid out)
+    QApplication.processEvents()
+    assert pt.guess_scroll.height() >= pt.guess_grid_host.sizeHint().height() - 2
     names = [cb.itemData(i) for i in range(cb.count())]
-    assert names[-1] == "" and cb.itemText(cb.count() - 1) == "Remove this card" and 2 <= len(names) - 1 <= 5     # top candidates + remove
+    assert names[-1] == "" and cb.itemText(cb.count() - 1) == "Leave it out" and 2 <= len(names) - 1 <= 5     # top candidates + remove
     assert pt.overrides() == {"Dawn Knigth": "Dawn Knight", "Dawn Drak": "Dawn Drake"}      # the unrecognised one stays out unless matched by hand
     # builds proceed with the guesses; the result is not out of date
     pt.fmt_bo3.click()
@@ -693,9 +697,10 @@ def test_unrecognised_name_can_be_matched_by_hand(win):
     paste(win, fake_api.sample_pool_text())                       # contains "Unknown Card Name": nothing close enough to guess
     rows = {r: (lab, cb) for r, lab, cb in pt.guess_rows}
     lab, cb = rows["Unknown Card Name"]
-    assert cb.currentData() == "" and cb.itemText(cb.count() - 1) == "Remove this card" and cb.count() == 6
+    assert cb.currentData() == "" and cb.itemText(cb.count() - 1) == "Leave it out" and cb.count() == 6
     assert "Unknown Card Name" not in pt.overrides()                # ignored unless the user picks a card
-    assert "guessed" not in pt.guess_title.text() and "1 name is not a card of this set" in pt.guess_title.text()
+    assert "Check 1 card name" in pt.guess_title.text() and "closest card is used" not in pt.guess_explain.text()
+    assert "left out unless you pick one" in pt.guess_explain.text()
     cb.setCurrentIndex(0)
     cb.activated.emit(0)
     assert pt.overrides() == {"Unknown Card Name": "Dawn Drake"}
@@ -853,7 +858,7 @@ def test_score_information_lives_in_the_builder_panel(win):
     # the old Deck score tab's numbers, live for whatever deck is being edited, with their tooltips
     assert ub.m_score.value.text() == f"{d.score:.0f}" and "percentile among real BO3 decks" in ub.m_score.sub.text()
     assert f"{d.score_lo:.0f}–{d.score_hi:.0f}" in ub.m_score.sub.text() and "median real deck" in ub.m_score.toolTip()
-    assert ub.m_game.value.text() == f"{d.game_wr * 100:.1f}%" and "average 17lands pilot" in ub.m_game.toolTip()
+    assert ub.m_game.value.text() == f"{d.game_wr * 100:.1f}%" and "average 17Lands pilot" in ub.m_game.toolTip()
     assert ub.m_match.value.text() != "—" and "p²" in ub.m_match.toolTip()
     assert ub.m_wins.value.text() == f"{d.exp_wins:.2f}" and "wins" in ub.m_wins.toolTip()
     assert ub.m_pmax.value.text() == f"{d.p_max_wins * 100:.1f}%" and "P(4 wins)" in ub.m_pmax.sub.text() and "maximum" in ub.m_pmax.toolTip()
@@ -1524,7 +1529,7 @@ def test_deck_builder_shows_deck_and_rest_of_pool(win):
     build(win)
     pt = win.pool_tab
     res = pt.result
-    assert len(pt.builders) == 3 and pt.tabs.widget(0).tabText(0) == "Deck Builder"
+    assert len(pt.builders) == 3 and pt.tabs.widget(0).tabText(0) == "Edit deck"
     b = pt.builders[0]
     n_deck = sum(c.count for c in res.decks[0].cards)
     assert sum(b.deck.values()) == n_deck == len(b.deck_pile.ids) == 40
@@ -1659,6 +1664,20 @@ def test_deck_builder_each_pile_sorts_on_its_own(win):
     assert any(lab.isdigit() for lab in deck_heads)                         # the deck: by mana value
     from sealed_lab.gui.widgets import new_settings
     assert new_settings().value("builder/side_group") == "color"
+    # Split creatures is a check box beside each Sort button (not hidden in its menu): unticked = one group, ticked = two rows
+    box = b.deck_ctrl.split_box
+    assert box.isVisibleTo(b) and box.text() == "Split creatures" and "Split creatures" not in [a.text() for a in b.deck_ctrl.menu().actions()]
+    if not box.isChecked():
+        box.click()
+    assert [r for r, _ in b.deck_pile.columns()] == ["Creatures", "Non-creatures"] or len(b.deck_pile.columns()) == 2
+    box.click()
+    assert not box.isChecked() and [r for r, _ in b.deck_pile.columns()] == [None] and b.deck_pile.opts["split"] is False
+    assert new_settings().value("builder/deck_split") in (False, "false")
+    assert b.side_ctrl.split_box.isChecked() is False                         # the sideboard keeps its own choice (set above)
+    b.deck_ctrl.choose(group="type")                                          # by type the split means nothing: greyed out
+    assert not box.isEnabled()
+    b.deck_ctrl.choose(group="cmc")
+    assert box.isEnabled()
 
 
 def test_deck_builder_cards_move_by_hand_until_sort(win):
@@ -1842,8 +1861,11 @@ def test_background_failures_reach_errors_log(win, monkeypatch):
     monkeypatch.setattr(fake_api, "swap_analysis", boom)
     cid = next(c for c in b.deck if not b._is_basic(c))
     b.move(cid, "deck")
-    wait_until(lambda: "swap model broke" in workers.error_log_path().read_text(encoding="utf-8"), what="logged swap failure")
-    assert "swap analysis TST" in workers.error_log_path().read_text(encoding="utf-8")
+    def log() -> str:                                   # the file does not exist until the first error (this test may run first)
+        p = workers.error_log_path()
+        return p.read_text(encoding="utf-8") if p.exists() else ""
+    wait_until(lambda: "swap model broke" in log(), what="logged swap failure")
+    assert "swap analysis TST" in log()
     b._swap_worker.cancel()
 
 
@@ -2223,7 +2245,7 @@ def test_dataset_dont_ask_again_and_offline(win, fresh_datasets):
     win.check_datasets(manual=True)                                   # a manual check shows everything again
     wait_until(lambda: win.datasets.isVisible(), what="panel again")
     win.datasets.hide_panel()
-    fake_api.datasets_error = "offline or 17lands unreachable (ConnectionError)"
+    fake_api.datasets_error = "offline or 17Lands unreachable (ConnectionError)"
     win.check_datasets(manual=True)
     wait_until(lambda: "Could not check" in win.statusBar().currentMessage(), what="offline message")
     assert win.datasets.isHidden()
@@ -2237,7 +2259,7 @@ def test_data_menu_and_startup_check(qapp, fresh_datasets):
     w.show()
     try:
         wait_until(lambda: w.datasets.isVisible(), what="startup panel")
-        assert [a.text() for a in w.menuBar().actions()[0].menu().actions()] == ["Check for new 17lands data", "17lands data folder…"]
+        assert [a.text() for a in w.menuBar().actions()[0].menu().actions()] == ["Check for new 17Lands data", "17Lands data folder…"]
         grab(w, "new_data_panel.png")
     finally:
         w.sets_tab.wait(3000)
@@ -2305,20 +2327,20 @@ def test_basic_land_strip_and_header_steppers(win):
     assert set(strip.arts) == set("WUBRG") and all(strip.arts[c].cid == b._basic_ids[c] for c in "WUBRG")
     plains = b._basic_ids["W"]
     n0 = b.deck.get(plains, 0)
-    assert strip.counts["W"].text() == str(n0) == b._color_rows["W"][2].text()
+    assert str(n0) == b._color_rows["W"][2].text()
     assert f" {n0}" in b.steppers.counts["W"].text()
     wr0 = b.current.game_wr
     seq0 = b._seq
     # double-click on the card adds one; the deck is re-evaluated at once
     QTest.mouseDClick(strip.arts["W"], Qt.MouseButton.LeftButton)
-    assert b.deck[plains] == n0 + 1 and b._seq > seq0 and strip.counts["W"].text() == str(n0 + 1)
+    assert b.deck[plains] == n0 + 1 and b._seq > seq0 and f" {n0 + 1}" in b.steppers.counts["W"].text()
     b.wait_idle()
     assert sum(b.deck.values()) == 41 and b.current.game_wr != wr0 and "41 / 40" in b.counts.text()
-    # + / - buttons on the strip and in the deck header
+    # + / - buttons in the deck header
     b.steppers.plus["W"].click()
     assert b.deck[plains] == n0 + 2 and f" {n0 + 2}" in b.steppers.counts["W"].text()
     b.steppers.minus["W"].click()
-    strip.minus["W"].click()
+    b.steppers.minus["W"].click()
     assert b.deck.get(plains, 0) == n0
     # dragging a basic from the strip into the deck adds one (a drop on the sideboard is refused)
     assert not _drop_on(b.side_pile, f"basic:{plains}")
@@ -2347,7 +2369,7 @@ def test_basic_land_strip_and_header_steppers(win):
 def test_number_tooltips_in_the_builder(win):
     b = _builder(win)
     tip = b.m_game.toolTip()
-    assert "average 17lands pilot" in tip and "50/50" in tip and "80%" in tip and "bootstrap" in tip
+    assert "average 17Lands pilot" in tip and "50/50" in tip and "80%" in tip and "bootstrap" in tip
     assert b.m_game.value.toolTip() == b.m_game.sub.toolTip() == tip
     assert "avg real deck" in b.m_game.sub.text() and "avg pilot" in b.m_game.caption.text()
     assert b.expl is not None and f"{b.expl.start_wr * 100:.1f}%" in b.m_game.sub.text()
@@ -2434,7 +2456,7 @@ def test_castable_chip_and_support_caution(win):
 def test_details_tab_explains_its_numbers(win):
     build(win)
     v = win.pool_tab.views[0]
-    assert "average 17lands pilot" in v.m_game.toolTip() and "avg real deck" in v.m_game.sub.text()
+    assert "average 17Lands pilot" in v.m_game.toolTip() and "avg real deck" in v.m_game.sub.text()
     assert "median real deck" in v.m_score.toolTip() and "P(best)" in v.m_pbest.toolTip()
     assert "Read:" in v._mana_labels["p_screw"].toolTip() and "pp" in v.bars_note.text()
     heads = [v.table.horizontalHeaderItem(k).text() for k in range(v.table.columnCount())]
@@ -2906,7 +2928,7 @@ def test_announce_popup_download_later_and_once(win, fresh_datasets, monkeypatch
     dp = win.datasets
     win.check_datasets(manual=False)                                  # "Later": everything stays listed
     wait_until(lambda: dp.isVisible() and asked, what="popup")
-    assert asked[0][0] is win and asked[0][1] == "New 17lands data" and "NEWX" in asked[0][2]
+    assert asked[0][0] is win and asked[0][1] == "New 17Lands data" and "NEWX" in asked[0][2]
     assert len(dp.items) == 3 and not dp.dl_task.running
     win.check_datasets(manual=False)                                  # asked only once ever
     wait_until(lambda: not dp.check_task.running, what="second check")

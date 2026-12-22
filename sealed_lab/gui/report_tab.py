@@ -18,22 +18,8 @@ from typing import Any
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QCursor, QLinearGradient, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
-    QApplication,
-    QButtonGroup,
-    QFrame,
-    QGraphicsOpacityEffect,
-    QGridLayout,
-    QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QPushButton,
-    QRadioButton,
-    QScrollArea,
-    QSizePolicy,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
 from sealed_lab.cheatsheet import POINTS_PER_LOGIT
@@ -47,29 +33,11 @@ from .pool_tab import default_format
 from .provisional_draft_panel import ProvisionalDraftPanel
 from .report_explorer import CardExplorer
 from .widgets import (
-    BoButtonProxy,
-    BusyStrip,
-    Splitter,
-    remember_splitter,
-    ModeChoice,
-    ColorPips,
-    ElidedCombo,
-    Collapsible,
-    ElidedLabel,
-    FlowLayout,
-    FloatingCardPreview,
-    MetricCard,
-    UI_HEADER_GAP,
-    apply_page_layout,
-    heading_font,
-    more_button,
-    muted,
-    new_settings,
-    semantic,
-    short_error,
-    sized_font,
+    BoButtonProxy, BusyStrip, Splitter, remember_splitter, ModeChoice, ColorPips, Collapsible, ElidedLabel, FlowLayout,
+    FloatingCardPreview, MetricCard, UI_HEADER_GAP, apply_page_layout, heading_font, more_button, muted, new_settings,
+    semantic, short_error, sized_font,
 )
-from .workers import TaskController
+from .workers import TaskController, is_busy_exc, record_error
 from .written_tab import SummaryPanel, fact_target
 
 log = logging.getLogger(__name__)
@@ -90,6 +58,16 @@ NAV_MIN_W, NAV_MAX_W = 120, 400     # the range the splitter handle allows
 NAV_LINE = 28                       # px below the top of the page: the section whose top is above this line is "in view"
 SETTLE_MS = 120                     # a jump is made once more after this long (the text above it may change its height when laid out)
 FOLD_TOP = 3                        # rows kept visible when every row of a table is Weak
+# What the report job adds to the report: (api function, progress text, progress).  Quick, and prepared by Calculate.
+REPORT_PIECES = (("mulligan_summary", "Loading opening hands…", 0.72), ("pool_luck", "Loading pool luck…", 0.79),
+                 ("splash_economics", "Loading splash economics…", 0.86), ("archetype_wins", "Loading how each archetype wins…", 0.93))
+# The Drafting sections: (api function, attribute that holds them per set, section key).  Slow until they are cached: a job of their own.
+DRAFT_PIECES = (("draft_sleepers", "draft_sleepers", "draft_sleepers"), ("color_commitment", "commitments", "commitment"),
+                ("draft_rank_picks", "draft_ranks", "draft_ranks"))
+SECTION_FAILED = ("This section could not be calculated. More > Recalculate report tries again; the details are in the error log "
+                  "(Help > Open the error log).")
+LOADING_AFTER_MS = 400                # a report that takes longer than this to open says so in the page
+
 ALL = "ALL"                         # the combo entry "All sets": the cross-set lessons (sealed_lab.cross_set)
 ALL_LABEL = "All sets"
 BADGE_TEXT = {"strong": "Strong", "likely": "Likely", "weak": "Weak"}
@@ -456,6 +434,7 @@ class ReportTab(QWidget):
     profileRequested = Signal(str, str, str)   # set, format, archetype key: open its Format Discovery profile (the main window wires it)
     statusMessage = Signal(str)
     errorOccurred = Signal(str, str)
+    _draft_piece_ready = Signal(str, object, str, object)      # set, model stamp, attribute, data: one Drafting section is worked out
     boRequested = Signal(str)                  # "bo1" | "bo3": emitted when a link or proxy requests a format change
     setRequested = Signal(str)                 # set code: emitted when programmatic select_set picks a modelled set
     FLASH_MS = FLASH_MS
@@ -531,12 +510,18 @@ class ReportTab(QWidget):
         self.dossier_task.result.connect(self._on_dossier_result)
         self.dossier_task.error.connect(self._on_dossier_error)
         self.dossier_task.ended.connect(self._update_controls)
+        self.draft_task = TaskController(self)                   # the Drafting sections that are not cached yet
+        self.draft_task.ended.connect(self._on_draft_ended)
+        self._draft_piece_ready.connect(self._on_draft_piece)
+        self._draft_set = ""                                     # the set `draft_task` works on
+        self._redo_draft: set[str] = set()                       # sets whose Drafting sections are to be made again (Recalculate report)
+        self._cancelled_key: tuple[str, str] | None = None       # the report whose loading was cancelled: not started again by itself
         self.task = TaskController(self)
         self.task.started.connect(self._on_started)
         self.task.progress.connect(lambda f, m: self.strip.update_progress(f, m))
         self.task.result.connect(self._on_result)
         self.task.error.connect(self._on_error)
-        self.task.cancelled.connect(lambda: self.strip.end("Cancelled"))
+        self.task.cancelled.connect(self._on_cancelled)
         self.task.ended.connect(self._on_ended)
 
         root = apply_page_layout(QVBoxLayout(self))
@@ -554,7 +539,9 @@ class ReportTab(QWidget):
         self.all_sets_btn.toggled.connect(self._on_all_sets_toggled)
         self.all_sets_btn.setVisible(False)
         head.addWidget(self.all_sets_btn)
-        head.addStretch(1)
+        self.strip = BusyStrip()                                       # in the header row: a page that is loading does not move the content
+        self.strip.cancelRequested.connect(self.task.cancel)
+        head.addWidget(self.strip, 1)
         self.more_btn, self.more_menu = more_button("More", self)
         self.more_btn.setToolTip("Recalculate report, printable cheat sheet, archetype dossier, and HTML export")
         self.refresh_action = QAction("Recalculate report", self.more_menu)
@@ -572,9 +559,6 @@ class ReportTab(QWidget):
         self.fmt_note.setWordWrap(True)
         self.fmt_note.setVisible(False)
         root.addWidget(self.fmt_note)
-        self.strip = BusyStrip()
-        self.strip.cancelRequested.connect(self.task.cancel)
-        root.addWidget(self.strip)
 
         # Non-widget compatibility proxies for scripts/ui_screenshots.py (`rt.fmt_bo3.click()`)
         self.fmt_bo1 = BoButtonProxy(
@@ -987,7 +971,7 @@ class ReportTab(QWidget):
         cur = next(iter(self._secs))
         if bar.maximum() > 0 and bar.value() >= bar.maximum() - 2:
             cur = list(self._secs)[-1]                               # (the last sections are too short to ever reach the top)
-        else:
+        elif bar.value() > 0:                                        # (at the very top it is the first section, also before the layout is done)
             for k, sec in self._secs.items():
                 if sec.mapTo(self.body, QPoint(0, 0)).y() <= bar.value() + NAV_LINE:
                     cur = k
@@ -1051,93 +1035,124 @@ class ReportTab(QWidget):
             return                                           # `_on_ended` starts the wanted one
         sc, fm = k
         self._task_key = k
-        # Color commitment and Diamond+ vs Bronze–Gold picks are format-independent, but Refresh still
-        # invokes them with refresh=False so their cache signature detects pick-file or model changes.
-        need_cc = refresh or (sc not in self.commitments)
-        need_drp = refresh or (sc not in self.draft_ranks)
-        need_ds = refresh or (sc not in self.draft_sleepers)
-
-        def _check_cancel(cancel) -> None:
-            if cancel is not None and cancel.is_set():
-                raise Cancelled("Cancelled")
+        self._cancelled_key = None
 
         def job(progress, cancel):
             def _step(msg: str, frac: float) -> None:
-                _check_cancel(cancel)
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled("Cancelled")
                 if progress is not None:
                     progress(frac, msg)
 
             rep = self.api.set_report(sc, fm, refresh=refresh, progress=progress, cancel=cancel)
-            _step("Loading opening-hand summary…", 0.72)
-            mull = None
-            mfn = getattr(self.api, "mulligan_summary", None)
-            if mfn is not None:
-                try:
-                    mull = mfn(sc, fm, refresh=refresh)
-                except Exception:  # noqa: BLE001 - descriptive replay section never fails the report
-                    mull = dict(available=False, set_code=sc, fmt=fm, min_hands=200,
-                                reason=f"No replay data is available for {sc}.")
-            ds = None
-            if need_ds:
-                _step("Loading draft value vs pick summary…", 0.78)
-                dfn = getattr(self.api, "draft_sleepers", None)
-                if dfn is not None:
-                    try:
-                        ds = dfn(sc, refresh=refresh)
-                    except Exception:  # noqa: BLE001 - descriptive draft section never fails the report
-                        ds = dict(available=False, set_code=sc,
-                                  reason=f"No PremierDraft pick file is available for {sc}.")
-            _step("Loading pool luck…", 0.81)
-            pl_d = None
-            plfn = getattr(self.api, "pool_luck", None)
-            if plfn is not None:
-                try:
-                    pl_d = plfn(sc, fm, refresh=refresh)
-                except Exception:  # noqa: BLE001 - descriptive pool luck section never fails the report
-                    pl_d = dict(available=False, set_code=sc, fmt=fm,
-                                reason=f"Pool luck data is not available for {sc}.")
-            _step("Loading splash economics…", 0.84)
-            spl_ec = None
-            sfn = getattr(self.api, "splash_economics", None)
-            if sfn is not None:
-                try:
-                    spl_ec = sfn(sc, fm, refresh=refresh)
-                except Exception:  # noqa: BLE001 - descriptive splash economics section never fails the report
-                    spl_ec = dict(available=False, set_code=sc, fmt=fm,
-                                  reason=f"Splash economics data is not available for {sc}.")
-            _step("Loading archetype win profiles…", 0.90)
-            aw = None
-            afn = getattr(self.api, "archetype_wins", None)
-            if afn is not None:
-                try:
-                    aw = afn(sc, fm, refresh=refresh)
-                except Exception:  # noqa: BLE001 - descriptive replay section never fails the report
-                    aw = dict(available=False, set_code=sc, fmt=fm, min_games=200,
-                              reason=f"No replay data is available for {sc}.")
-            cc = None
-            if need_cc:
-                _step("Loading color commitment…", 0.94)
-                cfn = getattr(self.api, "color_commitment", None)
-                if cfn is not None:
-                    try:
-                        cc = cfn(sc, refresh=False)
-                    except Exception:  # noqa: BLE001 - descriptive draft commitment section never fails the report
-                        cc = dict(available=False, set_code=sc,
-                                  reason=f"No PremierDraft pick file is registered for {sc}.")
-            drp = None
-            if need_drp:
-                _step("Loading Diamond+ vs Bronze–Gold picks…", 0.98)
-                drfn = getattr(self.api, "draft_rank_picks", None)
-                if drfn is not None:
-                    try:
-                        drp = drfn(sc, refresh=False)
-                    except Exception:  # noqa: BLE001 - descriptive draft picking section never fails the report
-                        drp = dict(available=False, set_code=sc,
-                                   reason=f"No PremierDraft pick file is available for {sc}.")
-            _check_cancel(cancel)
-            return dict(_report_bundle=True, _refreshed=bool(refresh), report=rep, mulligans=mull, draft_sleepers=ds, pool_luck=pl_d, splash_econ=spl_ec, arch_wins=aw, color_commitment=cc, draft_ranks=drp)
+            out = dict(_report_bundle=True, _refreshed=bool(refresh), report=rep)
+            for name, msg, frac in REPORT_PIECES:
+                _step(msg, frac)
+                out[name] = self._piece(name, (sc, fm), refresh)
+            _step("", 1.0)
+            return out
 
         self.task.run(job, label=f"report {sc} {fm}")
+
+    def _piece(self, name: str, args: tuple, refresh: bool) -> dict | None:
+        """One section's data, `api.<name>(*args)` (worker thread); None when the backend has no such function.  A failure never takes the
+        report with it: the section says so and the error log has the details."""
+        fn = getattr(self.api, name, None)
+        if fn is None:
+            return None
+        try:
+            return fn(*args, refresh=refresh)
+        except Cancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 - recorded, and shown in the section
+            if is_busy_exc(exc):
+                return dict(available=False, failed=True, reason="The set is being recalculated: this section comes back when that has finished.")
+            record_error(f"report section {name} {' '.join(args)}", traceback.format_exc())
+            return dict(available=False, failed=True, reason=SECTION_FAILED)
+
+    # ------------------------------------------------------------------ the draft sections (slow the first time: they read the pick files)
+    def _load_draft_pieces(self) -> None:
+        """Work out the missing Drafting sections of the set on screen, in the background; each takes its place when it is ready.  Only in
+        Draft mode, where they are shown."""
+        rep = self.current
+        if self._mode != "draft" or rep is None:
+            return
+        sc = str(rep.get("set_code") or "")
+        if self.draft_task.running:                          # (`draft_task.ended` calls this again)
+            if self._draft_set != sc:
+                self.draft_task.cancel()                     # another set's: stop after the section it is at
+            return
+        refresh = sc in self._redo_draft
+        todo = [(name, attr) for name, attr, _key in DRAFT_PIECES
+                if getattr(self.api, name, None) is not None and (refresh or sc not in getattr(self, attr))]
+        if not sc or not todo or sc in self.calculating:
+            return
+        built = self.built.get(sc)
+        self._redo_draft.discard(sc)
+        self._draft_set = sc
+
+        def job(progress, cancel):
+            for name, attr in todo:
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled("Cancelled")
+                # only the value section is made again on Refresh: the other two notice changed pick files by themselves
+                self._draft_piece_ready.emit(sc, built, attr, self._piece(name, (sc,), refresh and name == "draft_sleepers"))
+
+        self.draft_task.run(job, label=f"draft sections {sc}")
+
+    def settled(self) -> bool:
+        """Nothing of the page on screen is still being worked out."""
+        rep = self.current
+        return not self.task.running and not self.draft_task.running and (self._mode != "draft" or rep is None or all(
+            getattr(self.api, name, None) is None or rep.get("set_code") in getattr(self, attr) for name, attr, _k in DRAFT_PIECES))
+
+    def _on_draft_piece(self, sc: str, built: object, attr: str, data: object) -> None:
+        if self.built.get(sc) != built or not isinstance(data, dict):
+            return                                           # made for a model that has been replaced meanwhile
+        getattr(self, attr)[sc] = data
+        self._redraw_draft_section(sc, next(key for _n, a, key in DRAFT_PIECES if a == attr))
+
+    def _redraw_draft_section(self, sc: str, key: str) -> None:
+        """Put the Drafting section `key` in the place of the one on screen; the reader's place and the open sections stay."""
+        old = self._secs.get(key)
+        if old is None or self.current is None or self.current.get("set_code") != sc or self._loaded_key is None or self._loaded_key[0] != sc:
+            return
+        new = {"draft_sleepers": lambda: self._draft_sleepers(sc), "commitment": lambda: self._color_commitment(self.current or {}),
+               "draft_ranks": lambda: self._draft_rank_picks(self.current or {})}[key]()
+        if new is None:
+            return
+        anchor = self._scroll_anchor()
+        new.set_open(old.is_open())
+        new.toggled.connect(self._on_section_toggled)
+        self.body_lay.replaceWidget(old, new)
+        self._secs[key] = new
+        old.setParent(None)
+        old.hide()
+        old.deleteLater()
+        if anchor is not None and anchor[0] is old:
+            anchor = (new, anchor[1])
+        self._restore_anchor(anchor)
+        QTimer.singleShot(0, self._fit_min_width)
+
+    def _on_draft_ended(self) -> None:
+        self._load_draft_pieces()                            # the set on screen may have changed meanwhile
+
+    def _waiting(self, sec: "Section", name: str) -> "Section | None":
+        """`sec` for a piece that has not arrived: it says so (None when the backend cannot make it)."""
+        if getattr(self.api, name, None) is None:
+            return None
+        if name in {n for n, _a, _k in DRAFT_PIECES}:
+            sec.sentence("Working this out from the pick files. The first time can take a minute or two; you can keep using the app.", bullet=False)
+            bar = QProgressBar()
+            bar.setObjectName("busyBar")
+            bar.setTextVisible(False)
+            bar.setRange(0, 0)
+            bar.setFixedHeight(max(6, round(self.fontMetrics().height() * 0.4)))
+            bar.setMaximumWidth(360)
+            sec.lay.addWidget(bar)
+        else:
+            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+        return sec
 
     def _load_cross(self) -> None:
         if self.cross is not None:
@@ -1179,6 +1194,20 @@ class ReportTab(QWidget):
     def _on_started(self) -> None:
         self.strip.begin("Reading the report…")
         self._update_controls()
+        QTimer.singleShot(LOADING_AFTER_MS, self._say_loading)
+
+    def _say_loading(self) -> None:
+        """The page while its report takes a while to open: what is on the way instead of the previous set's report (or of a hint)."""
+        k = self._task_key
+        if self.task.running and k == self.key() and self._loaded_key != k and k[0] not in self.calculating:
+            self.current, self._loaded_key = None, None
+            self._show_message("Loading the lessons of all your sets…" if k[0] == ALL else f"Loading the {k[0]} report…")
+
+    def _on_cancelled(self) -> None:
+        self.strip.end("Cancelled")
+        if self._loaded_key != self._task_key and self._task_key == self.key():
+            self._cancelled_key = self._task_key
+            self._show_message("Loading was cancelled. Open this tab again to load the report.")
 
     def _on_result(self, rep: object) -> None:
         if not isinstance(rep, dict):
@@ -1193,49 +1222,21 @@ class ReportTab(QWidget):
             self.cross = rep
             self.strip.end("Ready")
             return
-        mull = None
-        ds = None
-        pl_d = None
-        spl_ec = None
-        aw = None
-        cc = None
-        drp = None
+        pieces: dict = {}
         refreshed = False
         if rep.get("_report_bundle"):
-            refreshed = bool(rep.get("_refreshed"))
-            mull = rep.get("mulligans")
-            ds = rep.get("draft_sleepers")
-            pl_d = rep.get("pool_luck")
-            spl_ec = rep.get("splash_econ")
-            aw = rep.get("arch_wins")
-            cc = rep.get("color_commitment")
-            drp = rep.get("draft_ranks")
-            rep = rep["report"]
+            pieces, refreshed, rep = rep, bool(rep.get("_refreshed")), rep["report"]
         k = (rep["set_code"], rep["fmt"])
         # Replace cached entries only once the fresh result arrives (never discard before the job finishes)
         self.reports[k] = rep
-        if mull is not None:
-            self.mulligans[k] = mull
-        elif refreshed:
-            self.mulligans.pop(k, None)
-        if ds is not None:
-            self.draft_sleepers[rep["set_code"]] = ds
-        if pl_d is not None:
-            self.pool_luck_data[k] = pl_d
-        elif refreshed:
-            self.pool_luck_data.pop(k, None)
-        if spl_ec is not None:
-            self.splash_econ[k] = spl_ec
-        elif refreshed:
-            self.splash_econ.pop(k, None)
-        if aw is not None:
-            self.arch_wins[k] = aw
-        elif refreshed:
-            self.arch_wins.pop(k, None)
-        if cc is not None:
-            self.commitments[rep["set_code"]] = cc
-        if drp is not None:
-            self.draft_ranks[rep["set_code"]] = drp
+        for name, store in (("mulligan_summary", self.mulligans), ("pool_luck", self.pool_luck_data), ("splash_economics", self.splash_econ),
+                            ("archetype_wins", self.arch_wins)):
+            if pieces.get(name) is not None:
+                store[k] = pieces[name]
+            elif refreshed:
+                store.pop(k, None)
+        if refreshed:
+            self._redo_draft.add(rep["set_code"])
         if refreshed and self._loaded_key == k:
             self._loaded_key = None
         self.strip.end("Report ready" if not rep.get("cached") else "Ready")
@@ -1265,7 +1266,8 @@ class ReportTab(QWidget):
             return
         if k is not None and k in self.reports and self._loaded_key != k:
             self.load()
-        elif k is not None and k not in self.reports and k[0] not in self.calculating and self.isVisible() and self._loaded_key != k:
+        elif k is not None and k not in self.reports and k[0] not in self.calculating and self.isVisible() and self._loaded_key != k \
+                and k != self._cancelled_key:
             if not self.message.text().startswith("The report could not"):
                 self.load()
 
@@ -1353,19 +1355,8 @@ class ReportTab(QWidget):
         self._prov_task_set = code
 
         def prov_job(progress, cancel):
-            prov_data = None
-            if pfn is not None:
-                try:
-                    prov_data = pfn(code, refresh=refresh)
-                except Exception:  # noqa: BLE001
-                    prov_data = dict(available=False, set_code=code, reason=f"No PremierDraft pick file is available for {code}.")
-            ds_data = None
-            if has_model and dfn is not None:
-                try:
-                    ds_data = dfn(code, refresh=refresh)
-                except Exception:  # noqa: BLE001
-                    ds_data = dict(available=False, set_code=code, provisional=True,
-                                   reason=f"No PremierDraft pick file is available for {code}.")
+            prov_data = self._piece("draft_provisional_insights", (code,), refresh)
+            ds_data = self._piece("draft_sleepers", (code,), refresh) if has_model else None
             return dict(_provisional_bundle=True, set_code=code, provisional_insights=prov_data, draft_sleepers=ds_data)
 
         self.provisional_task.run(prov_job, label=f"provisional draft {code}")
@@ -1479,6 +1470,7 @@ class ReportTab(QWidget):
 
     def wait(self, ms: int = 8000) -> None:
         self.task.wait(ms)
+        self.draft_task.wait(ms)
         self.provisional_task.wait(ms)
         self.pool_task.wait(ms)
         self.cheat_task.wait(ms)
@@ -1505,6 +1497,7 @@ class ReportTab(QWidget):
         self._render_report()
         self._pool_changed()
         self._update_controls()
+        self._load_draft_pieces()
 
     def _render_report(self) -> None:
         rep = self.current
@@ -1947,7 +1940,7 @@ class ReportTab(QWidget):
         gl = rep["glance"]
         lab = muted(QLabel(
             f"Based on {gl['n_decks']:,} real {'Best of 1' if rep['fmt'] == 'bo1' else 'Best of 3'} Sealed decks "
-            f"({gl['n_games']:,} games) on 17lands.  Win rates are always compared between players of the same skill, and given in "
+            f"({gl['n_games']:,} games) on 17Lands.  Win rates are always compared between players of the same skill, and given in "
             f"<b>points</b> (one point = one percentage point of the chance to win a game).  Each estimate carries a badge: Strong, Likely or Weak."))
         lab.setWordWrap(True)
         lab.setTextFormat(Qt.TextFormat.RichText)
@@ -1958,12 +1951,12 @@ class ReportTab(QWidget):
     def _glance(self, rep: dict) -> QWidget:
         gl = rep["glance"]
         sec = Section("The set at a glance", key="glance", short="Set at a glance")
-        row = FlowLayout(spacing=8)
+        row = FlowLayout(spacing=8, align="fill")
         host = QWidget()
         host.setLayout(row)
         if gl.get("median_turns") is not None:
             c = MetricCard("Typical game length")
-            c.set(f"{gl['median_turns']:.0f} turns", "median, as counted by 17lands")
+            c.set(f"{gl['median_turns']:.0f} turns", "median, as counted by 17Lands")
             row.addWidget(c)
         op = gl.get("on_play")
         if op:
@@ -1980,9 +1973,7 @@ class ReportTab(QWidget):
         c.set(f"{gl['n_decks']:,}", f"{gl['n_games']:,} games")
         row.addWidget(c)
         sec.lay.addWidget(host)
-        for t in gl.get("text", []):
-            sec.sentence(t)
-        sec.note(rep["notes"]["glance"])
+        sec.note(rep["notes"]["glance"])                       # (`glance["text"]` says the tiles' numbers again: for the text export)
         return sec
 
     # --- pool luck (out-of-fold pool strength vs win rate)
@@ -2038,9 +2029,9 @@ class ReportTab(QWidget):
         pl = self.pool_luck_data.get(k)
         sec = Section("Pool luck", key="pool_luck", short="Pool luck")
         if pl is None:             # filled by the report job; never computed on the GUI thread
-            if getattr(self.api, "pool_luck", None) is None:
-                return None
-            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return self._waiting(sec, "pool_luck")
+        if pl.get("failed"):
+            sec.sentence(str(pl["reason"]), bullet=False)
             return sec
         if not pl.get("available"):
             reason = str(pl.get("reason") or "Not enough Sealed events in this format to compare pools.")
@@ -2127,9 +2118,9 @@ class ReportTab(QWidget):
         se = self.splash_econ.get(k)
         sec = Section("Splash economics by fixer count", key="splash_economics", short="Splash fixers")
         if se is None:             # filled by the report job; never computed on the GUI thread
-            if getattr(self.api, "splash_economics", None) is None:
-                return None
-            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return self._waiting(sec, "splash_economics")
+        if se.get("failed"):
+            sec.sentence(str(se["reason"]), bullet=False)
             return sec
         if not se.get("available"):
             reason = se.get("reason") or f"Not enough 2-color Sealed games in this format for splash economics."
@@ -2282,9 +2273,9 @@ class ReportTab(QWidget):
         m = self.mulligans.get(k)
         sec = Section("Opening-hand keep & mulligan rates", key="mulligans", short="Opening hands")
         if m is None:              # filled by the report job; never computed on the GUI thread
-            if getattr(self.api, "mulligan_summary", None) is None:
-                return None
-            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return self._waiting(sec, "mulligan_summary")
+        if m.get("failed"):
+            sec.sentence(str(m["reason"]), bullet=False)
             return sec
         if not m.get("available"):
             reason = m.get("reason") or f"No replay data is available for {rep['set_code']}."
@@ -2378,9 +2369,9 @@ class ReportTab(QWidget):
         ds = self.draft_sleepers.get(sc)
         sec = Section("Drafting: value vs pick position", key="draft_sleepers", short="Draft: value")
         if ds is None:             # filled by the report job; never computed here (a cold run fits Draft values: about a minute)
-            if getattr(self.api, "draft_sleepers", None) is None:
-                return None
-            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return self._waiting(sec, "draft_sleepers")
+        if ds.get("failed"):
+            sec.sentence(str(ds["reason"]), bullet=False)
             return sec
         if not ds.get("available"):
             reason = ds.get("reason") or f"No PremierDraft pick file is available for {sc}."
@@ -2578,9 +2569,9 @@ class ReportTab(QWidget):
         aw = self.arch_wins.get(k)
         sec = Section("How each archetype wins", key="archetype_wins", short="How they win")
         if aw is None:             # filled by the report job; never computed on the GUI thread
-            if getattr(self.api, "archetype_wins", None) is None:
-                return None
-            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return self._waiting(sec, "archetype_wins")
+        if aw.get("failed"):
+            sec.sentence(str(aw["reason"]), bullet=False)
             return sec
         if not aw.get("available"):
             reason = aw.get("reason") or f"No replay data is available for {rep['set_code']}."
@@ -2731,9 +2722,9 @@ class ReportTab(QWidget):
         cc = self.commitments.get(sc)
         sec = Section("Drafting: color commitment", key="commitment", short="Draft: colors")
         if cc is None:             # filled by the report job; never computed on the GUI thread
-            if getattr(self.api, "color_commitment", None) is None:
-                return None
-            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return self._waiting(sec, "color_commitment")
+        if cc.get("failed"):
+            sec.sentence(str(cc["reason"]), bullet=False)
             return sec
         sec.lay.addWidget(ColorCommitmentPanel(cc))
         return sec
@@ -2744,9 +2735,10 @@ class ReportTab(QWidget):
         data = self.draft_ranks.get(sc)
         sec = Section("Drafting: Diamond+ vs Bronze–Gold", key="draft_ranks", short="Draft: Diamond+")
         if data is None:           # filled by the report job; never computed on the GUI thread
-            if getattr(self.api, "draft_rank_picks", None) is None:
-                return None
-            sec.sentence("This summary is not ready yet: it is made with the report. Refresh the report to make it.", bullet=False)
+            return self._waiting(sec, "draft_rank_picks")
+
+        if data.get("failed"):
+            sec.sentence(str(data["reason"]), bullet=False)
             return sec
 
         def make_link(name: str, caption: str) -> CardLink:
@@ -3465,7 +3457,7 @@ class ReportTab(QWidget):
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(5, 1)
         self._grid_header(grid, [("Colors", ""), ("Going first (points)", "Win rate on the play minus on the draw, first games, players of the same skill. " + POINTS_TIP),
-                                 ("How sure?", BADGE_TIP), ("Typical game", "Median number of turns, as counted by 17lands"),
+                                 ("How sure?", BADGE_TIP), ("Typical game", "Median number of turns, as counted by 17Lands"),
                                  ("Mulligans", "Share of games that start with a mulligan (a plain figure, not adjusted for skill)"),
                                  ("Splash pay-off (points)", "Win rate of the decks that splash this color against the same pair without a splash. Only Likely or Strong results are shown.")],
                            right=(1, 3, 4))
@@ -3678,7 +3670,7 @@ class ReportTab(QWidget):
         sec = Section("About these numbers", key="notes", short="About the numbers")
         fmt = "Best of 1" if rep["fmt"] == "bo1" else "Best of 3"
         sec.sentence(
-            f"This analysis rests on {n['n_games']:,} {fmt} games of {n['n_decks']:,} Sealed decks ({n['n_drafts']:,} events, {n['date_from']} to {n['date_to']}) on 17lands.  "
+            f"This analysis rests on {n['n_games']:,} {fmt} games of {n['n_decks']:,} Sealed decks ({n['n_drafts']:,} events, {n['date_from']} to {n['date_to']}) on 17Lands.  "
             f"A card is judged only with at least {n['min_eligible']} decks that could play it and {n['min_exposure']} games with it in the deck "
             f"(below {n['thin_exposure']:,} games it is marked limited data); a color pair needs {n['min_pair_decks']} decks, a splash color {n['min_splash_decks']} "
             f"and a deck-shape band {n['min_band_decks']}.  Strong means it would be very surprising if it were luck, Likely means probably real, Weak means no clear "

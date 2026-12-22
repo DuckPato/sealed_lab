@@ -14,21 +14,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush
-from PySide6.QtWidgets import (
-    QApplication,
-    QButtonGroup,
-    QHBoxLayout,
-    QHeaderView,
-    QLabel,
-    QPushButton,
-    QRadioButton,
-    QTabWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QTableWidgetItem, QVBoxLayout, QWidget
 
 from sealed_lab import live_pick
 from sealed_lab.deck.arena import arena_name
@@ -115,7 +103,7 @@ class ColorsSoFarPanel(QWidget):
         cl.addWidget(self.color_bar)
 
         self.color_table = make_table(_COLOR_COLS)
-        resizable_columns(self.color_table, "draft_assistant_colors", flex=0)
+        resizable_columns(self.color_table, "draft_assistant_colors", flex=0, flex_fit_min=True)       # (a cut name would make Blue and Black look the same)
         self.color_table.setMinimumHeight(70)
 
         picks_part = QWidget()                                   # heading + table: one pane of the vertical splitter

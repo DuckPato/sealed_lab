@@ -64,7 +64,9 @@ def test_report_tab_never_computes_on_gui_thread_and_orders_sealed_before_draft(
         assert not set(draft_keys) & set(keys) and keys[-1] == "notes", f"bad Sealed page: {keys}"
         for r in range(rt.nav.count()):                                   # nav short names stay concise
             assert len(rt.nav.item(r).text()) <= 18, rt.nav.item(r).text()
+        assert not rt.draft_sleepers and not rt.commitments and not rt.draft_ranks      # nothing is worked out for a page nobody looks at
         rt.set_mode("draft")
+        _wait_until(app, rt.settled, what="draft sections")
         keys = list(rt._secs.keys())
         assert keys[-1] == "notes" and set(keys[:-1]) == set(draft_keys), f"bad Draft page: {keys}"
         for r in range(rt.nav.count()):
@@ -72,11 +74,22 @@ def test_report_tab_never_computes_on_gui_thread_and_orders_sealed_before_draft(
         rt.set_mode("sealed")
 
         # 2) Verify rendering with missing per-section caches NEVER calls API on the GUI thread
+        import threading
+
+        gui_thread, off_thread, release = threading.get_ident(), [], threading.Event()
+
+        def slow(name):
+            def fn(*_a, **_k):
+                off_thread.append((name, threading.get_ident() != gui_thread))
+                release.wait(10)
+                return dict(available=False, reason=f"{name} has arrived")
+            return fn
+
         for fn_name in ("mulligan_summary", "pool_luck", "splash_economics", "archetype_wins", "draft_sleepers", "color_commitment", "draft_rank_picks"):
             monkeypatch.setattr(
                 fake_api,
                 fn_name,
-                lambda *a, _n=fn_name, **k: pytest.fail(f"{_n} must never be called on the GUI thread"),
+                slow(fn_name),
             )
         rt.mulligans.clear()
         rt.pool_luck_data.clear()
@@ -93,7 +106,15 @@ def test_report_tab_never_computes_on_gui_thread_and_orders_sealed_before_draft(
             for sec_key in sec_keys:
                 sec = rt._secs[sec_key]
                 txt = " ".join(lab.text() for lab in sec.findChildren(QLabel)).lower()
-                assert "not ready yet" in txt, (sec_key, txt)
+                assert ("not ready yet" if mode == "sealed" else "working this out") in txt, (sec_key, txt)
+        # 3) the Drafting sections take their places when they arrive, one by one, and the page stays where it is
+        rt._secs["commitment"].set_open(False)
+        release.set()
+        _wait_until(app, rt.settled, what="draft sections")
+        assert [n for n, _off in off_thread] == ["draft_sleepers", "color_commitment", "draft_rank_picks"] and all(off for _n, off in off_thread)
+        txt = " ".join(lab.text() for lab in rt._secs["draft_sleepers"].findChildren(QLabel))
+        assert "draft_sleepers has arrived" in txt and list(rt._secs)[:3] == draft_keys
+        assert not rt._secs["commitment"].is_open()
     finally:
         rt.wait(3000)
         rt.close()

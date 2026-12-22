@@ -335,6 +335,7 @@ def _load(set_code: str) -> _SetIndex:
             try:
                 decks = pl.read_parquet(dp, columns=["deck_key", "n_lands", "n_cards"])
             except Exception:  # noqa: BLE001
+                log.warning("_load: failed, carrying on without it", exc_info=True)
                 decks = None
         runs, builds, events = _build_runs(games, builds, decks)
         has_pools = (cdir / "pools.parquet").exists()
@@ -1130,6 +1131,7 @@ def _get_replay_mull_info(idx: _SetIndex, shards: list[Path]) -> dict | None:
         idx._replay_mull_cache = dict(n_games=int(gdf.height), base_keep_rate=base_keep, mull1=mull1, mull2=mull2)
         return idx._replay_mull_cache
     except Exception:  # noqa: BLE001
+        log.warning("_get_replay_mull_info: failed, carrying on without it", exc_info=True)
         idx._replay_mull_cache = {}
         return None
 
@@ -1292,7 +1294,7 @@ def _pool_card_weights(idx: _SetIndex) -> dict[int, float]:
                         if corp_cid is not None and corp_cid in w:
                             w[corp_cid] = float(1.0 + 20.0 * abs(float(b_arr[i])))
     except Exception:  # noqa: BLE001 - rarity weights are already a good fallback
-        pass
+        log.warning("_pool_card_weights: failed, carrying on without it", exc_info=True)
     idx._card_weights = w
     return w
 
@@ -2222,7 +2224,7 @@ def _result_rows(idx: _SetIndex, page: pl.DataFrame) -> list[dict]:
                 sb = {c: n - main.get(c, 0) for c, n in pool.items() if c not in basics and n - main.get(c, 0) > 0}
                 sideboard = _card_lines(idx, sb)
                 if not exact.get(row["draft_id"], True):
-                    note = "Sideboard approximate: the pool 17lands logged changed between games."
+                    note = "Sideboard approximate: the pool 17Lands logged changed between games."
             else:
                 note = "No pool stored for this run."
         else:

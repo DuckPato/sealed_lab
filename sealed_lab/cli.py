@@ -75,7 +75,7 @@ def _print_deck(i: int, d, p_best=None, diff=None) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="sealed_lab cli", description="sealed_lab command line")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("add", help="register 17lands / Scryfall files or folders")
+    a = sub.add_parser("add", help="register 17Lands / Scryfall files or folders")
     a.add_argument("paths", nargs="+")
     s = sub.add_parser("status", help="show sets and their files")
     s.add_argument("set", nargs="?")
@@ -102,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--playdraw", default="auto", choices=["auto", "on", "off"],
                    help="card x play/draw interactions (Bo3 games-2-3 advice only; never the deck score): auto = only if it improves "
                         "held-out predictions with the usual confirmation")
+    c.add_argument("--themes", default="auto", choices=["auto", "on", "off"],
+                   help="cards whose text counts on a kind of card are worth more the more of that kind the deck has (draft formats only): "
+                        "auto = only if it improves held-out predictions with the usual confirmation")
     c.add_argument("--manasim", default="auto", choices=["auto", "v2", "v1"],
                    help="calibrated mana simulator (queue-specific hands/draws, real keep rule, card flow): auto = only if it "
                         "improves held-out predictions (95%% CI above zero), v2 = always, v1 = the original simulator")
@@ -109,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="card copies weighted by castability + expected dead cards: auto = ships unless a format is materially "
                         "worse on the hold-out (safety constraint), on = always, off = never")
     c.add_argument("--oppflags", default="off", choices=["auto", "on", "off"],
-                   help="opponent color flags (W U B R G multi-hot + number of colors) in the game covariates; default off because 17lands opp_colors are the colors shown during the game (docs/opp_flags/RESULT.md): auto = only if the "
+                   help="opponent color flags (W U B R G multi-hot + number of colors) in the game covariates; default off because 17Lands opp_colors are the colors shown during the game (docs/opp_flags/RESULT.md): auto = only if the "
                         "chain with them beats the chain without on the hold-out (confirmed on the later half), on = always, off = never")
     c.add_argument("--extra-draft", default="auto", choices=["auto", "on", "off"],
                    help="draft games of PickTwo / QuickDraft / Contender events: auto = keep them only if the plain chain with them beats the one "
@@ -167,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     ds.add_argument("set")
     ds.add_argument("--fmt", default="bo3", choices=["bo3", "bo1"])
     ds.add_argument("--out", default=None, help="output HTML file path (default: dossier_<SET>.html)")
-    sy = sub.add_parser("synth", help="write a synthetic 17lands-format data set")
+    sy = sub.add_parser("synth", help="write a synthetic 17Lands-format data set")
     sy.add_argument("outdir")
     sy.add_argument("--scale", type=float, default=1.0)
     sy.add_argument("--seed", type=int, default=0)
@@ -213,7 +216,7 @@ def _run(args) -> int:
                                confirm=not args.no_confirm, recency_scope=args.recency_scope,
                                leak_free=args.leak_free_folds, extra_draft=args.extra_draft,
                                theta_sigma=args.theta_sigma, playdraw=args.playdraw, oppflags=args.oppflags, quick=args.quick,
-                               draft_formats=args.draft_formats, draft_boot=args.draft_boot)
+                               draft_formats=args.draft_formats, draft_boot=args.draft_boot, themes=args.themes)
         _print_status(st)
         return 0
     if args.cmd == "build":

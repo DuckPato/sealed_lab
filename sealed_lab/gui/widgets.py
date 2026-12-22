@@ -183,10 +183,6 @@ class Splitter(QSplitter):
         return SplitHandle(self.orientation(), self)
 
 
-def _split_axis(split) -> int:
-    return 0 if split.orientation() == Qt.Orientation.Horizontal else 1
-
-
 def _split_total(split) -> int:
     return split.width() if split.orientation() == Qt.Orientation.Horizontal else split.height()
 
@@ -275,6 +271,11 @@ def semantic() -> dict[str, QColor]:
             "accent": QColor("#1f6feb")}
 
 
+def soft_border() -> str:
+    """The color of the thin borders of panels and tiles, for widgets with their own style."""
+    return _TOKENS[is_dark()]["border_soft"]
+
+
 def _dark_palette() -> QPalette:
     p = QPalette()
     c = QColor
@@ -307,13 +308,13 @@ ACCENT = "#2f6fd6"            # primary buttons, the selected tab, focus rings (
 # Color tokens of the two looks; everything neutral that is not here comes from the palette.
 _TOKENS = {
     False: dict(accent=ACCENT, accent_hover="#3d7fe8", accent_press="#2559ad", accent_text="#1b5bc4",
-                accent_tint="rgba(47,111,214,0.10)", border="#b9c0cb", border_soft="#d3d8e0", btn="#f6f7f9", btn_hover="#e9eef9",
+                accent_tint="rgba(47,111,214,0.10)", border="#c3c9d3", border_soft="#dfe3ea", btn="#ffffff", btn_hover="#e9eef9",
                 btn_press="#dbe4f6", hover="#e9eef9", scroll="#b4bbc7", scroll_hover="#8f98a8", tab_idle="#40474f", btn_off="#e4e7ec", off_text="#848c98",
-                ind_border="#7b8594", ind_fill="#ffffff", ind_off="#c9ced6"),
+                ind_border="#7b8594", ind_fill="#ffffff", ind_off="#c9ced6", surface="#ffffff"),
     True: dict(accent=ACCENT, accent_hover="#3d7fe8", accent_press="#2559ad", accent_text="#7db3ff",
                accent_tint="rgba(90,169,255,0.14)", border="#5a5e66", border_soft="#44474e", btn="#3a3c42", btn_hover="#454a57",
                btn_press="#343b4d", hover="#3b4254", scroll="#5d616b", scroll_hover="#838895", tab_idle="#c3c7ce", btn_off="#2c2e33", off_text="#8b909a",
-               ind_border="#959ba6", ind_fill="#1c1d20", ind_off="#55595f"),
+               ind_border="#959ba6", ind_fill="#1c1d20", ind_off="#55595f", surface="#2d2f34"),
 }
 
 
@@ -465,8 +466,9 @@ QTabWidget#mainTabs > QTabBar::tab:selected {{ border-bottom: 3px solid {t['acce
 /* ---- fields */
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{ border: 1px solid {t['border']}; border-radius: 0.35em;
     padding: 0.15em 0.4em; }}
-QPlainTextEdit, QTextEdit {{ padding: 0.3em; }}
-QComboBox {{ padding: 0.15em 0.1em 0.15em 0.4em; }}
+QPlainTextEdit, QTextEdit {{ padding: 0.3em; background-color: palette(base); }}
+QLineEdit, QSpinBox, QDoubleSpinBox {{ padding: 0.3em 0.4em; }}         /* as tall as a button, so a row of controls lines up */
+QComboBox {{ padding: 0.3em 0.1em 0.3em 0.5em; }}
 {combo_arrow}
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {{ border-color: {t['accent']}; }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{ border: 1px solid {t['accent']}; }}
@@ -477,7 +479,8 @@ QProgressBar#busyBar {{ border: 1px solid {t['ind_border']}; border-radius: 0.3e
 QProgressBar#busyBar::chunk {{ background-color: {t['accent']}; border-radius: 0.2em; }}
 
 /* ---- panels and lists */
-QFrame[card="true"] {{ border: 1px solid {t['border_soft']}; border-radius: 0.5em; }}
+QFrame[card="true"] {{ background-color: {t['surface']}; border: 1px solid {t['border_soft']}; border-radius: 0.5em; }}
+QFrame[card="true"] QFrame[card="true"] {{ background-color: palette(window); }}        /* a tile inside a panel */
 QFrame[card="true"][flash="true"] {{ border: 2px solid {t['accent']}; background-color: {t['accent_tint']}; }}
 QListWidget#reportNav {{ background: transparent; border: 0; outline: 0; }}
 QListWidget#reportNav::item {{ padding: 0.3em 0.6em; border-radius: 0.4em; }}
@@ -490,6 +493,8 @@ QFrame#poolStrip {{ background-color: {t['accent_tint']}; border: 1px solid {t['
 QFrame#floatingPreview {{ background-color: palette(window); border: 1px solid {t['accent']}; border-radius: 0.6em; }}
 QGroupBox {{ border: 1px solid {t['border_soft']}; border-radius: 0.5em; margin-top: 1.1em; padding: 0.5em; }}
 QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top left; left: 0.8em; padding: 0 0.3em; font-weight: 600; }}
+QAbstractScrollArea::corner {{ background: transparent; border: 0; }}
+QTableView {{ gridline-color: {t['border_soft']}; }}
 QTableView, QTreeView, QListView {{ border: 1px solid {t['border_soft']}; border-radius: 0.4em; selection-background-color: {t['accent']};
     selection-color: white; }}
 QHeaderView::section {{ background-color: palette(window); border: 0; border-bottom: 1px solid {t['border']}; padding: 0.3em 0.4em;
@@ -518,18 +523,18 @@ _theme: dict = dict(mode="auto", connected=False, busy=False)
 
 
 def _light_palette(app: QApplication) -> QPalette:
-    """The style's light palette. A system in dark mode can hand out a dark one: the neutral colors are then set here."""
-    pal = app.style().standardPalette()
-    if not is_dark(pal):
-        return pal
-    p = QPalette(QColor(239, 239, 239), QColor(239, 239, 239))
-    for role, c in ((QPalette.WindowText, "#000000"), (QPalette.Text, "#000000"), (QPalette.ButtonText, "#000000"), (QPalette.Base, "#ffffff"),
-                    (QPalette.AlternateBase, "#f7f7f7"), (QPalette.ToolTipBase, "#ffffdc"), (QPalette.ToolTipText, "#000000"),
-                    (QPalette.Light, "#ffffff"), (QPalette.Midlight, "#cacaca"), (QPalette.Mid, "#b8b8b8"), (QPalette.Dark, "#9f9f9f")):
-        p.setColor(role, QColor(c))
-    p.setColor(QPalette.PlaceholderText, QColor(0, 0, 0, 128))
+    """The light look: a cool light grey page, white panels and lists on it, near-black text, and a muted grey that still reads well."""
+    c = QColor
+    p = QPalette(c("#f3f4f7"), c("#f3f4f7"))
+    text, muted_text, disabled = c("#1c1f24"), c("#626a76"), c("#a9aeb7")
     for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
-        p.setColor(QPalette.Disabled, role, QColor("#bebebe"))
+        p.setColor(role, text)
+        p.setColor(QPalette.Disabled, role, disabled)
+    for role, col in ((QPalette.Base, "#ffffff"), (QPalette.AlternateBase, "#f7f8fa"), (QPalette.ToolTipBase, "#ffffff"), (QPalette.ToolTipText, "#1c1f24"),
+                      (QPalette.Light, "#ffffff"), (QPalette.Midlight, "#d5d9e0"), (QPalette.Mid, "#b3b9c3"), (QPalette.Dark, "#969daa"),
+                      (QPalette.Shadow, "#6d7480")):
+        p.setColor(role, c(col))
+    p.setColor(QPalette.PlaceholderText, muted_text)
     return p
 
 
@@ -716,31 +721,6 @@ def contrast_icon(color: QColor) -> QIcon:
     return QIcon(pm)
 
 
-def theme_icon(sun: bool, color: QColor) -> QIcon:
-    """A small sun or moon in `color` (kept for callers outside the window; the window's button uses `contrast_icon`)."""
-    pm = QPixmap(64, 64)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    if sun:
-        pen = QPen(color, 5.0)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
-        p.translate(32, 32)
-        for _ in range(8):
-            p.drawLine(QPointF(0, -21), QPointF(0, -28))
-            p.rotate(45)
-        p.setBrush(QBrush(color))
-        p.drawEllipse(QPointF(0, 0), 10, 10)
-    else:
-        moon, bite = QPainterPath(), QPainterPath()
-        moon.addEllipse(QPointF(30, 34), 24, 24)
-        bite.addEllipse(QPointF(42, 25), 21, 21)
-        p.fillPath(moon.subtracted(bite), QBrush(color))
-    p.end()
-    return QIcon(pm)
-
-
 def mono_font(delta: float = 0.0) -> QFont:
     f = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
     for fam in ("Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Menlo"):
@@ -899,10 +879,6 @@ class TabHeader(QWidget):
         self._at += 1
         return w
 
-    def add_spacing(self, px: int) -> None:
-        self.lay.insertSpacing(self._at, px)
-        self._at += 1
-
     def add_right(self, w: QWidget) -> QWidget:
         self.lay.addWidget(w)
         return w
@@ -1031,9 +1007,6 @@ class ElidedStatusBar(QStatusBar):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.clearMessage)
 
-    def full_message(self) -> str:
-        return self._full
-
     def _room(self) -> int:
         taken = sum(w.width() + 8 for w in self.findChildren(QLabel) if w.isVisible() and w.parent() is self)
         return max(self.width() - taken - 24, 60)
@@ -1071,9 +1044,10 @@ class FlowLayout(QLayout):
     """Left-to-right layout that starts a new row when the widgets do not fit the width (a row of buttons in a narrow panel wraps
     instead of forcing the panel wider).  Honours height-for-width, so it works inside scroll areas and boxes."""
 
-    def __init__(self, parent: QWidget | None = None, spacing: int = 6, clamp: bool = False):
+    def __init__(self, parent: QWidget | None = None, spacing: int = 6, clamp: bool = False, align: str = "center"):
         super().__init__(parent)
         self._items: list = []
+        self._align = align                  # in a row of different heights: "center" (controls), "top" (pictures with captions), "fill" (tiles)
         self._spacing = spacing
         self._clamp = clamp                  # True: a widget wider than the row is squeezed to the row (an elided label) instead of sticking out
         self.setContentsMargins(0, 0, 0, 0)
@@ -1118,6 +1092,15 @@ class FlowLayout(QLayout):
         m = self.contentsMargins()
         r = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
         x, y, row_h = r.x(), r.y(), 0
+        row: list[tuple] = []
+
+        def place() -> None:                           # the row is complete: its height is known
+            for item, px, size in row if apply else ():
+                h = row_h if self._align == "fill" else size.height()
+                dy = (row_h - h) // 2 if self._align == "center" else 0
+                item.setGeometry(QRect(px, y + dy, size.width(), h))
+            row.clear()
+
         for it in self._items:
             if it.isEmpty():
                 continue
@@ -1127,11 +1110,12 @@ class FlowLayout(QLayout):
             if it.hasHeightForWidth():                 # wrapped text may need more lines at this width than its size hint says
                 s = QSize(s.width(), max(s.height(), it.heightForWidth(s.width())))
             if x > r.x() and x + s.width() > r.right() + 1:
+                place()
                 x, y, row_h = r.x(), y + row_h + self._spacing, 0
-            if apply:
-                it.setGeometry(QRect(QPoint(x, y), s))
+            row.append((it, x, s))
             x += s.width() + self._spacing
             row_h = max(row_h, s.height())
+        place()
         return y + row_h - rect.y() + m.bottom()
 
 
@@ -1599,10 +1583,6 @@ class SetInfoStore(QObject):
 
     def label(self, code: str) -> str:
         return format_set_text(code, self.name(code))
-
-    def has_svg(self, code: str) -> bool:
-        sc = str(code or "").strip().upper()
-        return bool(self._svgs.get(sc))
 
     def pixmap(self, code: str, color: QColor | None = None, size: QSize | None = None, dpr: float = 1.0) -> QPixmap:
         sc = str(code or "").strip().upper()
@@ -2333,6 +2313,7 @@ class MetricCard(QFrame):
         lay.addWidget(self.caption)
         lay.addWidget(self.value)
         lay.addWidget(self.sub)
+        lay.addStretch(1)                               # a tile taller than its text (a neighbor has more lines): the text stays on top
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
 
     def set_tip(self, text: str) -> None:
@@ -2721,9 +2702,6 @@ class BusyStrip(QWidget):
         self.bar.setVisible(False)
         self.cancel_btn.setVisible(False)
 
-    def is_running(self) -> bool:
-        return self._running
-
     def begin(self, message: str = "Working…") -> None:
         self._running = True
         self.bar.setRange(0, 0)  # indeterminate until first progress
@@ -2869,6 +2847,9 @@ class ResultBadgeDelegate(FullTextTipDelegate):
         pill = QRectF(rx, ry, pill_w, pill_h)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(bd, 1.0))
+        if option.state & QStyle.StateFlag.State_Selected:          # the pill's color is see-through: it needs the table's ground, not the selection's
+            painter.setBrush(QBrush(option.palette.color(QPalette.ColorRole.Base)))
+            painter.drawRoundedRect(pill, pill_h / 2.0, pill_h / 2.0)
         painter.setBrush(QBrush(bg))
         painter.drawRoundedRect(pill, pill_h / 2.0, pill_h / 2.0)
         painter.setPen(fg)
@@ -2877,33 +2858,6 @@ class ResultBadgeDelegate(FullTextTipDelegate):
 
 
 SET_CODE_ROLE = Qt.ItemDataRole.UserRole + 38
-
-
-class SetCellDelegate(FullTextTipDelegate):
-    """Table item delegate for set cells (`SET_CODE_ROLE`): draws `[icon] [elided name]  [CODE]` so the code stays visible."""
-
-    def paint(self, painter: QPainter, option, index) -> None:
-        code = str(index.data(SET_CODE_ROLE) or "").strip().upper()
-        if not code:
-            super().paint(painter, option, index)
-            return
-        opt = QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
-        text = str(opt.text or "")
-        suffix = f"  {code}"
-        if text.endswith(suffix):
-            fm = QFontMetrics(opt.font)
-            icon_w = (opt.decorationSize.width() + 8) if not opt.icon.isNull() else 0
-            room = max(opt.rect.width() - 10 - icon_w, 8)
-            if fm.horizontalAdvance(text) > room:
-                head = text[: -len(suffix)]
-                sw = fm.horizontalAdvance(suffix)
-                if room > sw + fm.horizontalAdvance("…"):
-                    opt.text = fm.elidedText(head, Qt.TextElideMode.ElideRight, room - sw) + suffix
-                else:
-                    opt.text = fm.elidedText(code, Qt.TextElideMode.ElideRight, room)
-        style = opt.widget.style() if opt.widget else QApplication.style()
-        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
 
 
 def temp_flash(label: QLabel, text: str, ms: int = 2500) -> None:
@@ -2919,10 +2873,6 @@ def temp_flash(label: QLabel, text: str, ms: int = 2500) -> None:
                 pass
 
     QTimer.singleShot(ms, clear)
-
-
-def home_dir_hint() -> str:  # pragma: no cover - cosmetic
-    return str(Path.home())
 
 
 class CardPreview(QWidget):

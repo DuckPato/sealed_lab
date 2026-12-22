@@ -41,7 +41,7 @@ import re
 
 from sealed_lab import report as R
 from sealed_lab.model import design
-from sealed_lab.report_facts import FACTS_VERSION, FMT_WORD, FORMATS, LIKELY_UP, _fact
+from sealed_lab.report_facts import FACTS_VERSION, FORMATS, LIKELY_UP, _fact
 
 CROSS_VERSION = 1
 MIN_PATTERN = 3                      # R3

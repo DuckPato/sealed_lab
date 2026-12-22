@@ -239,7 +239,7 @@ def test_fallback_cards_without_scryfall(synth_dir, home, tmp_path):
     api.add_files([str(sub)])
     m = build_corpus("TST", n_jobs=2, fetch_scryfall=False)
     assert m["card_meta_sources"] == {"17lands": 156}
-    assert any("17lands cards.csv fallback" in w for w in m["warnings"])
+    assert any("17Lands cards.csv fallback" in w for w in m["warnings"])
     cards = load_corpus("TST")["cards"]
     truth = json.loads((synth_dir / "truth.json").read_text(encoding="utf-8"))
     r = {x["name"]: x for x in cards.iter_rows(named=True)}

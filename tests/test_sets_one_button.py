@@ -313,7 +313,7 @@ def test_cancel_while_calculating_keeps_old_model_and_skips_redownload(env, monk
 
 def test_offline_keeps_app_usable_and_local_update_works(env):
     _app, _dd, _tmp = env
-    fake_api.datasets_error = "offline or 17lands unreachable (ConnectionError)"
+    fake_api.datasets_error = "offline or 17Lands unreachable (ConnectionError)"
     win = _open_win()
     try:
         win.check_datasets(manual=True)
@@ -462,6 +462,61 @@ def test_ready_made_set_shows_ready_and_updates_only_when_new_data(env):
         _wait(lambda: _idle(win) and "Ready" in st.row_state_text("BND"), 15, "bundled set updated")
         assert st.row_action_buttons("BND") == {}
         assert any(f.kind == "game" for f in fake_api.set_status("BND").files)
+    finally:
+        _close_win(win)
+
+
+def test_ready_made_set_with_newer_data_says_what_is_new_and_why_all_files_are_needed(env):
+    _app, _dd, _tmp = env
+    fake_api.add_bundled_set("BND", built_at="2026-10-15 12:00")
+    win = _open_win()
+    try:
+        st = win.sets_tab
+        items = [fake_api.make_dataset_item("BND", "game", "TradSealed", "updated", 5 * (1 << 20)),
+                 fake_api.make_dataset_item("BND", "game", "Sealed", "needed", 10 * (1 << 20)),
+                 fake_api.make_dataset_item("BND", "draft", "PremierDraft", "new", 100 * (1 << 20))]
+        win.datasets.populate(items)
+        st.set_remote_items(items)
+        assert win.datasets.summary_label.text() == "New data for BND (15 MB)"
+        assert st.row_action_buttons("BND")["update"].text() == "Update (15 MB)"
+        st._select_code("BND")
+        _wait(lambda: st.panel.pending_box.isVisibleTo(st.panel), what="the panel's update box")
+        text = st.panel.pending_label.text()
+        assert "1 new or updated file on 17Lands: game_data_public.BND.TradSealed.csv.gz" in text
+        assert "calculates it on your computer from all its files (15 MB)" in text and "BND.Sealed" not in text
+    finally:
+        _close_win(win)
+
+
+def test_draft_models_of_a_ready_made_set_download_its_files_first(env):
+    """"Also build draft models" asks for a calculation, which needs the 17Lands files a ready-made set comes without."""
+    _app, _dd, _tmp = env
+    fake_api.add_bundled_set("BND", built_at="2026-10-15 12:00")
+    win = _open_win()
+    try:
+        st = win.sets_tab
+        st._select_code("BND")
+        _wait(lambda: st.panel.draft_box.isVisibleTo(st.panel) and _idle(win), what="the draft option")
+        assert "Ready" in st.row_state_text("BND") and st.row_action_buttons("BND") == {}
+        st.panel.draft_cb.setChecked(True)
+        _wait(lambda: _idle(win) and "Update available" in st.row_state_text("BND"), what="update offered")
+        assert st.row_action_buttons("BND")["update"].text() == "Update (10 MB)"
+        text = st.panel.pending_label.text()
+        assert "draft models" in text and "from all its files (10 MB)" in text and "new or updated" not in text
+        st.row_action_buttons("BND")["update"].click()
+        _wait(lambda: _idle(win) and "dbo1" in fake_api.set_status("BND").formats, 15, "calculated with draft models")
+        assert {f.event for f in fake_api.set_status("BND").files if f.kind == "game"} == {"Sealed", "TradSealed"}
+        # switched off again before anything ran: Ready, nothing asked
+        fake_api.add_bundled_set("BN2", built_at="2026-10-15 12:00")
+        st.refresh()
+        _wait(lambda: _idle(win) and st.status_for("BN2") is not None, what="second set")
+        st._select_code("BN2")
+        _wait(lambda: st.panel.code == "BN2" and st.panel.draft_box.isVisibleTo(st.panel) and _idle(win), what="its option")
+        st.panel.draft_cb.setChecked(True)
+        _wait(lambda: _idle(win) and "Update available" in st.row_state_text("BN2"), what="update offered")
+        st.panel.draft_cb.setChecked(False)
+        _wait(lambda: _idle(win) and "Ready" in st.row_state_text("BN2"), what="ready again")
+        assert st.row_action_buttons("BN2") == {}
     finally:
         _close_win(win)
 

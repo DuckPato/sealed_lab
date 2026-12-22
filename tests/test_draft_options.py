@@ -29,6 +29,15 @@ def test_option_roundtrip_and_defaults(home):
     assert api.get_option("NEO", "draft_formats") is False                      # per set
 
 
+def test_a_set_that_came_with_draft_models_keeps_them_at_the_next_update(home):
+    _model("TRK", formats=("bo3", "bo1", "dbo3", "dbo1"))                       # a ready-made set: no choice was stored for it
+    _model("FRA")
+    assert api.get_option("TRK", "draft_formats") is True and api.get_option("FRA", "draft_formats") is False
+    assert not api._options_path("TRK").exists()                                # (reading writes nothing)
+    api.set_option("TRK", "draft_formats", False)
+    assert api.get_option("TRK", "draft_formats") is False                      # the user's own choice counts
+
+
 def test_switch_on_without_draft_models_marks_the_set_pending(home):
     _model("MSH")
     assert not api.set_status("MSH").stale

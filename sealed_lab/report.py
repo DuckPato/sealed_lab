@@ -318,7 +318,7 @@ def glance_text(gl: dict, fmt: str) -> list[str]:
     """Plain sentences for the section."""
     out = []
     if gl.get("median_turns") is not None:
-        out.append(f"A typical game lasts {gl['median_turns']:.0f} turns (as counted by 17lands).")
+        out.append(f"A typical game lasts {gl['median_turns']:.0f} turns (as counted by 17Lands).")
     op = gl.get("on_play")
     if op:
         d = op["diff_pp"]

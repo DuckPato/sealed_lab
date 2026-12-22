@@ -74,12 +74,13 @@ def stage_summary_named(summary: dict) -> dict:
 
 
 def fit_final(set_code: str, games_d: pl.DataFrame, formats: list[str], space, tmp: str, n_jobs: int, seed: int, n_boot: int,
-              cancel: "threading.Event | object | None", opts, prog: Progress, rn, memory, min_prior_games: int) -> dict:
+              cancel: "threading.Event | object | None", opts, prog: Progress, rn, memory, min_prior_games: int, extras: list | None = None) -> dict:
     """Final fit of the draft chains on all data (CV of every stage, lambda, stacking, structure terms, then the event bootstrap).
 
     `games_d`: `relabel(games)`; `formats`: the draft formats to fit ("dbo1" / "dbo3"); `space`: the deck space of the DEPLOYED Sealed
-    model (the same mana / castability features: the draft formats share the model's feature columns).  Components other than that
-    deck space (recency, attributes, cross-set prior, synergy, archetype columns, matchups, play/draw, opponent flags) are off.
+    model (the same mana / castability features: the draft formats share the model's feature columns), with the deck-theme columns when
+    that layer is applied (`extras` = its coefficient blocks, `decktheme.extras`).  Components other than those (recency, attributes,
+    cross-set prior, synergy, archetype columns, matchups, play/draw, opponent flags) are off.
     Returns dict(stages, fits, coefs) keyed by the slot names ("draft", "bo1", "bo3"); `coefs[slot]` has `n_boot + 1` rows."""
     from sealed_lab.model import cardvalue
     from sealed_lab.model.design import build_stage
@@ -99,7 +100,7 @@ def fit_final(set_code: str, games_d: pl.DataFrame, formats: list[str], space, t
         prior_ok = {n for n in stages if n in prior_names}
         prog(0.0, "Fitting the draft model chain on all data")
         fits = cardvalue.run_chain(stages, space.n_card, space.n_feat, d, n_jobs, seed=seed + 500, cancel=cancel,
-                                   progress=lambda fr, m: prog(0.5 * fr, m + " (draft)"), prior_ok=prior_ok, opts=opts)
+                                   progress=lambda fr, m: prog(0.5 * fr, m + " (draft)"), prior_ok=prior_ok, opts=opts, extras=extras)
         coefs = cardvalue.bootstrap(stages, fits, n_boot, d, n_jobs, slots, seed=seed + 900, cancel=cancel,
                                     progress=lambda fr, m: prog(0.5 + 0.5 * fr, m + " (draft)"), prior_ok=prior_ok)
     return dict(stages=stages, fits=fits, coefs=coefs)

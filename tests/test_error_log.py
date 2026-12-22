@@ -57,3 +57,32 @@ def test_native_crash_of_previous_session_goes_to_errors_log(home):
     assert "native crash in the previous session" in text and "compute_psi" in text
     crash.write_text("", encoding="utf-8")
     assert not entry._check_previous_crash(crash)
+
+
+def test_failures_the_app_carries_on_after_reach_the_error_log_once(home):
+    import logging
+
+    from sealed_lab.gui import workers
+
+    workers.install_error_log_handler()
+    workers.install_error_log_handler()                       # (a second window: still one handler)
+    root = logging.getLogger("sealed_lab")
+    handlers = [h for h in root.handlers if isinstance(h, workers.ErrorLogHandler)]
+    assert len(handlers) == 1
+    log = logging.getLogger("sealed_lab.some_part")
+
+    def go(exc: Exception) -> None:
+        try:
+            raise exc
+        except Exception:
+            log.warning("some part failed", exc_info=True)
+    try:
+        for _ in range(3):
+            go(KeyError("a real bug"))
+            go(FileNotFoundError("no such file: normal for a set without that data"))
+        log.warning("only a remark")
+        text = workers.error_log_path().read_text(encoding="utf-8")
+        assert text.count("some part failed") == 1 and "KeyError: 'a real bug'" in text
+        assert "FileNotFoundError" not in text and "only a remark" not in text
+    finally:
+        root.removeHandler(handlers[0])

@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import gzip
 import json
-import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1029,7 +1028,3 @@ def generate(out_dir: str | Path, set_code: str = "TST", seed: int = 0, scale: f
     p.write_text(json.dumps(_heldout(world, n_heldout, seed), ensure_ascii=False), encoding="utf-8")
     files["heldout"] = str(p)
     return dict(out_dir=str(out), set_code=set_code, files=files, n_games=n_games, seed=seed, scale=scale)
-
-
-def load_heldout(out_dir: str | Path) -> list[dict]:
-    return json.loads((Path(out_dir) / "heldout_pools.json").read_text(encoding="utf-8"))

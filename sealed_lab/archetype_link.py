@@ -225,7 +225,7 @@ def compose(a: dict, main: str, third: int | None, score: float | None = None) -
             tail = (f"that end: {R.signed(e['effect_pp'])} points, {BADGE_WORD[e['badge']]}" if claim
                     else "that end shows no clear difference from an average deck")
             parts.append(f"Style: closer to the '{e['label']}' end ({tail}).")
-    parts.append("Observed in 17lands data; the builder does not use archetypes.")
+    parts.append("Observed in 17Lands data; the builder does not use archetypes.")
     out["text"] = " ".join(parts)
     return out
 

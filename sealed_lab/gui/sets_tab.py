@@ -3,6 +3,7 @@ quiet folder row, summary panel on the right, and Advanced / Log drawers under M
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -39,7 +40,7 @@ from sealed_lab.ingest.setinfo import order_sets
 from sealed_lab.types import Cancelled, SetStatus
 
 from . import helptext as H
-from .datasets_ui import default_selected_items, human_size, is_default_selected
+from .datasets_ui import default_selected_items, human_size
 from .set_panel import SetPanel, fmt_short_date, fmt_time
 from .widgets import (
     ElidedLabel,
@@ -70,7 +71,7 @@ from .widgets import (
 from .workers import TaskController, is_closing
 
 EMPTY_NO_SETS = (
-    "No sets yet. Download one from 17Lands (Data > Check for new 17lands data), or put 17lands files in the data folder "
+    "No sets yet. Download one from 17Lands (Data > Check for new 17Lands data), or put 17Lands files in the data folder "
     "above, one sub-folder per set."
 )
 RECENCY_ITEMS = [("Auto", "auto"), ("On", "on"), ("Off", "off")]
@@ -286,6 +287,7 @@ class SetsTab(QWidget):
     errorOccurred = Signal(str, str)              # short message, full traceback
     busyChanged = Signal(bool)                    # something is downloading, calculating, queued or being scanned
     calcSetChanged = Signal(str)                  # the set being calculated right now ("" = none)
+    setCalculated = Signal(str)                    # a calculation finished well
     reportMissing = Signal(str)
     dataDirChanged = Signal(str)
     downloadRequested = Signal(list)              # kept for compatibility
@@ -298,7 +300,8 @@ class SetsTab(QWidget):
         self.statuses: list[SetStatus] = []
         self.untracked: list[dict] = []
         self.remote_items: dict[str, list] = {}          # set_code -> list[DatasetItem] from check_new_datasets
-        self._untracked_items: dict[str, list] = {}      # set_code -> list[DatasetItem] from dataset_files_for_set (cached, no network)
+        # set_code -> list[DatasetItem] from dataset_files_for_set (cached, no network): sets not added, ready-made sets to be calculated
+        self._untracked_items: dict[str, list] = {}
         self.release: dict[str, str] = {}                # set code -> release date (newest set first)
         self.overviews: dict[str, dict] = {}
         self._ov_sig: dict[str, tuple] = {}
@@ -387,7 +390,7 @@ class SetsTab(QWidget):
 
         self.folder_btn = QPushButton("Folder…")
         self.folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.folder_btn.setToolTip("Manage the 17lands data folder")
+        self.folder_btn.setToolTip("Manage the 17Lands data folder")
         self.folder_menu = QMenu(self.folder_btn)
         self.folder_menu.setToolTipsVisible(True)
         self.change_action = self.folder_menu.addAction("Change folder…")
@@ -397,12 +400,12 @@ class SetsTab(QWidget):
         self.open_action.setToolTip("Show the data folder in the file explorer")
         self.open_action.triggered.connect(self.open_folder)
         self.scan_action = self.folder_menu.addAction("Look for new files")
-        self.scan_action.setToolTip("Look for new or changed 17lands files in the folder now (also happens automatically)")
+        self.scan_action.setToolTip("Look for new or changed 17Lands files in the folder now (also happens automatically)")
         self.scan_action.triggered.connect(lambda: self.rescan(manual=True))
         self.folder_btn.setMenu(self.folder_menu)
         self.header.add(self.folder_btn)
 
-        self.folder_help = help_button("17lands files placed in this folder are picked up automatically.")
+        self.folder_help = help_button("17Lands files placed in this folder are picked up automatically.")
         self.header.add(self.folder_help)
 
         self.scan_label = self.header.status
@@ -417,10 +420,10 @@ class SetsTab(QWidget):
         self.recalc_action.setToolTip("Refit the selected set with the current Advanced settings")
         self.recalc_action.triggered.connect(self.calculate)
         self.set_folder_action = self.more_menu.addAction("Choose folder for this set…")
-        self.set_folder_action.setToolTip("Read the selected set's 17lands files from a folder of its own")
+        self.set_folder_action.setToolTip("Read the selected set's 17Lands files from a folder of its own")
         self.set_folder_action.triggered.connect(self._choose_selected_set_folder)
         self.remove_action = self.more_menu.addAction("Remove set…")
-        self.remove_action.setToolTip("Remove this set's model and app data; your 17lands files on disk stay untouched")
+        self.remove_action.setToolTip("Remove this set's model and app data; your 17Lands files on disk stay untouched")
         self.remove_action.triggered.connect(self.remove_set)
         self.more_menu.addSeparator()
         self.advanced_action = self.more_menu.addAction("Advanced")
@@ -461,7 +464,7 @@ class SetsTab(QWidget):
         self.more_sets_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.more_sets_btn.setArrowType(Qt.ArrowType.RightArrow)
         self.more_sets_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.more_sets_btn.setToolTip("Show or hide sets found on disk or on 17lands that are not added yet")
+        self.more_sets_btn.setToolTip("Show or hide sets found on disk or on 17Lands that are not added yet")
         self.more_sets_btn.toggled.connect(self._on_more_sets_toggled)
         self.more_sets_btn.setVisible(False)
         ll.addWidget(self.more_sets_btn, 0, Qt.AlignmentFlag.AlignLeft)
@@ -849,7 +852,7 @@ class SetsTab(QWidget):
         self._sync_watcher()
 
     def choose_folder(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "17lands data folder", self.data_dir())
+        d = QFileDialog.getExistingDirectory(self, "17Lands data folder", self.data_dir())
         if d:
             self.set_data_dir(d)
 
@@ -916,9 +919,15 @@ class SetsTab(QWidget):
         sc = code.upper()
         if sc in self.remote_items:
             return default_selected_items(self.remote_items[sc])
-        if self.status_for(sc) is None and sc in self._untracked_items:
+        st = self.status_for(sc)
+        if (st is None or self._needs_files(st)) and sc in self._untracked_items:
             return default_selected_items(self._untracked_items[sc])
         return []
+
+    @staticmethod
+    def _needs_files(st: SetStatus) -> bool:
+        """A ready-made set that is to be calculated on this computer: its 17Lands files have to be downloaded first."""
+        return bool(getattr(st, "note", "") and st.stale)
 
     def _download_bytes_for(self, code: str) -> int:
         its = self._default_remote_for(code)
@@ -1018,7 +1027,7 @@ class SetsTab(QWidget):
             if u.get("n_local"):
                 bits.append(f"{u['n_local']} file(s) on disk")
             if u.get("n_remote"):
-                bits.append(f"{u['n_remote']} on 17lands")
+                bits.append(f"{u['n_remote']} on 17Lands")
             can_add = bool(u.get("folder") or u.get("n_remote") or rem)
             return dict(key="unadded", text="Not added", role=None,
                         tip=H.set_status_tip("unadded", " · ".join(bits)),
@@ -1028,7 +1037,7 @@ class SetsTab(QWidget):
         if st.note and st.has_model and not st.stale and not any(f.kind == "game" for f in st.files):
             if rem:
                 return dict(key="update", text="Update available", role="warn",
-                            tip=H.set_status_tip("update", f"{len(rem)} file(s) available on 17lands"),
+                            tip=H.set_status_tip("update", f"{len(rem)} file(s) available on 17Lands"),
                             action="update", size_bytes=dl_bytes)
             d = fmt_short_date(st.built_at)
             txt = f"Ready · Updated {d}" if d else "Ready"
@@ -1039,7 +1048,7 @@ class SetsTab(QWidget):
         if pick_only(st):
             if rem:
                 return dict(key="update", text="Update available", role="warn",
-                            tip=H.set_status_tip("update", f"{len(rem)} file(s) available on 17lands"),
+                            tip=H.set_status_tip("update", f"{len(rem)} file(s) available on 17Lands"),
                             action="update", size_bytes=dl_bytes)
             if st.has_model and getattr(st, "provisional", False) and not st.stale:
                 d = fmt_short_date(st.built_at)
@@ -1057,7 +1066,7 @@ class SetsTab(QWidget):
         if not any(f.kind == "game" for f in st.files):
             if rem:
                 return dict(key="update", text="Update available", role="warn",
-                            tip=H.set_status_tip("update", f"{len(rem)} file(s) available on 17lands"),
+                            tip=H.set_status_tip("update", f"{len(rem)} file(s) available on 17Lands"),
                             action="update", size_bytes=dl_bytes)
             return dict(key="empty", text="No game data", role="warn",
                         tip="This set has no 17Lands game data file yet.", action=None, size_bytes=0)
@@ -1066,7 +1075,7 @@ class SetsTab(QWidget):
         if rem or st.stale or not st.has_model:
             details: list[str] = []
             if rem:
-                details.append(f"{len(rem)} new or updated file(s) on 17lands")
+                details.append(f"{len(rem)} new or updated file(s) on 17Lands")
             if st.pending:
                 details.extend(str(p).replace("Calculate", "Update") for p in st.pending)
             return dict(key="update", text="Update available", role="warn",
@@ -1128,14 +1137,14 @@ class SetsTab(QWidget):
         untracked_items: dict[str, list] = {}
         fn_for_set = getattr(api, "dataset_files_for_set", None)
         if fn_for_set is not None:
-            for u in untracked:
-                if u.get("n_remote"):
-                    try:
-                        its = fn_for_set(u["set_code"], dd)
-                        if its:
-                            untracked_items[u["set_code"].upper()] = list(its)
-                    except Exception:  # noqa: BLE001 - optional metadata
-                        pass
+            # (a ready-made set comes without its 17Lands files: when something asks for a calculation, such as draft models, it needs them)
+            for code in [u["set_code"] for u in untracked if u.get("n_remote")] + [s.set_code for s in out["sets"] if self._needs_files(s)]:
+                try:
+                    its = fn_for_set(code, dd)
+                    if its:
+                        untracked_items[code.upper()] = list(its)
+                except Exception:  # noqa: BLE001 - optional metadata
+                    logging.getLogger(__name__).warning("_lists: failed, carrying on without it", exc_info=True)
         out["untracked_items"] = untracked_items
         fn = getattr(api, "set_release_dates", None)
         codes = [s.set_code for s in out["sets"]] + [u["set_code"] for u in untracked]
@@ -1296,7 +1305,7 @@ class SetsTab(QWidget):
             if st is not None and pick_only(st) and not self._default_remote_for(code):
                 b.setToolTip(f"{CALC_TIP}. Update builds a provisional model from the Premier Draft pick file.")
             elif state.get("size_bytes"):
-                b.setToolTip(f"Download {human_size(state['size_bytes'])} from 17lands and update {code}")
+                b.setToolTip(f"Download {human_size(state['size_bytes'])} from 17Lands and update {code}")
             else:
                 b.setToolTip(f"Update {code} using the files on disk")
             b.clicked.connect(lambda _=False, c=code: (self._select_code(c), self.update_set(c)))
@@ -1306,7 +1315,7 @@ class SetsTab(QWidget):
             b = QPushButton(lbl)
             b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             if state.get("size_bytes"):
-                b.setToolTip(f"Download {human_size(state['size_bytes'])} from 17lands and add {code}")
+                b.setToolTip(f"Download {human_size(state['size_bytes'])} from 17Lands and add {code}")
             else:
                 b.setToolTip(f"Read {code}'s files and add this set to the app")
             b.clicked.connect(lambda _=False, c=code: (self._select_code(c), self.update_set(c)))
@@ -1497,6 +1506,7 @@ class SetsTab(QWidget):
         try:
             return bool(fn(code, "draft_formats"))
         except Exception:  # noqa: BLE001 - cosmetic
+            logging.getLogger(__name__).warning("draft_option: failed, carrying on without it", exc_info=True)
             return None
 
     def _push_draft_option(self, code: str) -> None:
@@ -1792,7 +1802,7 @@ class SetsTab(QWidget):
             if dl_items:
                 fn_dl = getattr(api, "download_datasets", None)
                 if fn_dl is None:
-                    raise RuntimeError("Downloading 17lands files is not available.")
+                    raise RuntimeError("Downloading 17Lands files is not available.")
                 rep = fn_dl(dl_items, dd, progress=progress, cancel=cancel)
                 if getattr(rep, "cancelled", False) or (cancel is not None and cancel.is_set()):
                     return dict(cancelled=True, failed=[], report=rep, **self._lists(api, dd))
@@ -1904,8 +1914,8 @@ class SetsTab(QWidget):
 
         st = self.status_for(sc)
         if st is None:
-            msg = f"No 17lands files found for {sc}"
-            det = f"No 17lands files for {sc} were found. Dataset files are called game_data_public.{sc}.<event>.csv.gz."
+            msg = f"No 17Lands files found for {sc}"
+            det = f"No 17Lands files for {sc} were found. Dataset files are called game_data_public.{sc}.<event>.csv.gz."
             self.failed[sc] = (msg, det)
             self.progress.setVisible(False)
             self.errorOccurred.emit(msg, "")
@@ -2016,6 +2026,7 @@ class SetsTab(QWidget):
         self.failed.pop(st.set_code, None)
         self.overviews.pop(st.set_code, None)
         self._apply_lists(res)  # type: ignore[arg-type]
+        self.setCalculated.emit(st.set_code)
 
     def _on_calc_error(self, tb: str) -> None:
         sc = self.running or "?"
@@ -2074,9 +2085,9 @@ class SetsTab(QWidget):
             self.logMessage.emit(f"{code}: {len(added)} file(s) registered; press Update to build its model")
             self.statusMessage.emit(f"{code} added ({len(added)} files)")
         else:
-            self.logMessage.emit(f"{code}: no 17lands files found")
+            self.logMessage.emit(f"{code}: no 17Lands files found")
             self.errorOccurred.emit(
-                f"No 17lands files for {code} were found in that folder. Dataset files are called "
+                f"No 17Lands files for {code} were found in that folder. Dataset files are called "
                 f"game_data_public.{code}.<event>.csv.gz.",
                 "",
             )
@@ -2089,7 +2100,7 @@ class SetsTab(QWidget):
         text = (
             f"Remove {code} from the app?\n\n"
             f"Deleted from the app:{model} its processed data and its file list.\n"
-            f"Kept on disk: your 17lands files"
+            f"Kept on disk: your 17Lands files"
             + (f" in {st.folder}" if st.folder else "")
             + " are not touched, and you can add this set again later"
             + (" (it will rebuild its model)." if st.has_model else ".")
@@ -2133,7 +2144,7 @@ class SetsTab(QWidget):
             self.choose_set_folder(sc)
 
     def choose_set_folder(self, code: str) -> None:
-        d = QFileDialog.getExistingDirectory(self, f"Folder with the 17lands files of {code}", self.data_dir())
+        d = QFileDialog.getExistingDirectory(self, f"Folder with the 17Lands files of {code}", self.data_dir())
         if d:
             self.track_set(code, d)
 

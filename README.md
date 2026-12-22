@@ -54,17 +54,25 @@ Before your first event, read what actually wins in the set: top color pairs, un
   <img src="docs/showcase/set_report.gif" alt="Limited Lab Report tab: scrolling through Star Trek (TRK) color pairs, misjudged cards with card preview, and Pool luck" width="900">
 </p>
 
-### Explore cards by color pair and search real decks
+### Ask a question, get a chart
 
-Spot cards that shine in one color pair instead of another, **Ctrl+click** up to four cards to compare them side by side, see how cards shift between Sealed and Draft, or search thousands of real 17Lands decks to see how other players built around a card.
+Type what you want to know in plain English, such as *graph win rate of Conquest Mission against number of artifacts in deck*, and see the answer drawn from the set's real games, with the uncertainty shown and the next questions one click away. It runs on your computer only: no account, no chatbot, nothing is sent.
 
 <p align="center">
-  <img src="docs/showcase/format_explorer.gif" alt="Limited Lab Format Explorer: Star Trek (TRK) Cards by color pair chart with Captain Jean-Luc Picard and U.S.S. Enterprise-A compared side by side" width="900">
+  <img src="docs/showcase/ask.gif" alt="Limited Lab Ask page: a question about Conquest Mission and artifacts is typed and answered with a win-rate chart, then compared at equal player skill" width="900">
+</p>
+
+### See what is strong, what fits together, and how others built it
+
+The **Meta map** places every color pair by how often it wins and how many people play it. Spot cards that shine in one color pair instead of another (**Ctrl+click** up to four to compare them), see which cards need the right deck around them (*Locutus* wants about eight other artifact creatures), check how cards shift between Sealed and Draft, or search thousands of real 17Lands decks to see how other players built around a card.
+
+<p align="center">
+  <img src="docs/showcase/format_explorer.gif" alt="Limited Lab Format Discovery: Star Trek (TRK) Cards by color pair chart with Captain Jean-Luc Picard and U.S.S. Enterprise-A compared side by side" width="900">
 </p>
 
 ### Edit decks live, test opening hands, and switch to Night mode
 
-Move any card between your deck and sideboard to see win rate, mana curve, and casting odds update right away. Deal practice opening hands with Arena's Best-of-1 hand smoother, practice building blind in **Pool trainer**, track your own runs in **My Events**, and switch between **Day** and **Night** themes anytime.
+Move any card between your deck and sideboard to see win rate, mana curve, and casting odds update right away, and read **why** a deck scores as it does. Deal practice opening hands with Arena's Best-of-1 hand smoother, practice building blind in **Pool trainer**, track your own runs in **My Events**, and switch between **Day** and **Night** themes anytime.
 
 <p align="center">
   <img src="docs/showcase/showcase_night.png" alt="Limited Lab Deck Builder in Night theme showing a Star Trek (TRK) White-Black Sealed deck" width="900">
@@ -94,14 +102,14 @@ Yes. Limited Lab is free and open source under the [MIT license](LICENSE) — no
 Limited Lab runs in its own window and only reads Arena's plain-text log file (`Player.log`, via Arena's built-in *Detailed Logs (Plugin Support)* option). It never hooks into Arena, never draws overlays on top of the game, and never clicks or plays for you.
 
 **Where does the data come from?**  
-Public game and draft files published by [17Lands](https://www.17lands.com/public_datasets) (CC BY 4.0), plus card images and set symbols from [Scryfall](https://scryfall.com) cached on your computer. Limited Lab is not affiliated with 17Lands and never calls the 17Lands site API.
+Public game and draft files published by [17Lands](https://www.17lands.com/public_datasets) (CC BY 4.0), plus card images and set symbols from [Scryfall](https://scryfall.com) cached on your computer. Limited Lab is not affiliated with 17Lands. From the 17Lands website it reads only the public list of these files (when it opens and every few hours), to know when new data is out; it never asks for cards, ratings or anyone's account data.
 
 **Does it see my account or send my data anywhere?**  
 No. It never logs in anywhere and never asks for a password or token. Your Arena logs, pools, draft picks, and event history are read on your computer only and never uploaded anywhere. Everything stays in your local app folder; details are in [SECURITY.md](docs/SECURITY.md).
 
 ---
 
-**Data:** [17Lands public datasets](https://www.17lands.com/public_datasets) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Win rates, scores, and reports are Limited Lab's own analysis of that data; Limited Lab is not affiliated with or endorsed by 17Lands and never calls the 17Lands site API ([usage guidelines](https://www.17lands.com/usage_guidelines)). Card images and metadata come from [Scryfall](https://scryfall.com) and are cached locally.
+**Data:** [17Lands public datasets](https://www.17lands.com/public_datasets) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Win rates, scores, and reports are Limited Lab's own analysis of that data; Limited Lab is not affiliated with or endorsed by 17Lands, and reads nothing from its website but the list of public files ([usage guidelines](https://www.17lands.com/usage_guidelines)). Card images and metadata come from [Scryfall](https://scryfall.com) and are cached locally.
 
 Limited Lab is unofficial Fan Content permitted under the [Fan Content Policy](https://company.wizards.com/en/legal/fancontentpolicy). Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
 

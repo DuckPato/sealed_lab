@@ -147,7 +147,7 @@ def space_digest(space) -> str:
         return hit
     h = hashlib.sha256()
     for name in ("keys", "phi", "mu", "sd", "nb_ids", "col_of_card", "D", "w", "attr_names", "attr_mu", "attr_sd", "attr_load",
-                 "pair_ab", "arch_ca", "deck_arch", "n_cards_total"):
+                 "pair_ab", "arch_ca", "deck_arch", "n_cards_total", "n_theme"):
         feed(h, name)
         feed(h, getattr(space, name, None))
     feed(h, "regime_phi")

@@ -13,10 +13,10 @@ Haven't installed it yet? Follow the 3 steps in [README.md](../README.md#get-sta
 | Tab | What you use it for |
 |---|---|
 | **Sets** | See ready-made sets, add older sets, or update when 17Lands releases fresher data. |
-| **Report** | Read a plain-English breakdown of what wins in the set. |
+| **Report** | Read a plain-English breakdown of what wins in the set, for Sealed or Draft. |
 | **Deck Builder** | Paste or import a pool, build the top decks, edit cards live, and test opening hands. |
 | **Draft Assistant** | Rank live draft packs (**Live pick**) and track your **Colors so far**. |
-| **Format Discovery** | See which archetypes are strong and popular, how each one is built and how it changes week by week, how a card does in each pair, search real 17Lands decks, and compare Sealed vs Draft. |
+| **Format Discovery** | See which archetypes are strong and popular, how each one is built and how it changes week by week, how a card does in each pair and which cards need the right deck, search real 17Lands decks, compare Sealed vs Draft, and **Ask** a question in plain English to get a chart. |
 | **My Events** | Keep a private local journal of your Arena runs with a pick-by-pick draft review. |
 
 **Handy shortcuts:** hover any number for a plain-English tooltip. Drag the divider between panels to resize them, and click the half-filled circle in the top-right corner to switch between light and dark colors.
@@ -25,23 +25,23 @@ Haven't installed it yet? Follow the 3 steps in [README.md](../README.md#get-sta
 
 ## Step 1: Pick a set on the Sets tab
 
-The newest sets come ready-made and show **Ready** right away — no download needed. To add an older set, open **Show N more sets** and click **Add**. When fresher 17Lands data arrives, an **Update** button appears in the row and at the top of the window.
+The five newest sets come ready-made, for Sealed and Draft, and show **Ready** right away: no download, no calculation. To add an older set, open **Show N more sets** and click **Add**. When 17Lands publishes something newer than a set was made from, an **Update** button appears in its row and at the top of the window; you can also wait for the next version of the app, which brings newer ready-made sets.
 
 ![Sets tab showing Star Trek (TRK) ready to use with game counts and top cards](showcase/sets_ready.png)
 
-*Want draft-specific deck builds too, or curious how brand-new pick-only sets work? See [GUIDE.md — Sets and Calculating a set](GUIDE.md#1-sets-tab).*
+*Adding a set yourself and want draft-specific deck builds too, or curious how brand-new pick-only sets work? See [GUIDE.md — Sets and Calculating a set](GUIDE.md#1-sets-tab).*
 
 ---
 
 ## Step 2: Build and edit a deck in Deck Builder
 
-Export your pool from MTG Arena and paste it into **Deck Builder**, or click **Import from Arena log**. Limited Lab detects the set automatically. Choose **Bo1** or **Bo3** and click **Build best decks**.
+Click **Open my latest pool from Arena**, or export your pool from MTG Arena and paste it into the box. Limited Lab detects the set automatically. Choose **Bo1** or **Bo3** at the top right and click **Build best decks**.
 
-You get one tab for each top deck family the data cannot clearly separate. Drag or double-click any card to move it between your deck and sideboard, and watch the win-rate estimate, curve, and mana warnings update right away. Use the **Basics** strip to adjust lands, **Sample hand…** (`Ctrl+H`) to deal practice opening hands, and **Copy Arena export** when you are ready to play.
+You get one tab for each top deck family the data cannot clearly separate. Drag or double-click any card to move it between your deck and sideboard, and watch the win-rate estimate, curve, and mana warnings update right away. Each pile has its own **Sort** button. Use **−** and **+** beside **Basics** to adjust lands, **Sample hand…** (`Ctrl+H`) to deal practice opening hands, and **Copy Arena export** when you are ready to play. **Why this deck**, in the panel on the right, shows step by step what makes the deck better or worse than the average one.
 
 ![Deck Builder showing a built Star Trek (TRK) White-Black Sealed deck, sideboard, basic lands, and live win-rate estimate](showcase/sealed_builder.png)
 
-*Tip: pick **Draft** in the Deck Builder's **Sealed / Draft** dropdown to build from a drafted pool, use **More > Import MTGO deck…** for a Magic Online deck, or open **More > Pool trainer** to practice building blind on real 17Lands Sealed pools.*
+*Tip: pick **Draft** in the Deck Builder's **Sealed / Draft** dropdown to build from a drafted pool (the button then reads **Open my latest draft from Arena**), use **More > Import MTGO deck…** for a Magic Online deck, or open **More > Pool trainer** to practice building blind on real 17Lands Sealed pools.*
 
 ---
 
@@ -55,9 +55,11 @@ Click **Details (as generated)** inside any built deck tab to inspect every card
 
 ## Step 4: Read what wins in the Report tab
 
-Open **Report** before your first event in a set. The written **Summary** gives the headlines first; click any line to jump straight to its section, or use the list on the left.
+Open **Report** before your first event in a set. The written **Summary** gives the headlines first; click any line to jump straight to its section.
 
-In **Sealed** mode, scroll through **Color pairs**, **Cards** (underrated gems and overrated traps — hover any name to see the card), **Archetypes**, **Deck shape**, and **Splash fixers**. Whenever you have a pool loaded in Deck Builder, a **For your pool** section appears near the top and marks your cards with ★. Open **More > Cheat sheet…** for a printable one-page guide.
+![Report tab showing the Star Trek (TRK) set at a glance and the written Summary](showcase/report_summary.png)
+
+The other sections start folded: click a title, or a name in the list on the left, to open one. In **Sealed** they include **Color pairs**, **Cards** (underrated gems and overrated traps: hover any name to see the card), **Archetypes**, **How they win**, **Deck shape**, and **Splash fixers**. Whenever you have a pool loaded in Deck Builder, a **For your pool** section appears near the top and marks your cards with ★. Open **More > Cheat sheet…** for a printable one-page guide.
 
 ![Report tab showing Star Trek (TRK) Sealed color pairs and splashes with How sure badges](showcase/set_report.png)
 
@@ -75,7 +77,7 @@ Pick **Draft** in the Report's **Sealed / Draft** dropdown to read the Draft rep
 
 ## Step 6: Rank live packs in Draft Assistant
 
-During a draft, open **Draft Assistant > Live pick** and click **Read Arena log** (or tick **Auto-watch Player.log**). You can also open **Paste pack / test manually** to test any pack without Arena running.
+During a draft, open **Draft Assistant**. **Watch Arena** is ticked from the start, so each new pack appears by itself (**Read Arena log** reads it at once). You can also open **Paste pack / test manually** to test any pack without Arena running.
 
 Cards appear as pictures, highest-scored first. Under each card you see its win rate (overall and in your colors), its **Score ±** range, its color fit, and — in picks 1 to 6 of a human draft — **Comes back**, showing how often it wheels 8 picks later. When top cards are too close to separate, a **Close call** banner appears so you can pick for your curve or synergy. From pick 9 on, cards taken by the table are shown too when reading Arena's log.
 
@@ -87,37 +89,71 @@ Cards appear as pictures, highest-scored first. Under each card you see its win 
 
 ## Step 7: Track your Colors so far
 
-Click **Colors so far** inside **Draft Assistant** to see your drafted cards summarized by color — card counts, mana pips, pip share, total and average value per color, and your full pick history.
+Click **Colors so far** at the top right of **Draft Assistant** to see your drafted cards summarized by color — card counts, mana pips, pip share, total and average value per color, and your full pick history.
 
 ![Draft Assistant Colors so far showing card counts, mana pips, values per color, and picks made](showcase/draft_colors.png)
 
 ---
 
-## Step 8: Spot pair specialists in Format Discovery
+## Step 8: See which decks win on the Meta map
+
+Open **Format Discovery**. The **Meta map** shows every color pair as a circle: further right means it wins more often than the average deck in the hands of equally good players, higher up means more people play it. The bar through a circle is its 95% range, and a hollow circle means the difference could be luck.
+
+Click a circle to open that archetype's profile (its curve, its key cards, what its winning decks do differently), and **Over time** to see how the format changed week by week. **Sealed / Draft**, next to the title, chooses which games you look at.
+
+![Format Discovery Meta map showing Star Trek (TRK) Premier Draft color pairs by win rate and share of decks](showcase/meta_map.png)
+
+---
+
+## Step 9: Compare cards by color pair
 
 Open **Format Discovery > Card relations > Cards by color pair** and pick a two-color pair. Higher cards perform above the pair's average; cards further right perform better in this pair than in their other pairs.
 
-Hover any card to read its numbers, click to pin it, or **Ctrl+click** up to four cards to compare them across every color pair. Use the buttons at the top to switch to **Sealed vs Draft** or **Pair specialists**.
+Hover any card to read its numbers, click to pin it, or **Ctrl+click** up to four cards to compare them across every color pair. **Pair specialists**, beside it, lists the cards that depend most on the pair, and **Sealed vs Draft** the ones that change most between the two.
 
-![Format Explorer Cards by color pair showing Star Trek (TRK) White-Red cards with Captain Jean-Luc Picard and U.S.S. Enterprise-A compared side by side](showcase/format_explorer.png)
+![Format Discovery Cards by color pair showing Star Trek (TRK) White-Red cards with Captain Jean-Luc Picard and U.S.S. Enterprise-A compared side by side](showcase/format_explorer.png)
 
 ---
 
-## Step 9: Search real 17Lands decks
+## Step 10: Find the cards that need the right deck
+
+**Card relations > Theme cards** lists the cards whose text counts on a kind of card, such as *Locutus, the One Who Speaks* on artifact creatures. **Worth it from** says how many of that kind your deck needs before the card beats an average one; **With few** and **With many** say what it gains or loses at each end. For drafted decks the Deck Builder takes this into account, in the sets where it proved right on later games.
+
+![Format Discovery Theme cards showing Star Trek (TRK) cards, the kind of card each counts on, and its worth with few and many](showcase/theme_cards.png)
+
+---
+
+## Step 11: Ask your own question
+
+Open **Ask** and type a question about the set in plain English, for example:
+
+- *graph win rate of Conquest Mission against number of artifacts in deck*
+- *win rate with and without Locutus by number of artifacts*
+- *best 10 red commons* or *worst rares in UR decks*
+- *how many creatures do decks play*
+- *popularity of color pairs over time*
+
+**Read as** shows how the app understood you, the bold line says what the chart means, and the buttons under it offer the next question, such as the same chart **At equal player skill**. Everything is worked out on your computer. It understands a fixed set of words, not every sentence: [the guide lists them](GUIDE.md#ask).
+
+![Format Discovery Ask page showing win rate with and without Locutus by number of artifacts in Star Trek (TRK) Premier Draft](showcase/ask.png)
+
+---
+
+## Step 12: Search real 17Lands decks
 
 Switch to **Deck Search** inside **Format Discovery** (or click **Find decks with this card** from the chart). Type a card name, open **Filters** to choose the Sealed and Draft events, colors, trophy runs, or rank, and click any run to inspect its full deck. Click **Open in Deck Builder** to edit it, or **Show draft** to step through how that player drafted it when pick data is available.
 
-![Format Explorer Deck Search showing Star Trek (TRK) matching decks, Corpus insights by color pair, and a selected deck](showcase/deck_search.png)
+![Format Discovery Deck Search showing Star Trek (TRK) matching decks, Corpus insights by color pair, and a selected deck](showcase/deck_search.png)
 
 ---
 
-## Step 10: Keep a private journal in My Events
+## Step 13: Keep a private journal in My Events
 
 Open **My Events** and click **Refresh from Arena log** during or right after an event. Limited Lab saves your Sealed and Draft runs locally (records, decks, and pick-by-pick draft reviews) before Arena clears its old logs after a few days. Click **Your stats** to see the color pairs you play (with their record), how often you splash, and your results by event.
 
 - Click **Open in Deck Builder** to re-examine any past pool.
-- Click **Picks** on any draft to review every pack next to Live pick's top recommendation.
-- Everything is stored strictly on your computer and never sent anywhere.
+- Click **Pick by pick** on any draft to review every pack next to Live pick's top recommendation.
+- Everything is stored strictly on your computer and never sent anywhere. The app keeps a backup of the journal for each of the last 7 days you used it.
 
 ---
 
@@ -137,7 +173,7 @@ Open **My Events** every few days so Limited Lab saves your runs before Arena ro
 
 - **Points of win rate:** how many percentage points a copy adds or removes compared with an average card for an average player (for example, `+1.5` means roughly 1.5 points higher game win rate per copy).
 - **Ranges and How sure?** Narrow ranges and **Strong** badges mean plenty of games; wide ranges and **Weak** badges mean more uncertainty. If a range crosses zero, the difference is not clear.
-- **Guide, not a rule:** Report tables and Format Discovery describe what happened in 17Lands games. Live pick ranks cards by strength, typical mana/curve help, and your colors — it cannot see your personal curve or synergies, so a lower-ranked card can still be the right pick for your deck.
+- **Guide, not a rule:** Report tables, Format Discovery and Ask describe what happened in 17Lands games, not why: better players or better cards can be behind a difference. Live pick ranks cards by strength, typical mana/curve help, and your colors — it cannot see your personal curve or synergies, so a lower-ranked card can still be the right pick for your deck.
 
 ---
 

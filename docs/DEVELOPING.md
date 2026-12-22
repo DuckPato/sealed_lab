@@ -19,13 +19,19 @@ Releases are signed: the app installs an update only if its `sealed_lab-X.Y.Z.ma
 owner's computer (`~/.sealed_lab_release/release_ed25519.pem`, passphrase-protected); keep a backup of it. Create it once with
 `uv run python tools/release_sign.py init` and commit `sealed_lab/release_keys.py`.
 
-0. **Ready-made sets** (friends then need not download and calculate the newest sets): recalculate the five newest sets one at a time
-   (`setup\run_windows_cli.bat calc SET`), refresh their written reports until `cli report-install` accepts them and they are current, then
+**Documentation, with every major change and before every release.** Read README, GETTING_STARTED, GUIDE, HOW_IT_WORKS, METHODS, SECURITY and this
+page beside the running app: add what is new, correct what changed, and check that a newcomer can follow it. Retake the pictures of every tab
+that looks different (below). `tests/test_docs.py` checks links, headings and pictures; it cannot tell whether a sentence is still true.
+
+0. **Ready-made sets** (friends then need not download and calculate the newest sets): recalculate the five newest sets when 17Lands has newer
+   files or the model changed (`setup\run_windows_cli.bat calc SET --draft-formats`: ready-made sets come with their draft models), refresh their written
+   reports until `cli report-install` accepts them and they are current, open every page of each set once (the bundle ships the pages' files), then
    `uv run python tools/bundle_sets.py --out <bundle folder>` (add `--home <app home>` for another home, `--n`, `--sets`). It refuses
    when a chosen set is stale, has no model or has a missing / outdated / failing written report (`--skip-written` ships it without
    one), reduces the corpus manifests to file names, scans every file (decoded parquet / npz text too) for personal strings and prints
    the sizes (15-50 MB per set, about 200 MB for five; GitHub allows 2 GB per release file). The folder is only read in step 4;
-   `bundled_sets/` is git-ignored and never exported. Every app update re-downloads the whole bundle, unchanged sets included.
+   `bundled_sets/` is git-ignored and never exported. The manifests keep the name and size of every 17Lands file a set was made from:
+   the friends' apps offer an update of a ready-made set only when 17Lands' file differs from them. Every app update re-downloads the whole bundle, unchanged sets included.
    **Stepping stone:** apps up to 0.1.4 refuse a zip over 200 MB (400 MB unpacked, 5000 files). The first release with the larger limits
    (`release_sig.MAX_ZIP_BYTES`, `updater.MAX_UNPACKED_BYTES`) ships WITHOUT `--bundle`; bundle from the next release on, once friends
    run it (`sign` refuses a bundle over the old limits unless `--allow-large`).
@@ -33,7 +39,7 @@ owner's computer (`~/.sealed_lab_release/release_ed25519.pem`, passphrase-protec
    borrows are `sealed_lab/data/provisional_transfer.json`. Refresh it when the five newest sets change, and after any change of the deck
    features or the simulator (the app refuses a file made for other features): `uv run python tools/make_provisional_transfer.py
    --home <app home>` (read-only on the home; `--sets`, `--n-sets`, `--jobs`; about 10 minutes), then commit the file.
-1. Run the **full** suite locally (about 30 minutes): GitHub only runs the quick subset (`SEALED_LAB_QUICK_TESTS=1` skips the
+1. Run the **full** suite locally (`python scripts/run_tests.py --jobs 3`, about 15 minutes; one process: about 30): GitHub only runs the quick subset (`SEALED_LAB_QUICK_TESTS=1` skips the
    tests that fit models, which take over an hour on a free runner). While it runs, `python scripts/test_progress.py` shows how
    far it is and the time left (add `--watch` to refresh every 10 s; set `SEALED_LAB_TEST_PROGRESS` to use another temp path).
    Then raise `__version__` in `sealed_lab/__init__.py`, add a
@@ -56,6 +62,7 @@ owner's computer (`~/.sealed_lab_release/release_ed25519.pem`, passphrase-protec
    any time; with `--public` it also compares everything except `bundled_sets/` with the tag's rebuild and lists the bundle's sets).
    Without `--bundle` the release carries no ready-made sets. At the friends' next start `sealed_lab/bundled.py` moves the sets into their
    app home, deletes the previous ready-made ones and `bundled_sets/` itself; a set they calculated from their own files is never touched.
+   A set with the same model as the installed one only gets the files that are new or changed (analyses, written report).
    Friends' apps offer the release on their next start.
 
 Changing the key: add the new public key to `release_keys.py` in a release signed with the old key, sign later releases with the new
@@ -75,7 +82,9 @@ Bring it here instead (friends' instructions are in `CONTRIBUTING.md`):
 
 ## Pictures in README.md and GETTING_STARTED.md
 `uv run python scripts/showcase_captures.py` retakes the GIFs and pictures in `docs/showcase/` with real cards, from a byte copy of the
-app folder (never My Events or Player.log). Rerun it when a tab changes and look at every frame before committing. Each file in
+app folder (never My Events or Player.log). `--only sets builder draft report explorer discovery ask` takes some of its parts, which can also run
+side by side; `SEALED_LAB_HOME` points it at another app folder, such as the one a release's sets were built in. Rerun it when a tab changes
+and look at every frame before committing. Each file in
 `docs/showcase/` must be used in README.md or docs/GETTING_STARTED.md (`tests/test_export_public.py` checks it).
 `scripts/guide_screenshots.py` still takes made-up-set (TST) pictures into `docs/guide_images/` for checking a tab by eye; they are not published.
 

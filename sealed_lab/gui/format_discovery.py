@@ -16,22 +16,10 @@ import weakref
 from html import escape
 from typing import Any
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QStringListModel, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, QStringListModel, Qt, Signal
 from PySide6.QtGui import (
-    QBrush,
-    QColor,
-    QCursor,
-    QFont,
-    QFontMetrics,
-    QFontMetricsF,
-    QIcon,
-    QMouseEvent,
-    QPainter,
-    QPainterPath,
-    QPalette,
-    QPen,
-    QPixmap,
-    QPolygonF,
+    QBrush, QColor, QCursor, QFontMetrics, QFontMetricsF, QIcon, QMouseEvent, QPainter, QPainterPath, QPalette, QPen,
+    QPixmap, QPolygonF,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -61,28 +49,10 @@ from . import helptext as H
 from .card_grid import CardTile
 from .deckbuilder import ImageStore
 from .widgets import (
-    MTG_COLORS,
-    CardPreview,
-    Collapsible,
-    ColorPips,
-    ElidedCombo,
-    ElidedLabel,
-    FloatingCardPreview,
-    FlowLayout,
-    FullTextTipDelegate,
-    SetCombo,
-    Splitter,
-    apply_page_layout,
-    elide_wrapped,
-    empty_state,
-    heading_font,
-    is_dark,
-    muted,
-    new_settings,
-    semantic,
-    short_error,
-    sized_font,
-    with_full_text,
+    MTG_COLORS, Collapsible, ColorPips, ElidedCombo, ElidedLabel, FloatingCardPreview, FlowLayout, FullTextTipDelegate,
+    Splitter, apply_page_layout, elide_wrapped, empty_state, heading_font, is_dark, muted, new_settings, semantic,
+    short_error, sized_font, with_full_text,
+    soft_border,
 )
 from .workers import TaskController
 
@@ -900,6 +870,7 @@ class DiscoveryController(QObject):
                     if " // " in nm:
                         cmap[nm.split(" // ")[0]] = cols
         except Exception:  # noqa: BLE001
+            log.warning("_load_card_index: failed, carrying on without it", exc_info=True)
             cmap = {}
         self._card_colors_cache[sc] = cmap
 
@@ -925,11 +896,13 @@ class DiscoveryController(QObject):
                  if isinstance(d, dict) and d.get("name") and not d.get("is_basic")}
             )
         except Exception:  # noqa: BLE001
+            log.warning("card_names: failed, carrying on without it", exc_info=True)
             names = []
         if not names:
             try:
                 names = sorted({str(n).split(" // ")[0] for n in (self.api.deck_search_cards(sc) or []) if n})
             except Exception:  # noqa: BLE001
+                log.warning("card_names: failed, carrying on without it", exc_info=True)
                 names = []
         if not names and self.data and self.data.get("set_code") == sc:
             seen: set[str] = set()
@@ -1071,7 +1044,7 @@ class DiscoveryController(QObject):
         self._want = key
         self._force_next = force
         self.data = None
-        self._set_state("loading", f"Loading {sc} ({self.fmt_label()})…  The first time can take a few seconds.")
+        self._set_state("loading", f"Loading {sc} ({self.fmt_label()})…  The first time can take a minute or two; you can keep using the app.")
         self._pump()
 
     def _pump(self) -> None:
@@ -1346,8 +1319,8 @@ class _MetaCategoryTile(QFrame):
         ep = self.eff_lbl.palette()
         ep.setColor(QPalette.ColorRole.WindowText, ec)
         self.eff_lbl.setPalette(ep)
-        bd = sem["accent"].name() if self._hot else pal.color(QPalette.ColorRole.Mid).name()
-        bg = _rgba(sem["accent"], 22) if self._hot else pal.color(QPalette.ColorRole.Base).name()
+        bd = sem["accent"].name() if self._hot else soft_border()
+        bg = _rgba(sem["accent"], 22) if self._hot else pal.color(QPalette.ColorRole.Window).name()
         css = f"_MetaCategoryTile {{ background: {bg}; border: 1px solid {bd}; border-radius: 6px; }}"
         if getattr(self, "_tile_css", None) != css:
             self._tile_css = css
@@ -2744,7 +2717,7 @@ class ArchetypeProfilePage(QWidget):
                 sl.addWidget(muted(QLabel("None with enough games.")))
             else:
                 grid_host = QWidget()
-                fl = FlowLayout(grid_host, spacing=8)
+                fl = FlowLayout(grid_host, spacing=8, align="top")
                 for c in items:
                     cname = str(c.get("name") or "")
                     val = c.get("value_pp")
@@ -3097,7 +3070,7 @@ class CardRelationsPage(QWidget):
         self.habit_note.setWordWrap(True)
         pwl.addWidget(self.habit_note)
         self.played_host = QWidget()
-        self.played_flow = FlowLayout(self.played_host, spacing=8)
+        self.played_flow = FlowLayout(self.played_host, spacing=8, align="top")
         pwl.addWidget(self.played_host)
         self.body_lay.addWidget(self.played_card)
 
@@ -3443,14 +3416,15 @@ class CardRelationsPage(QWidget):
 
 
 class CardRelationsHost(QWidget):
-    """Wraps Card relations alongside the existing Cards by color pair and Pair specialists pages."""
+    """Wraps Card relations alongside the Cards by color pair, Pair specialists and Theme cards pages."""
 
     def __init__(self, relations_page: CardRelationsPage, pair_page: QWidget, specialists_page: QWidget,
-                 parent: QWidget | None = None):
+                 themes_page: QWidget, parent: QWidget | None = None):
         super().__init__(parent)
         self.relations_page = relations_page
         self.pair_page = pair_page
         self.specialists_page = specialists_page
+        self.themes_page = themes_page
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 4, 0, 0)
@@ -3470,6 +3444,7 @@ class CardRelationsHost(QWidget):
             ("relations", "Card relations", "How a single card performs by color pair, co-play habits, and pair estimates"),
             ("pairs", "Cards by color pair", H.PAIR_CARDS_TIP),
             ("specialists", "Pair specialists", "Single-color and colorless cards that do clearly better in some pairs than others"),
+            ("themes", "Theme cards", H.THEME_CARDS_TIP),
         ):
             b = QPushButton(label)
             b.setCheckable(True)
@@ -3487,6 +3462,7 @@ class CardRelationsHost(QWidget):
         self.stack.addWidget(self.relations_page)
         self.stack.addWidget(self.pair_page)
         self.stack.addWidget(self.specialists_page)
+        self.stack.addWidget(self.themes_page)
         root.addWidget(self.stack, 1)
 
     def show_view(self, key: str) -> None:
@@ -3494,6 +3470,7 @@ class CardRelationsHost(QWidget):
             "relations": self.relations_page,
             "pairs": self.pair_page,
             "specialists": self.specialists_page,
+            "themes": self.themes_page,
         }.get(key, self.relations_page)
         self.stack.setCurrentWidget(target)
         if key in self.sub_buttons:
@@ -3505,6 +3482,8 @@ class CardRelationsHost(QWidget):
             return "pairs"
         if cur is self.specialists_page:
             return "specialists"
+        if cur is self.themes_page:
+            return "themes"
         return "relations"
 
 
@@ -3948,7 +3927,7 @@ class OverTimePage(QWidget):
         more_h.setFont(sized_font(self.font(), 0.0, bold=True))
         more_l.addWidget(more_h)
         self.more_movers_host = QWidget()
-        self.more_movers_flow = FlowLayout(self.more_movers_host, spacing=8)
+        self.more_movers_flow = FlowLayout(self.more_movers_host, spacing=8, align="top")
         more_l.addWidget(self.more_movers_host)
         more_l.addStretch(1)
 
@@ -3960,7 +3939,7 @@ class OverTimePage(QWidget):
         less_h.setFont(sized_font(self.font(), 0.0, bold=True))
         less_l.addWidget(less_h)
         self.less_movers_host = QWidget()
-        self.less_movers_flow = FlowLayout(self.less_movers_host, spacing=8)
+        self.less_movers_flow = FlowLayout(self.less_movers_host, spacing=8, align="top")
         less_l.addWidget(self.less_movers_host)
         less_l.addStretch(1)
 

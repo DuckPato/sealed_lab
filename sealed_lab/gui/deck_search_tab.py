@@ -41,6 +41,7 @@ from .deckbuilder import ImageStore, PileView, ReadOnlyPile
 from .widgets import resizable_columns
 from .widgets import (
     BusyStrip,
+    UI_HEADER_GAP,
     Splitter,
     remember_splitter,
     ElidedCombo,
@@ -139,7 +140,7 @@ SHARE_TIP = ("When ticked, only runs where the card was in the deck for most of 
 
 
 def count_text(n: int) -> str:
-    return f"{n:,}".replace(",", " ")
+    return f"{n:,}"
 
 
 def _pct(x: float | None, digits: int = 1) -> str:
@@ -666,10 +667,13 @@ class DeckSearchTab(QWidget):
         self.inline = QLabel("")
         self.inline.setWordWrap(True)
         self.inline.setVisible(False)
-        root.addWidget(self.inline)
-        self.strip = BusyStrip()
+        self.strip = BusyStrip()                                        # beside the hint: no empty line kept under it
         self.strip.cancelRequested.connect(self.task.cancel)
-        root.addWidget(self.strip)
+        hint_row = QHBoxLayout()
+        hint_row.setSpacing(UI_HEADER_GAP)
+        hint_row.addWidget(self.inline, 3)
+        hint_row.addWidget(self.strip, 2)
+        root.addLayout(hint_row)
 
         self.message = empty_state(INTRO)
         root.addWidget(self.message, 1)
@@ -1343,6 +1347,7 @@ class DeckSearchTab(QWidget):
             try:
                 info = self.api.card_info(sc) or {}
             except Exception:  # noqa: BLE001
+                log.warning("set_current_pool: failed, carrying on without it", exc_info=True)
                 info = {}
             for cid, n in pool.items():
                 if int(n or 0) <= 0:

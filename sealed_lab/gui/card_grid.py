@@ -140,7 +140,7 @@ class CardGrid(QScrollArea):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.host = QWidget()
-        self.flow = FlowLayout(self.host, spacing=8)
+        self.flow = FlowLayout(self.host, spacing=8, align="top")
         self.setWidget(self.host)
         self.setStyleSheet("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }")
         self.tiles: list[CardTile] = []

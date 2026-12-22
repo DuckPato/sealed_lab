@@ -421,7 +421,7 @@ def test_report_tab_draft_sleepers_normal_missing_and_provisional(monkeypatch):
         # 1) Normal set (TST): section rendered with robust lists, explanation, and drift table
         rt.set_mode("draft")                        # (Limited Lab: the Drafting sections show in Draft mode)
         rt.select_set("TST")
-        _wait_until(app, lambda: rt.current is not None and not rt.task.running, what="TST report")
+        _wait_until(app, lambda: rt.current is not None and rt.settled(), what="TST report")
         assert "draft_sleepers" in rt._secs
         sec = rt._secs["draft_sleepers"]
         txt = " ".join(lab.text() for lab in sec.findChildren(QLabel))
@@ -448,7 +448,7 @@ def test_report_tab_draft_sleepers_normal_missing_and_provisional(monkeypatch):
         rt.reports.clear()
         rt._loaded_key = None
         rt.load()
-        _wait_until(app, lambda: rt.current is not None and not rt.task.running, what="TST no-pick report")
+        _wait_until(app, lambda: rt.current is not None and rt._loaded_key is not None and rt.settled(), what="TST no-pick report")
         sec_no = rt._secs["draft_sleepers"]
         txt_no = " ".join(lab.text() for lab in sec_no.findChildren(QLabel))
         assert "No PremierDraft pick file is available for TST." in txt_no

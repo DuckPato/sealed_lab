@@ -50,6 +50,27 @@ it reuses the Report's calculations, so the same archetype has the same number o
   many pairs differ by more than chance would give. In the five newest sets almost none do: pairs mostly don't add value beyond the
   two cards in this data, or the effect is too small to see.
 
+## Theme cards
+- **Which cards**: a card whose rules text counts on a kind of card (a creature type, artifacts, noncreature spells, cards that gain life...),
+  read from the texts, together with the cards of the set that are of that kind. The card itself is not counted.
+- **The measure**: one logistic regression on all Premier Draft, Traditional Draft and Sealed games of the set (Best of 1 and Best of 3), with
+  the player's skill, the queue, play or draw, the shape of the deck and one effect per card, plus one slope per link between a card and
+  its kind. The slope is how much the card's worth changes for every 5 more cards of the kind. Slopes share a common average and are pulled
+  toward it, more when a card has few games. Bold: more than luck for that card alone.
+- **With few / With many**: the count one deck in ten stays under, and the count one in ten goes over, among decks that play the card.
+- **Worth it from**: the count at which the card is as good as the set's average nonland card.
+- This is the one part of Format Discovery whose effect the draft models also use, fitted and tested on their own, in the sets where it
+  predicts later games better ([How it works](../HOW_IT_WORKS.md#why-a-cards-value-depends-on-the-deck-it-is-in)).
+
+## Ask
+- The question is read by a fixed grammar on the computer, and counted from the set's games. **Read as** says what was counted.
+- **Win rates** are plain shares of games won. The 95% range treats the games of one event as related, so it is wider than games alone would
+  give. Neighbouring counts with few games are joined (*11 or fewer*).
+- **Shares and averages of decks** count each event once, with the deck it played most.
+- **At equal player skill** takes from every game what players of the same 17Lands win rate and number of games win on average, on the
+  play or on the draw.
+- **Lists of best or worst cards** place a card with few games nearer to the average.
+
 ## Not built, and why
 - **Matchups between archetypes**: 17Lands records only the colors the opponent showed during the game. Short games show fewer colors
   (TRK Sealed Bo1: games where the opponent showed one color were won 79%, five colors 50%), so a matchup table would mostly measure

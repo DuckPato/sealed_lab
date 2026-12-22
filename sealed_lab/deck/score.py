@@ -22,7 +22,8 @@ def score(model: SetModel, main: dict[int, int], side: dict[int, int] | None, fm
 
     Decks that are not 40 cards are still scored (the evaluation carries a warning).  With a sideboard, the builder
     is run on main + side (the user's deck is always one of its starting points, so the result is never worse than
-    the deck) and `efficiency_pp = (game WR of the deck - game WR of the best build) in pp`, which is <= 0.
+    the deck) and `efficiency_pp = (game WR of the deck - game WR of the best build) in pp`, which is <= 0 (None for a list
+    that is not 40 cards: the two win rates cannot be compared).
     """
     if fmt not in model.formats:
         raise ValueError(f"format {fmt!r} is not available for {model.set_code}; available: {', '.join(model.formats)}")
@@ -45,7 +46,12 @@ def score(model: SetModel, main: dict[int, int], side: dict[int, int] | None, fm
         eff = 100.0 * (deck.game_wr - best.game_wr)
         if eff > 0:      # cannot happen when the deck was a start point; guards against rounding
             eff = 0.0
-        if eff < -1e-9:
+        n = sum(main.values())
+        if n != builder.DECK_SIZE:        # a pasted pool, or a deck in the making: a difference in win rate to a real deck means nothing
+            alt, eff = best, None
+            warnings.append(f"This list has {n} cards and a deck has {builder.DECK_SIZE}, so it is not compared with the best build. "
+                            + ("Use Build to find the best deck from these cards." if n > builder.DECK_SIZE else "Add cards, or use Build to fill it."))
+        elif eff < -1e-9:
             alt = best
             tip = _tip(model, main, builder_deck(res, model), deck.game_wr, best.game_wr)
             if tip:

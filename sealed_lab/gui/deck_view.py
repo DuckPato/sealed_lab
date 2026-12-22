@@ -5,20 +5,9 @@ import logging
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPalette
+from PySide6.QtGui import QBrush, QFont, QFontMetrics, QPalette
 from PySide6.QtWidgets import (
-    QApplication,
-    QFormLayout,
-    QFrame,
-    QGroupBox,
-    QHBoxLayout,
-    QHeaderView,
-    QLabel,
-    QPushButton,
-    QSizePolicy,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
+    QApplication, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
     QWidget,
 )
 
@@ -27,24 +16,8 @@ from sealed_lab.types import CardLine, DeckEval
 from . import helptext as H
 from .widgets import resizable_columns
 from .widgets import (
-    Splitter,
-    BASIC_NAMES,
-    BreakdownBars,
-    ColorPips,
-    FullTextTipDelegate,
-    MetricCard,
-    WarningBox,
-    color_title,
-    mono_font,
-    muted,
-    pct,
-    pct_interval,
-    remember_splitter,
-    row_height,
-    semantic,
-    signed,
-    sized_font,
-    temp_flash,
+    Splitter, BASIC_NAMES, BreakdownBars, ColorPips, FullTextTipDelegate, MetricCard, WarningBox, color_title, mono_font,
+    muted, pct, pct_interval, remember_splitter, row_height, semantic, sized_font, temp_flash,
 )
 
 log = logging.getLogger(__name__)
@@ -424,6 +397,7 @@ class DeckView(QWidget):
             sub += " · ⚠ less reliable"
         self.m_game.set(pct(deck.game_wr), sub, tip=H.game_wr_tip(fmt, reference_wr, deck.game_wr, bool(sup), level=self.level_note),
                         sub_role="warn" if sup else None)
+        self.m_match.setVisible(deck.match_wr is not None)              # (Bo1 plays no matches: no empty tile)
         if deck.match_wr is None:
             self.m_match.set("—", "Bo1: no match", tip=H.match_wr_tip(fmt))
         else:

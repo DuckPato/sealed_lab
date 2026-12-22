@@ -68,6 +68,25 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+def _window_thread_collects(step: bool = False) -> None:
+    """As in the app (gui/gcguard.py): once there is a QApplication, no background thread frees reference cycles with window parts in them."""
+    qt = sys.modules.get("PySide6.QtWidgets")
+    app = qt.QApplication.instance() if qt is not None else None
+    if app is not None:
+        from sealed_lab.gui import gcguard
+
+        c = gcguard.install(app)
+        if step:
+            c.step()
+
+
+@pytest.fixture(autouse=True)
+def _collect_on_the_window_thread():
+    _window_thread_collects()
+    yield
+    _window_thread_collects(step=True)
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
     home = _wanted_home(getattr(item, "fixturenames", ()))

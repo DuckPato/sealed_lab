@@ -99,7 +99,7 @@ def test_the_sets_tab_says_what_was_left_out_and_has_no_bo1_row(win):
                                    "themed pools, not regular Sealed.")
     assert "Bo1 Sealed" not in p.data_label.text() and "Bo3 Traditional Sealed" in p.data_label.text()
     _select(win, "TST")                                         # a set with nothing left out has no such box
-    wait_until(lambda: p.code == "TST" and p.data_box.isVisibleTo(p), what="TST")
+    wait_until(lambda: p.code == "TST" and p.data_box.isVisibleTo(p) and "Reading the set" not in p.data_label.text(), what="TST")
     assert not p.left_box.isVisibleTo(p) and "Bo1 Sealed" in p.data_label.text()
 
 

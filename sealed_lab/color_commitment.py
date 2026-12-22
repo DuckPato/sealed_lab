@@ -600,8 +600,15 @@ def compute_from_picks(
     # Deduplicate (draft_id, slot) in case overlapping pick files were registered
     df = df.unique(subset=["draft_id", "_slot"], keep="first")
 
-    counts = df.group_by("draft_id").agg(pl.len().alias("_n"))
-    complete_ids = counts.filter(pl.col("_n") == n_picks).select("draft_id")
+    # Some of 17Lands' files lack the very first pick of (nearly) every draft: TLA and TMT of all, ECL of all but one.  Then the picks from
+    # P1p2 on are used, instead of the few drafts that happen to be whole.
+    counts = df.group_by("draft_id").agg(pl.len().alias("_n"), (pl.col("_slot") > 0).sum().alias("_n_later"))
+    whole = pl.col("_n") == n_picks
+    all_later = pl.col("_n_later") == n_picks - 1
+    skip = int(counts.select((all_later & ~whole).sum()).item() > counts.select(whole.sum()).item())       # picks missing at the start
+    if skip:
+        df = df.filter(pl.col("_slot") > 0)
+    complete_ids = counts.filter(all_later if skip else whole).select("draft_id")
     if complete_ids.height == 0:
         return dict(
             available=False,
@@ -618,6 +625,7 @@ def compute_from_picks(
         )
 
     df = df.join(complete_ids, on="draft_id", how="semi").sort(["draft_id", "_slot"])
+    n_picks -= skip                                               # picks per draft in the arrays; column i is pick number i + 1 + skip
     n_drafts = df.height // n_picks
 
     # Map pick names -> card pip vectors & model values
@@ -674,8 +682,8 @@ def compute_from_picks(
     # Per-pick summary curve
     curve: list[dict] = []
     for i in range(n_picks):
-        pack = i // picks_per_pack + 1
-        pip_in = i % picks_per_pack + 1
+        pack = (i + skip) // picks_per_pack + 1
+        pip_in = (i + skip) % picks_per_pack + 1
         cv = C[:, i]
         cv = cv[np.isfinite(cv)]
         lv = L[:, i]
@@ -692,7 +700,7 @@ def compute_from_picks(
             l_mean = l_p25 = l_p50 = l_p75 = None
         curve.append(
             dict(
-                pick=i + 1,
+                pick=i + 1 + skip,
                 pack=pack,
                 pick_in_pack=pip_in,
                 label=f"P{pack}p{pip_in}",
@@ -715,13 +723,13 @@ def compute_from_picks(
         picks_per_pack,
         picks_per_pack + picks_per_pack // 2,
         2 * picks_per_pack,
-        n_picks,
+        n_picks + skip,
     ]
     cp_picks: list[int] = []
     for pk in cp_picks_raw:
-        if 1 <= pk <= n_picks and pk not in cp_picks:
+        if 1 + skip <= pk <= n_picks + skip and pk not in cp_picks:
             cp_picks.append(pk)
-    checkpoints = [dict(curve[pk - 1]) for pk in cp_picks]
+    checkpoints = [dict(curve[pk - 1 - skip]) for pk in cp_picks]
 
     # Per-draft metadata (one row per complete draft, taking slot 0 of the sorted frame)
     first_rows = df.gather_every(n_picks)
@@ -770,7 +778,7 @@ def compute_from_picks(
 
     contrasts: dict[str, dict] = {}
     contrast_targets: list[tuple[str, int]] = []
-    if n_picks >= 8:
+    if n_picks + skip >= 8:
         contrast_targets.append(("P1p8", 8))
     if picks_per_pack >= 1 and picks_per_pack <= n_picks and picks_per_pack != 8:
         contrast_targets.append((f"P1p{picks_per_pack}", picks_per_pack))
@@ -778,7 +786,7 @@ def compute_from_picks(
     for lbl, cp in contrast_targets:
         eq: np.ndarray | None = None
         if use_early_quality:
-            sub_v = pick_vals[:, :cp]
+            sub_v = pick_vals[:, :cp - skip]
             cnt_v = np.isfinite(sub_v).sum(axis=1)
             sum_v = np.where(np.isfinite(sub_v), sub_v, 0.0).sum(axis=1)
             eq = np.where(cnt_v > 0, sum_v / np.where(cnt_v > 0, cnt_v, 1.0), np.nan)
@@ -786,7 +794,7 @@ def compute_from_picks(
             lbl,
             cp,
             draft_ids,
-            C[:, cp - 1],
+            C[:, cp - 1 - skip],
             wins,
             losses,
             skill,
@@ -810,6 +818,7 @@ def compute_from_picks(
             n_drafts=n_drafts,
             n_total_drafts=n_total_drafts,
             n_picks=n_picks,
+            first_pick=1 + skip,
             picks_per_pack=picks_per_pack,
             matched_card_names=matched_names,
             curve=curve,
@@ -862,6 +871,8 @@ def _read_cache(path: Path, expected_sig: str | None) -> dict | None:
         return None
     if expected_sig is not None and d.get("signature") != expected_sig:
         return None
+    if expected_sig is not None and "layout" not in d and int(d.get("n_total_drafts") or 0) > 2 * int(d.get("n_drafts") or 0):
+        return None                        # up to 1.0.1 a set whose files lack the first pick lost (nearly) all its drafts: make it again
     return d
 
 
@@ -879,6 +890,7 @@ def _load_cards(set_code: str) -> pl.DataFrame | None:
             try:
                 return pl.read_parquet(p)
             except Exception:  # noqa: BLE001
+                log.warning("_load_cards: failed, carrying on without it", exc_info=True)
                 continue
     return None
 
@@ -959,6 +971,7 @@ def color_commitment(
         signature=sig,
         set_code=sc,
         n_pick_files=len(paths),
+        layout=1,
         **stats,
     )
     if not read_only and min_contrast_drafts == MIN_CONTRAST_DRAFTS:

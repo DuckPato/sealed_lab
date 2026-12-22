@@ -10,10 +10,14 @@ Bundle layout (`bundled_sets/`):
 
 An installed ready-made set carries `sets/<CODE>/bundled.json` ({built_at, bundle_version, installed_at, complete, written}) and a
 registry with no files (`registry.ensure_tracked`).  The marker goes away when the user calculates the set from their own files.
+
+The set is complete as it comes: nothing has to be calculated or downloaded.  Its manifest names the 17Lands files it was made from (with
+their sizes), so the check for new 17Lands data (`ingest/datasets.py`) only speaks up when 17Lands has something the set does not hold.
 """
 from __future__ import annotations
 
 import contextlib
+import filecmp
 import json
 import logging
 import re
@@ -30,7 +34,7 @@ log = logging.getLogger(__name__)
 BUNDLE_DIR = "bundled_sets"
 BUNDLE_FILE = "bundle.json"
 MARKER = "bundled.json"
-CACHE_PATTERNS = ("report_*.json", "scryfall.json", "creature_support*.json", "archetype_proj_*.json", "mulligan_summary_*.json", "pool_luck_*.json", "splash_economics_*.json", "archetype_wins_*.json", "draft_provisional.json", "color_commitment.json", "draft_rank_picks.json", "format_compare_*.json", "discovery_*.json")   # what the tabs need at once
+CACHE_PATTERNS = ("report_*.json", "scryfall.json", "creature_support*.json", "archetype_proj_*.json", "mulligan_summary_*.json", "pool_luck_*.json", "splash_economics_*.json", "archetype_wins_*.json", "draft_provisional.json", "color_commitment.json", "draft_rank_picks.json", "format_compare_*.json", "discovery_*.json", "pair_cards_*.json", "deck_themes.json")   # what the tabs need at once
 _ABS_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|/(?:home|Users|mnt|tmp|var|media|opt|root)/)[^\s\"',;)\]]*")
 
 
@@ -84,6 +88,39 @@ def set_note(set_code: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------------
+# what a ready-made set was made from
+# ---------------------------------------------------------------------------------------------
+
+def sources_of(man: dict | None) -> dict[str, int | None]:
+    """{file name in lower case: size in bytes (None: not recorded, sets made before 1.1.0)} of the 17Lands files in a corpus manifest."""
+    out: dict[str, int | None] = {}
+    for f in (man or {}).get("files") or []:
+        if isinstance(f, dict) and f.get("kind") in ("game", "replay", "draft") and f.get("path"):
+            n = f.get("size")
+            out[re.split(r"[\\/]", str(f["path"]))[-1].lower()] = n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None
+    return out
+
+
+def sources(set_code: str) -> dict[str, int | None]:
+    """`sources_of` the installed set ({} for a set without data tables)."""
+    return sources_of(_read_json(config.corpus_dir(set_code) / "manifest.json"))
+
+
+def _only_its_sources(files, src: dict[str, int | None]) -> bool:
+    """True when every game file of `files` (FileInfo) is one of the files `src` a ready-made set was made from (same name and size)."""
+    return all(f.size and src.get(re.split(r"[\\/]", f.path)[-1].lower()) == f.size for f in files if f.kind == "game")
+
+
+def is_ready_made(set_code: str, files=None) -> bool:
+    """A ready-made set that is still as it came: no game files of the user's own, or only copies of the ones it was made from (someone who
+    started an update that was not needed and stopped it before the calculation)."""
+    if read_marker(set_code) is None:
+        return False
+    files = registry.files(set_code, include_shared=False) if files is None else files
+    return not any(f.kind == "game" for f in files) or _only_its_sources(files, sources(set_code))
+
+
+# ---------------------------------------------------------------------------------------------
 # sanitising (used when the bundle is built; shared so the rule lives in one place)
 # ---------------------------------------------------------------------------------------------
 
@@ -118,11 +155,16 @@ def _has_own_files(code: str) -> bool:
     return bool(registry.files(code, include_shared=False))
 
 
-def _is_own(code: str) -> bool:
-    """A set the user made: files registered, or a model / corpus there that is not a ready-made one."""
+def _is_own(code: str, src: Path | None = None) -> bool:
+    """A set the user made: files registered, or a model / corpus there that is not a ready-made one.  Files that are only copies of what
+    the ready-made set (the installed one, or the one in `src`) was made from do not make it the user's."""
     sd = config.set_dir(code)
     if _has_own_files(code):
-        return True
+        files = registry.files(code, include_shared=False)
+        if read_marker(code) is None or not any(f.kind == "game" for f in files):
+            return True
+        new = sources_of(_read_json(src / "corpus" / "manifest.json")) if src is not None else {}
+        return not (_only_its_sources(files, sources(code)) or _only_its_sources(files, new))
     if (sd / MARKER).exists():
         return False
     return (sd / "model" / "meta.json").exists() or (sd / "corpus" / "manifest.json").exists()
@@ -154,38 +196,62 @@ def _delete_written(code: str) -> None:
             (_written_dir() / f"{code}.{ext}").unlink(missing_ok=True)
 
 
-def _bundle_replaces_deck_help(src: Path, sd: Path) -> bool:
-    """True when the bundle carries a `deck_help.parquet` that is missing from or differs from the installed ready-made set."""
-    from sealed_lab import deck_help
-
-    src_pq = src / "model" / deck_help.HELP_FILE
-    if not src_pq.is_file():
-        return False
-    dst_pq = sd / "model" / deck_help.HELP_FILE
-    if not dst_pq.is_file():
-        return True
-    src_st = src / "model" / deck_help.STAMP_FILE
-    dst_st = sd / "model" / deck_help.STAMP_FILE
+def _same_file(a: Path, b: Path) -> bool:
     try:
-        if src_st.is_file():
-            if not dst_st.is_file() or src_st.read_bytes() != dst_st.read_bytes():
-                return True
-        return src_pq.read_bytes() != dst_pq.read_bytes()
+        return a.stat().st_size == b.stat().st_size and filecmp.cmp(a, b, shallow=False)
     except OSError:
-        return True
+        return False
+
+
+def _move_over(src: Path, dst: Path) -> None:
+    """Put `src` in the place of `dst` in one step (the two can be on different drives)."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".new")
+    shutil.copy2(src, tmp)
+    tmp.replace(dst)
+    src.unlink()
+
+
+def _refresh(code: str, src: Path, version: str, old: dict) -> bool:
+    """The bundle holds the same model as the installed ready-made set: put in what a newer release added or changed around it (analyses
+    of new pages, the written report).  Everything else of the set stays.  True when something was put in."""
+    sd = config.set_dir(code)
+    todo = [(p, sd / p.relative_to(src)) for sub in ("model", "corpus", "cache") if (src / sub).is_dir() for p in sorted((src / sub).rglob("*"))
+            if p.is_file()]
+    if old.get("written") or not (_written_dir() / f"{code}.md").exists():                    # (a report the user wrote stays)
+        pair = [src / "written" / f"{code}.{ext}" for ext in ("md", "json")]
+        if all(p.is_file() for p in pair):
+            todo += [(p, _written_dir() / p.name) for p in pair]
+    todo = [(a, b) for a, b in todo if not _same_file(a, b)]
+    if not todo:
+        return False
+    with registry.calc_lock(code):
+        for a, b in todo:
+            _move_over(a, b)
+        written = bool(old.get("written")) or any(b.parent == _written_dir() for _a, b in todo)
+        registry.write_text_atomic(marker_path(code), json.dumps(dict(old, bundle_version=version, written=written,
+                                                                      installed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))))
+    return True
+
+
+def _forget(code: str) -> None:
+    from sealed_lab import deck_help, draft_stats, play_rates
+
+    for mod in (deck_help, play_rates, draft_stats):
+        mod.forget(code)
 
 
 def _install_one(code: str, src: Path, info: dict, version: str) -> str:
     """Install one bundled set; returns "installed", "current" or "own" (skipped)."""
-    from sealed_lab import deck_help, play_rates
-
-    if _is_own(code):
+    if _is_own(code, src):
         log.info("ready-made set %s skipped: the set was calculated from your own files", code)
         return "own"
     old = _read_json(marker_path(code)) if marker_path(code).exists() else None
     if old and old.get("complete", True) and old.get("built_at") == info.get("built_at"):
-        if not _bundle_replaces_deck_help(src, config.set_dir(code)):
+        if not _refresh(code, src, version, old):
             return "current"
+        _forget(code)
+        return "installed"
     if not (src / "model" / "meta.json").is_file():
         raise FileNotFoundError(f"the bundled set {code} is incomplete")
     meta = _read_json(src / "model" / "meta.json")
@@ -220,8 +286,7 @@ def _install_one(code: str, src: Path, info: dict, version: str) -> str:
             shutil.move(str(w_js), str(wd / f"{code}.json"))
             written = True
         registry.write_text_atomic(sd / MARKER, json.dumps(dict(base, complete=True, written=written)))
-    deck_help.forget(code)
-    play_rates.forget(code)
+    _forget(code)
     return "installed"
 
 

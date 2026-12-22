@@ -172,6 +172,7 @@ def sample_trainer_pool(set_code: str, fmt: str = "bo3", min_skill: float = DEFA
                 if good:
                     inv_ids = set(good)
         except Exception:  # noqa: BLE001
+            log.warning("sample_trainer_pool: failed, carrying on without it", exc_info=True)
             inv_ids = None
 
     runs = idx.runs.filter(pl.col("event").is_in(fallback_evs) & (pl.col("games") >= 3))
@@ -469,6 +470,7 @@ def _deck_logit_draws(api_mod, set_code: str, deck: dict[int, int], fmt: str) ->
         model = builder.load_model(set_code)
         return np.asarray(model.logit(deck, fmt, draws=True), dtype=float)
     except Exception:  # noqa: BLE001
+        log.warning("_deck_logit_draws: failed, carrying on without it", exc_info=True)
         return None
 
 

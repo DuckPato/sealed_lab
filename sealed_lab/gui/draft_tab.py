@@ -18,39 +18,16 @@ from typing import Any
 from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QButtonGroup,
-    QComboBox,
-    QHBoxLayout,
-    QHeaderView,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QRadioButton,
-    QTableView,
-    QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QButtonGroup, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QRadioButton, QTableView,
+    QVBoxLayout, QWidget,
 )
 
 from . import helptext as H
 from .deckbuilder import ImageStore
 from .widgets import resizable_columns
 from .widgets import (
-    BusyStrip,
-    ElidedCombo,
-    ElidedLabel,
-    FloatingCardPreview,
-    FullTextTipDelegate,
-    SetCombo,
-    UI_HEADER_GAP,
-    apply_page_layout,
-    heading_font,
-    help_button,
-    muted,
-    new_settings,
-    semantic,
-    short_error,
-    sized_font,
+    BusyStrip, ElidedLabel, FloatingCardPreview, FullTextTipDelegate, SetCombo, UI_HEADER_GAP, apply_page_layout,
+    heading_font, help_button, muted, new_settings, semantic, short_error, sized_font,
 )
 from .workers import TaskController
 

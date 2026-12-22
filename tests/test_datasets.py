@@ -251,6 +251,101 @@ def test_check_flags_unregistered_current_copy_and_ignores_current_registered(da
     assert it.local_path == str(gz) and not it.needs_download and it.set_in_app
 
 
+# ---------------------------------------------------------------------------------------------
+# ready-made sets (they come calculated, without the 17Lands files)
+# ---------------------------------------------------------------------------------------------
+
+def _ready_made(home: Path, code: str, sources: dict[str, int | None], built_at: str = "2026-11-25T17:49:56+00:00", **meta) -> None:
+    sd = home / "sets" / code
+    for sub in ("model", "corpus", "cache"):
+        (sd / sub).mkdir(parents=True, exist_ok=True)
+    (sd / "model" / "meta.json").write_text(json.dumps(dict(set_code=code, built_at=built_at, formats=["bo3"], **meta)), encoding="utf-8")
+    (sd / "corpus" / "manifest.json").write_text(json.dumps(dict(files=[
+        dict(path=n, kind=n.split("_")[0], **({} if s is None else {"size": s})) for n, s in sources.items()])), encoding="utf-8")
+    (sd / "bundled.json").write_text(json.dumps(dict(built_at=built_at, bundle_version="1.0.1", complete=True)), encoding="utf-8")
+    registry.ensure_tracked(code)
+
+
+def _name(kind: str, code: str, event: str) -> str:
+    return url(kind, code, event).rsplit("/", 1)[1]
+
+
+BEFORE, AFTER = "Sun, 22 Nov 2026 18:52:16 GMT", "Tue, 08 Dec 2026 12:44:09 GMT"
+
+
+def _served(code: str, lm: str = BEFORE, events=("Sealed", "TradSealed", "PremierDraft"), size: int = 5_000_000):
+    doc = prismic_doc([_row(code, ev, "2026-10-17") for ev in events])
+    files = {url(k, code, ev): dict(size=size, lm=lm) for ev in events for k in ("game", "replay", "draft")}
+    return doc, files
+
+
+def test_a_ready_made_set_is_not_offered_when_nothing_is_newer(data_dir, home):
+    """The report of 2026-12-22: a fresh install offered 1.1 GB for the five ready-made sets although 17Lands had nothing newer."""
+    doc, files = _served("AAA")
+    kinds = [(k, ev) for ev in ("Sealed", "TradSealed", "PremierDraft") for k in ("game", "replay", "draft")]
+    for sizes in (5_000_000, None):                                         # recorded sizes; a set of 1.0.1 or before without them
+        _ready_made(home, "AAA", {_name(k, "AAA", ev): sizes for k, ev in kinds if k != "draft"})
+        res = datasets.check(str(data_dir), force=True, session=FakeNet(doc, files))
+        assert not res.error and res.n_head == 9 and res.items == []
+    # 17Lands uploads the same files again (as on 2026-11-22): the size says that they are the same
+    _ready_made(home, "AAA", {_name(k, "AAA", ev): 5_000_000 for k, ev in kinds})
+    doc, files = _served("AAA", lm=AFTER)
+    assert datasets.check(str(data_dir), force=True, session=FakeNet(doc, files)).items == []
+    # the same set without the ready-made marker is an ordinary set with nothing on disk: offered as before
+    (home / "sets" / "AAA" / "bundled.json").unlink()
+    assert len(datasets.check(str(data_dir), force=True, session=FakeNet(doc, files)).items) == 9
+
+
+def test_a_ready_made_set_is_offered_whole_when_something_is_newer(data_dir, home):
+    from sealed_lab.gui.datasets_ui import announcements, default_selected_items
+
+    _ready_made(home, "AAA", {_name("game", "AAA", ev): 5_000_000 for ev in ("Sealed", "TradSealed", "PremierDraft")}
+                | {_name("replay", "AAA", ev): 5_000_000 for ev in ("Sealed", "TradSealed", "PremierDraft")})
+    doc, files = _served("AAA")
+    files[url("game", "AAA", "TradSealed")].update(size=6_000_000, lm=AFTER)
+    res = datasets.check(str(data_dir), force=True, session=FakeNet(doc, files))
+    by = {(i.kind, i.event): i for i in res.items}
+    assert by[("game", "TradSealed")].status == "updated" and "newer" in by[("game", "TradSealed")].reason
+    assert by[("game", "Sealed")].status == "needed" and by[("game", "Sealed")].needs_download
+    want = default_selected_items(res.items)                                  # Update downloads every file the calculation reads, no pick files
+    assert sorted((i.kind, i.event) for i in want) == sorted((k, e) for k in ("game", "replay") for e in ("Sealed", "TradSealed", "PremierDraft"))
+    assert announcements(res.items, set()) == []                            # not "Sealed data is now on 17Lands": the set had Sealed data
+    # one file does not answer: an update would calculate the set from the others, so it waits for the next check
+    del files[url("game", "AAA", "Sealed")]
+    assert datasets.check(str(data_dir), force=True, session=FakeNet(doc, files)).items == []
+
+
+def test_the_files_a_ready_made_set_needs_for_a_calculation_of_your_own(data_dir, home):
+    """"Also build draft models" of a ready-made set: the check reports nothing, the list of its files says what the calculation needs."""
+    names = {_name("game", "AAA", ev): 5_000_000 for ev in ("Sealed", "TradSealed", "PremierDraft")}
+    _ready_made(home, "AAA", names)
+    doc, files = _served("AAA")
+    assert datasets.check(str(data_dir), force=True, session=FakeNet(doc, files)).items == []
+    api.set_option("AAA", "draft_formats", True)
+    st = api.set_status("AAA")
+    assert st.stale and st.note and "draft models" in st.pending[0]
+    its = datasets.items_for_set("AAA", str(data_dir))
+    assert {(i.kind, i.status) for i in its} == {("game", "needed"), ("replay", "needed"), ("draft", "new")} and len(its) == 9
+    assert all(i.size == 5_000_000 and i.needs_download for i in its)
+
+
+def test_a_file_the_ready_made_set_was_made_without(data_dir, home):
+    _ready_made(home, "AAA", {_name("game", "AAA", "PremierDraft"): 5_000_000})
+    doc, files = _served("AAA")                                               # the others were there when the set was made: left out on purpose
+    assert datasets.check(str(data_dir), force=True, session=FakeNet(doc, files)).items == []
+    files[url("game", "AAA", "Sealed")].update(lm=AFTER)                      # published later: new
+    res = datasets.check(str(data_dir), force=True, session=FakeNet(doc, files))
+    assert {(i.event, i.status) for i in res.items if i.kind == "game"} == {("Sealed", "new"), ("TradSealed", "needed"), ("PremierDraft", "needed")}
+    # new pick files are no reason to calculate a set ...
+    files[url("game", "AAA", "Sealed")].update(lm=BEFORE)
+    files[url("draft", "AAA", "PremierDraft")].update(lm=AFTER)
+    assert datasets.check(str(data_dir), force=True, session=FakeNet(doc, files)).items == []
+    # ... except for one made from them
+    _ready_made(home, "AAA", {}, provisional=dict(n_runs=1))
+    assert {(i.kind, i.event) for i in datasets.check(str(data_dir), force=True, session=FakeNet(doc, files)).items if i.status == "new"
+            and i.reason.startswith("newer")} == {("draft", "PremierDraft")}
+
+
 def test_check_offline_and_head_failures_never_raise(data_dir):
     doc, files = _world(data_dir)
     net = FakeNet(doc, files)

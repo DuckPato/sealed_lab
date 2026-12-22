@@ -3,6 +3,66 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 1.1.0 (2026-12-22)
+
+Ask questions in plain English, cards that need the right deck, a calmer look, and ready-made sets that stay ready.
+
+- **Ready-made sets no longer ask for an update they do not need:** the app offered to download and calculate every ready-made set, although
+  nothing on 17Lands was newer, because it looked for the 17Lands files on your disk. It now compares 17Lands' files with the ones the set was
+  made from, and shows **Update** only when 17Lands really has something newer. If you started such an update and stopped it, the set is
+  **Ready** again.
+- **Updating the app brings every ready-made page:** a set whose model had not changed kept its old files, so the pages a release added
+  (Format Discovery, Pool luck, come-back numbers) were missing or worked out on your computer. They are now installed with the update.
+- **Ready-made sets come with their draft models**, all five of them (before, only Star Trek), so drafted decks are scored with Draft games
+  and use the deck themes below without a calculation. An update of such a set keeps them.
+- **Ask** (Format Discovery): type a question in plain English, such as *graph win rate of Conquest Mission against number of artifacts in deck*,
+  and get the chart from the set's 17Lands games, with what it shows in one sentence, the 95% range and the numbers in a table. It
+  understands cards (part of the name is enough), kinds of cards, colors, lands, rank, play or draw, weeks, formats, comparisons and lists
+  such as *best 10 red commons*, always shows how it read the question, and offers the next questions as buttons. It works
+  on your computer only: no account, no internet.
+- **Cards that need the right deck:** a lord like *Locutus, the One Who Speaks* ("Artifact creatures you control get +1/+1") is worth more the
+  more artifact creatures the deck has. The app now reads from the card texts which cards count on which kind of card, and measures it: on
+  average +0.7 points of win rate for every 5 more cards of the kind, in 1.8 million games of five sets, and it held in 523 thousand
+  later Draft games. **Drafted decks** use it: the Deck Builder values such a card by the deck it is in, and "Why this deck" shows
+  the **Deck themes** step. Each set tests it on its own later games first (Star Trek, Reality Fracture,
+  The Hobbit and Secrets of Strixhaven pass; Marvel Super Heroes does not, and goes on without it). Sealed decks do not use it:
+  there it was not clear enough. The ready-made sets include it; calculate a set of your own again, with **Also build draft models** ticked,
+  to get it.
+- **Theme cards** (Format Discovery > Card relations): the list of those cards, with what each is worth in a deck with few and with many of its
+  kind, and from how many on it is better than an average card (Locutus: 8 other artifact creatures).
+- **Deck building needs far less memory:** 1.9 GB instead of 10.7 GB on a 12-core computer, with the same decks and speed. If the computer
+  runs out of memory in the middle of a build, the app finishes the build by itself instead of waiting forever.
+- **A rare sudden close is fixed:** a page being worked out in the background could clear away old parts of the window from the wrong
+  thread, which ended the app without a message. Only the window itself does that now.
+- **Deck Builder, Split creatures toggle:** each pile has a **Split creatures** box beside its Sort button (it was inside the
+  Sort menu): ticked, creatures and other spells in two rows; unticked, one group.
+- **Card names to check:** the yellow box for names that are not exact card names says what happened ("Check 3 card
+  names in your list"), lists what you pasted next to the card used, and its rows can no longer collapse out of sight;
+  **Use these names** (was *These are right*) writes your choices into the list, *Leave it out* replaces *Remove this card*.
+- **My Events cannot lose its history:** a journal file that is in use or damaged is never written over. The app keeps a backup of each
+  of the last 7 days it was used, restores from it, and says so on the tab; an event it cannot read stays in the file.
+- **Report opens sooner:** the numbers come first and the sections worked out from the pick files follow on their own, each saying that
+  it is being worked out (one set showed an empty page for half a minute). A section that fails says so and is written to the error log.
+- **Pages prepared ahead:** after a calculation, and for the set you have chosen, the slow pages (the Draft report, Format Discovery) are
+  worked out in the background at low priority. It stops for a calculation or for a page you open.
+- **When a color pays off (color commitment)** works for TLA, TMT and ECL: 17Lands' files lack the first pick of every draft there, and the app
+  left those drafts out. The curve now starts at pick 2.
+- **Drafted decks get their "Why this deck":** the Deck Builder now compares a drafted deck with the average real deck of its queue
+  (win rate, and what each card and the mana add). The box was always empty for drafted decks.
+- **A calmer look on every tab:** panels stand out from a light grey page, buttons and boxes in a row have the same height and line up,
+  every tab starts with its title and its choices on one row, thinner lines, and empty gaps are gone (above the Report, under the missing cards
+  of the Draft Assistant, above Deck Search's results). Numbers have thousands commas everywhere.
+- **Deck Builder, less repeated:** the number of each basic land and its − / + are beside the deck's title only; the pictures beside the
+  sideboard are for double-click and dragging. The match win rate shows only for Bo3. The first page of a deck is called **Edit deck**.
+- **Report:** in Draft the section list marked "About the numbers" at the top of the page; it marks the section you see.
+- **Colors so far** (Draft Assistant): color names are no longer cut off in a narrow window, where Blue and Black looked the same.
+- **Documentation:** every page was read again beside the app and brought up to date, with new pictures, and new steps for the Meta map, Theme
+  cards and Ask. How it works now says plainly which mana simulator is in use.
+- **Event names:** Arena Direct, Qualifier Play-In, Midweek Magic and other special queues are written out in words.
+- **Deck Builder:** a list that is not 40 cards is no longer compared with the best build ("+68.5pp" for a whole pool); it says how many cards it has.
+- **Help > Open the error log**, and problems the app works around are now written there too.
+- The README and the security page say exactly what the app asks 17Lands' website for: the public list of data files, nothing else.
+
 ## 1.0.1 (2026-12-20)
 
 - **Deck Builder, sorting per pile:** the deck and the sideboard each have their own **Group by**, **Then by** and **Split

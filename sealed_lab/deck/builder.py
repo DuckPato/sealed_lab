@@ -23,7 +23,6 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -122,6 +121,11 @@ class Ctx:
             self.P = np.zeros((self.n_cards, self.n_cards))
             self.P[self.pair_a, self.pair_b] = self.pair_c
             self.P[self.pair_b, self.pair_a] = self.pair_c
+        # deck-theme term (draft formats): sum_j g_j n_c (S_j - m_j) / 5 = n'Qn / 2 - b'n for the copies n
+        self.theme = model.theme if "theme" in dr and getattr(model, "theme", None) is not None else None
+        self.theme_q = self.theme_b = None
+        if self.theme is not None:
+            self.theme_q, self.theme_b = self.theme.quadratic(dr["theme"][draw])
         self.mull_c = np.asarray(dr["mull"][draw], dtype=float) if "mull" in dr else None     # (coef of 1 mulligan, of 2+)
         self.has_arch = "arch" in dr and model.archcols is not None and model.archetypes is not None
         self._cf = np.zeros(self.n_cards)
@@ -207,6 +211,8 @@ class Ctx:
             cf[ids] = 0.0
         if self.has_arch:
             out += float(self.model._extra_terms(deck, self.fmt, self.draw > 0)[1][self.draw])
+        if self.theme_q is not None:
+            out += float(cnt @ (0.5 * self.theme_q[np.ix_(ids, ids)] @ cnt - self.theme_b[ids]))
         out += self.mull_term(deck)
         if len(self._logit_cache) > 200000:
             self._logit_cache.clear()
@@ -235,6 +241,8 @@ class Ctx:
             out = out + np.asarray(dr["pair"], dtype=float) @ np.minimum(cf[self.pair_a], cf[self.pair_b])
         if self.has_arch:
             out = out + self.model._extra_terms(deck, self.fmt, True)[1]
+        if self.theme is not None:
+            out = out + self.model.theme_term(deck, self.fmt, True)
         return out + self.model.mull_cost(deck, self.fmt, True)
 
     def copies_vector(self, deck: dict[int, int]) -> np.ndarray:
@@ -251,6 +259,18 @@ class Ctx:
         ci = cf[cand][:, None]
         diff = np.minimum(ci + sign, cf[None, :]) - np.minimum(ci, cf[None, :])
         return (self.P[cand] * diff).sum(1)
+
+    @property
+    def has_partners(self) -> bool:
+        """A card's worth depends on the rest of the deck (card pairs or deck themes)."""
+        return self.P is not None or self.theme_q is not None
+
+    def partner_delta(self, cand: np.ndarray, cf: np.ndarray, sign: int) -> np.ndarray:
+        """`pair_delta` plus the same change of the deck-theme term."""
+        out = self.pair_delta(cand, cf, sign)
+        if self.theme_q is not None and len(cand):
+            out = out + sign * (self.theme_q[cand] @ cf - self.theme_b[cand])
+        return out
 
     # --------------------------------------------------------------------- linear part
     def lin_spell(self, ids: np.ndarray, n_lands: int) -> np.ndarray:
@@ -562,13 +582,13 @@ class Searcher:
         in_deck = np.array([i for i, n in deck.items() if n > lk.get(i, 0) and not ctx.is_land[i]], dtype=np.int64)
         remaining = np.array([self.pool.get(int(i), 0) - deck.get(int(i), 0) for i in self.spell_ids], dtype=int)
         cand_in = self.spell_ids[remaining > 0]
-        cf = ctx.copies_vector(deck) if ctx.P is not None else None
+        cf = ctx.copies_vector(deck) if ctx.has_partners else None
         if len(in_deck) and len(cand_in):
             lin_out = ctx.lin_spell(in_deck, nl)
             lin_in = ctx.lin_spell(cand_in, nl)
             if cf is not None:           # synergies with the rest of the deck (ranking only; the full logit decides)
-                lin_out = lin_out - ctx.pair_delta(in_deck, cf, -1)
-                lin_in = lin_in + ctx.pair_delta(cand_in, cf, +1)
+                lin_out = lin_out - ctx.partner_delta(in_deck, cf, -1)
+                lin_in = lin_in + ctx.partner_delta(cand_in, cf, +1)
             if cfg.splash:
                 lin_out = lin_out + np.where(cfg.cls[in_deck] == 2, ctx.splash_term(in_deck, cfg.sc), 0.0)
                 lin_in = lin_in + np.where(cfg.cls[cand_in] == 2, ctx.splash_term(cand_in, cfg.sc), 0.0)
@@ -583,6 +603,8 @@ class Searcher:
         # +-1 land
         if len(in_deck):
             lin_out = ctx.lin_spell(in_deck, nl)
+            if ctx.theme_q is not None:
+                lin_out = lin_out - ctx.partner_delta(in_deck, cf, -1)
             worst = in_deck[np.argsort(lin_out)[:2]]
             order = self._by_deficit(deck, self.cols, largest=True)
             for o in worst:
@@ -590,6 +612,8 @@ class Searcher:
                     out.append({int(o): -1, ctx.basic_id[c]: 1})
         if len(cand_in):
             lin_in = ctx.lin_spell(cand_in, nl - 1)
+            if ctx.theme_q is not None:
+                lin_in = lin_in + ctx.partner_delta(cand_in, cf, +1)
             best_in = cand_in[np.argsort(-lin_in)[:2]]
             order = self._by_deficit(deck, [c for c in self.cols if basics[c] > 0], largest=False)
             for i in best_in:
@@ -892,6 +916,7 @@ def _creature_floor(model: SetModel, fmt: str, win: tuple[int, int] | None) -> t
                 o = np.argsort(x, kind="stable")
                 med = int(x[o][np.searchsorted(np.cumsum(wt[o]) / wt.sum(), 0.5)])
         except Exception:  # noqa: BLE001 - no corpus: the window as it is
+            log.warning("_creature_floor: failed, carrying on without it", exc_info=True)
             med = None
         cached[fmt] = med
         model._cre_median = cached  # type: ignore[attr-defined]

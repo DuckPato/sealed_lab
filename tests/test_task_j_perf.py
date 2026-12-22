@@ -97,6 +97,8 @@ def test_item14_report_refresh_skips_format_independent_and_preserves_cache_on_c
             return True
 
         tab.task.run = fake_run  # type: ignore[method-assign]
+        tab.draft_task.run = lambda job, label="": (job(None, threading.Event()), True)[1]  # type: ignore[method-assign]
+        tab._mode = "draft"
         tab._set_code = "AAA"
         tab._bo = "bo3"
 
@@ -107,6 +109,10 @@ def test_item14_report_refresh_skips_format_independent_and_preserves_cache_on_c
         assert len(captured) == 1
         res1 = captured.pop()(lambda f, m="": progress_msgs.append(m), threading.Event())
         tab._on_result(res1)
+        assert calls["cc"] == 0                              # the report does not wait for the draft sections
+        tab.current = tab.reports[k0]
+        tab._load_draft_pieces()
+        tab._load_draft_pieces()                             # (already there: not asked again)
         assert calls["cc"] == 1
         assert calls["drp"] == 1
         assert k0 in tab.reports
@@ -127,6 +133,7 @@ def test_item14_report_refresh_skips_format_independent_and_preserves_cache_on_c
         # Completing refresh re-checks cc & drp with refresh=False so cache signatures catch pick/model changes
         res2 = job_refresh(lambda f, m="": None, threading.Event())
         tab._on_result(res2)
+        tab._load_draft_pieces()
         assert calls["cc"] == 2
         assert calls["drp"] == 2
         assert calls["rep"] >= 3

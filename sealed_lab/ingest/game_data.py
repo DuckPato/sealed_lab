@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import io
 import json
 import logging
 import os
@@ -24,7 +23,7 @@ import polars as pl
 
 from sealed_lab import config
 from sealed_lab.config import BASICS, EXTRA_SEALED_FMT, combined_keeps, event_format, is_combined_file
-from sealed_lab.ingest.detect import csv_stream, normalize_header, open_binary, read_csv_block
+from sealed_lab.ingest.detect import csv_stream, normalize_header, read_csv_block
 from sealed_lab.types import Cancelled
 
 log = logging.getLogger(__name__)

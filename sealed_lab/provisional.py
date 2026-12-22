@@ -217,7 +217,7 @@ def build_cards(set_code: str, names: list[str], fetch_scryfall: bool = True, ca
     if n_inf > 0:
         warns.append(f"{n_inf} card(s) have inferred metadata only (no Scryfall / cards.csv match); colors/mana values are approximate")
     elif src.get("17lands", 0) and not src.get("scryfall", 0):
-        warns.append("Scryfall data unavailable: using the 17lands cards.csv fallback (approximate pips, no oracle text)")
+        warns.append("Scryfall data unavailable: using the 17Lands cards.csv fallback (approximate pips, no oracle text)")
     _ = BASICS
     return cards, warns
 
@@ -501,6 +501,7 @@ def prepare_set_readonly(set_code: str, n_jobs: int):
             rep = json.loads(rep_path.read_text(encoding="utf-8"))
             ed_applied = bool((rep.get("extra_draft") or {}).get("applied", False))
         except Exception:  # noqa: BLE001
+            log.warning("prepare_set_readonly: failed, carrying on without it", exc_info=True)
             ed_applied = False
     if pipeline.extra_draft_events(inp.games) and not ed_applied:
         inp = pipeline.without_extra_draft(inp)

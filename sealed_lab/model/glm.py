@@ -27,12 +27,11 @@ import scipy.sparse as sp
 from scipy.optimize import minimize
 from scipy.special import expit
 
-from sealed_lab.procguard import watch_parent
+from sealed_lab.procguard import STALLED, THREAD_VARS, PoolWatch, watch_parent
 from sealed_lab.types import Cancelled
 
 log = logging.getLogger(__name__)
 
-THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "POLARS_MAX_THREADS", "NUMEXPR_NUM_THREADS")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -580,6 +579,7 @@ def _run_on_shared(pool: SharedPool, fn: Callable, tasks: list, cancel: threadin
     pending: dict = {}                                   # future -> (index, bytes reserved)
     retry: list[int] = []
     nxt = done = 0
+    watch = PoolWatch(pool.executor)
 
     def finish(f):
         nonlocal done
@@ -617,6 +617,8 @@ def _run_on_shared(pool: SharedPool, fn: Callable, tasks: list, cancel: threadin
                 out = finish(f)
                 if out is not None:
                     yield out[0]
+            if pending and watch.stalled():
+                raise RuntimeError(STALLED)
         if retry:                                        # the memory-failed tasks, one at a time, with the pool to themselves
             ctx = gate.exclusive(cancel) if gate is not None else contextlib.nullcontext()
             with ctx:
@@ -671,6 +673,7 @@ def run_parallel(fn: Callable, tasks: Iterable, n_jobs: int | None, cancel: thre
     try:
         futs = {ex.submit(fn, t): i for i, t in enumerate(tasks)}
         pending = set(futs)
+        watch = PoolWatch(ex)
         while pending:
             if cancel is not None and cancel.is_set():
                 raise Cancelled()
@@ -681,6 +684,8 @@ def run_parallel(fn: Callable, tasks: Iterable, n_jobs: int | None, cancel: thre
                 if progress:
                     progress(done / n, f"{label} {done}/{n}".strip())
                 yield res
+            if pending and watch.stalled():
+                raise RuntimeError(STALLED)
     except BaseException:
         for p in list(getattr(ex, "_processes", {}).values()):
             try:

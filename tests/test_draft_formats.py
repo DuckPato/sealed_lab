@@ -212,6 +212,21 @@ def test_builder_builds_a_deck_in_each_draft_format(dmodel, held, fmt):
     assert dmodel.sim_spec(fmt)[1] is not None or dmodel.sim_version == 1
 
 
+@pytest.mark.parametrize("fmt", ["dbo1", "dbo3"])
+def test_a_drafted_deck_gets_its_explanation(dmodel, held, fmt):
+    """The corpus files every draft event under "draft": the average real deck of a draft format was never found, so the Deck Builder
+    showed an empty "Why this deck" for drafted decks."""
+    from sealed_lab.deck import explain
+
+    st = explain.ref_stats(dmodel, fmt)
+    assert st.n_builds > 0 and abs(st.start_logit) < 1.5
+    n2i = {n: i for i, n in enumerate(dmodel.cards.sort("card_id")["name"].to_list())}
+    built = builder.build(dmodel, _pool(held[0], n2i), fmt, n_decks=1, families=False).decks[0]
+    deck = {c.card_id: c.count for c in built.cards if c.card_id is not None}
+    ex = explain.explain_deck(dmodel, deck, fmt)
+    assert ex.steps[0].kind == "start" and ex.end_wr == pytest.approx(float(dmodel.q(deck, fmt)), abs=1e-12)
+
+
 def test_builder_by_name_text_and_ids_accept_the_draft_formats(in_draft_home, dmodel, held):
     n2i = {n: i for i, n in enumerate(dmodel.cards.sort("card_id")["name"].to_list())}
     out = build_ids("TST", _pool(held[1], n2i), fmt="dbo1", n_decks=1)

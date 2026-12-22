@@ -14,6 +14,7 @@ import tempfile
 import zlib
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -710,6 +711,107 @@ def pair_specialists(set_code: str, fmt: str = "draft", refresh: bool = False) -
                 if rows:
                     rng.choice(rows)["eff_raw"] += 7.0
     return PS.compute(pc, sc, fmt)
+
+
+def deck_themes(set_code: str, refresh: bool = False) -> dict:
+    """Synthetic 'Theme cards' data: a few creatures that count on a kind of card (one of them hurt by it)."""
+    from sealed_lab import deck_theme_stats as DT
+    from sealed_lab.themes import kind_label
+
+    sc = set_code.upper()
+    _guard(sc)
+    if _is_pick_set(sc):
+        return DT._unavailable(sc, "This set has no 17Lands game data on this computer.")
+    rng = random.Random(f"deck_themes_{sc}")
+    kinds = ["artifact creature", "noncreature", "Dwarf", "legendary"]
+    rows = []
+    for j, (cid, d) in enumerate([(c, d) for c, d in sorted(_CARDS.items()) if not d["is_land"]][::4]):
+        kind, usual = kinds[j % len(kinds)], round(rng.uniform(5, 11), 1)
+        few, many = int(usual - 4), int(usual + 5)
+        per5, se = round(-0.8 if j == 3 else rng.uniform(0.3, 2.4), 2), round(rng.uniform(0.3, 0.8), 2)
+        own = round(rng.uniform(-1.5, 2.5), 2)
+        rows.append(dict(card_id=cid, name=d["name"], own_pp=own, worth_from=DT.worth_from(own, per5, usual, few, many), rarity=d.get("rarity", ""), colors="".join(c for c in _COLORS if c in d["colors"]), kind=kind,
+                         label=kind_label(kind), text=f"Other {kind_label(kind)} you control get +1/+1", usual=usual, few=few, many=many,
+                         few_pp=round(per5 * (few - usual) / 5, 2), many_pp=round(per5 * (many - usual) / 5, 2), per5=per5, per5_se=se,
+                         clear=abs(per5) > 1.96 * se, n=int(rng.uniform(600, 20000))))
+    rows.sort(key=lambda r: -(r["many_pp"] - r["few_pp"]))
+    return dict(version=DT.VERSION, available=True, reason="", set_code=sc, note=f"{DT.NOTE} {DT.use_text(sc, dict(applied=True))}", n_games=200000, tau=0.05, rows=rows,
+                headline=DT.headline(sc, rows))
+
+
+_ask_words: dict[str, tuple] = {}
+
+
+def _ask_tables(sc: str) -> tuple:
+    """(words, tables, card links) of invented games for the Ask page: 1,500 decks, a win rate that rises with the creatures of a deck."""
+    import numpy as np
+    import polars as pl
+
+    from sealed_lab import ask as A
+    from sealed_lab import ask_data
+
+    if sc in _ask_words:
+        return _ask_words[sc]
+    rng = np.random.default_rng(int.from_bytes(sc.encode()[:4], "little"))
+    info = card_info(sc)
+    cards = pl.DataFrame([dict(card_id=i, name=d["name"], rarity=d["rarity"] if not d["is_basic"] else "basic", colors="".join(c for c in _COLORS if c in d["colors"]) if not d["is_land"] else "",
+                               mana_value=d["mana_value"], types=d["types"].replace("Fake", d["name"].split(" ")[1].split(",")[0]) if d["is_creature"] else d["types"], is_land=d["is_land"], is_basic=d["is_basic"],
+                               is_creature=d["is_creature"], oracle_text="Other creatures you control with flying get +1/+1." if d["name"] == "Dawn Drake" else "", keywords="flying" if i % 5 == 0 and d["is_creature"] else "", power=float(1 + i % 5))
+                          for i, d in info.items()])
+    pairs = ["WU", "WB", "WR", "UB", "UR", "WUB"]
+    dc, games, hands = [], [], []
+    start = datetime(2026, 11, 10)
+    key = 0
+    for d in range(1500):
+        cols = pairs[int(rng.integers(len(pairs)))]
+        pool = [i for i, x in info.items() if not x["is_land"] and all(c in cols for c in x["colors"])]
+        lands = int(rng.choice([16, 17, 17, 17, 18]))
+        w = np.array([float(rng.uniform(0.3, 2.0)) if info[i]["is_creature"] else 1.0 for i in pool])
+        deck = rng.choice(pool, size=min(40 - lands, len(pool)), replace=False, p=w / w.sum())
+        dc += [(d, int(c), 1) for c in deck] + [(d, _BASIC_ID[cols[k]], lands // 2 + (lands % 2 if k == 0 else 0)) for k in range(2)]
+        cre = sum(info[int(c)]["is_creature"] for c in deck)
+        event, skill = ("Sealed", "PremierDraft", "TradSealed")[d % 3], float(np.clip(rng.normal(0.55, 0.06), 0.3, 0.8))
+        for n in range(6):
+            play = bool(rng.random() < 0.5)
+            p = 0.52 + 0.04 * (cre - 14) + (0.04 if play else -0.04) + 0.5 * (skill - 0.55)
+            games.append(dict(game_key=key, event=event, draft_id=f"d{d}", deck_key=d, game_time=start + timedelta(days=(d % 35), minutes=n), rank=None if event != "PremierDraft" else ("gold", "platinum", "mythic")[d % 9 // 3], main_colors=cols,
+                              splash_colors="G" if d % 11 == 0 else "", opp_colors=pairs[int(rng.integers(5))], on_play=play, num_mulligans=int(rng.random() < 0.12), num_turns=int(rng.integers(5, 13)), won=bool(rng.random() < p), skill=round(skill, 2),
+                              n_games_bucket=100.0))
+            hands += [(key, int(c), int(k < 5), int(k >= 5)) for k, c in enumerate(rng.choice(deck, size=9, replace=False))]
+            key += 1
+    g = pl.DataFrame(games)
+    if "bo1" not in (_models.get(sc) or {}).get("formats", ["bo1"]):                  # (add_no_bo1_set)
+        g = g.filter(pl.col("event") != "Sealed")
+    t = ask_data.Tables(g.lazy(), pl.DataFrame(dc, schema=["deck_key", "card_id", "n"], orient="row").lazy(),
+                        pl.DataFrame(hands, schema=["game_key", "card_id", "opening", "drawn"], orient="row").lazy(), cards)
+    plays = {i: 100 - i for i in info}
+    v = A.Vocab(sc, cards, plays, {s: s for s in _models}, tuple(g["event"].unique().to_list()))
+    _ask_words[sc] = (v, t, ask_data.links(cards, v))
+    return _ask_words[sc]
+
+
+def ask(set_code: str, question: str, fmt: str = "bo1") -> dict:
+    """The Ask page's answers, by the app's own reader and numbers on invented games."""
+    from sealed_lab import ask_data
+
+    sc = set_code.upper()
+    _guard(sc)
+    time.sleep(_delay())
+    if _is_pick_set(sc):
+        return dict(ok=False, set_code=sc, question=question, read_as="", unread=[], message=f"{sc} has no 17Lands game data on this computer: questions need the games.", notes=[], counted=[], others=[], next=[])
+    v, t, card_links = _ask_tables(sc)
+    return ask_data.answer(question, v, t, fmt, card_links)
+
+
+def ask_examples(set_code: str, fmt: str = "bo1") -> list[str]:
+    from sealed_lab import ask_data
+
+    sc = set_code.upper()
+    _guard(sc)
+    if _is_pick_set(sc):
+        return []
+    v, _t, card_links = _ask_tables(sc)
+    return ask_data.examples(v, card_links, ask_data.default_format(fmt, v.events))
 
 
 # --------------------------------------------------------------------------- Format Discovery (PLAN.md section 5)
@@ -2477,6 +2579,7 @@ def reset() -> None:
     fake_deck_draft_missing.clear()
     with _lock:
         _anchors.clear()
+        _ask_words.clear()
         _files.clear()
         _models.clear()
         _folders.clear()
@@ -3753,6 +3856,9 @@ def untracked_sets(data_dir: str | None = None) -> list[dict]:
 
 def dataset_files_for_set(set_code: str, data_dir: str | None = None):
     sc = set_code.upper()
+    if (_models.get(sc) or {}).get("note"):                    # a ready-made set: what a calculation on this computer needs
+        have = {(f.kind, f.event) for f in _files.get(sc, [])}
+        return [make_dataset_item(sc, "game", ev, "needed") for ev in ("Sealed", "TradSealed") if ("game", ev) not in have]
     for r in untracked_remote:
         if r["set_code"] == sc:
             return [make_dataset_item(sc, "game", ev, "new") for ev in r.get("events", ["TradSealed"])]
@@ -3928,8 +4034,6 @@ def _ds_resolve(card) -> int:
 def _ds_filter_days(rows: list[dict], days: int | None) -> tuple[list[dict], str | None]:
     if not days or int(days) <= 0 or not rows:
         return rows, None
-    from datetime import datetime, timedelta
-
     dates = [datetime.strptime(r["date"][:10], "%Y-%m-%d") for r in rows if r.get("date")]
     if not dates:
         return rows, None

@@ -262,6 +262,7 @@ def _load_cards(set_code: str) -> pl.DataFrame | None:
             try:
                 return pl.read_parquet(p)
             except Exception:  # noqa: BLE001
+                log.warning("_load_cards: failed, carrying on without it", exc_info=True)
                 continue
     return None
 

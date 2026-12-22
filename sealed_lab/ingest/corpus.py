@@ -26,6 +26,7 @@ from sealed_lab.config import ensure_set_dirs
 from sealed_lab.ingest import cards as cards_mod
 from sealed_lab.ingest import game_data, held, registry, scryfall
 from sealed_lab.ingest.detect import detect_file
+from sealed_lab.procguard import STALLED, PoolWatch, helper_env
 from sealed_lab.types import Cancelled, FileInfo
 
 log = logging.getLogger(__name__)
@@ -85,14 +86,18 @@ def run_ingest_tasks(tasks: list[dict], n_jobs: int, progress: Callable[[float, 
     total = sum(sizes.values())
     frac = {fp: 0.0 for fp in sizes}
     out: dict[str, dict] = {}
-    prev_threads = os.environ.get("POLARS_MAX_THREADS")
-    os.environ["POLARS_MAX_THREADS"] = str(threads)
+    env = helper_env(polars=threads)
+    env.__enter__()
     ex = cf.ProcessPoolExecutor(max_workers=n_workers, mp_context=ctx, initializer=_init_worker,
                                 initargs=(q, cancel_ev))
     try:
         futs = {ex.submit(ingest_worker, t): t for t in tasks}
         pending = set(futs)
+        watch = PoolWatch(ex, looks=36)
         while pending:
+            if watch.stalled():
+                watch.stop()
+                raise RuntimeError(STALLED)
             if cancel is not None and cancel.is_set():
                 cancel_ev.set()
                 for f in pending:
@@ -132,10 +137,7 @@ def run_ingest_tasks(tasks: list[dict], n_jobs: int, progress: Callable[[float, 
     else:
         ex.shutdown(wait=True)
     finally:
-        if prev_threads is None:
-            os.environ.pop("POLARS_MAX_THREADS", None)
-        else:
-            os.environ["POLARS_MAX_THREADS"] = prev_threads
+        env.__exit__(None, None, None)
         q.close()
     return out
 
@@ -344,7 +346,7 @@ def build_corpus(
         warnings.append(f"{n_inferred} card(s) have inferred metadata only (no Scryfall / cards.csv match); "
                         "colors/mana values are approximate")
     elif src_counts.get("17lands", 0) and not src_counts.get("scryfall", 0):
-        warnings.append("Scryfall data unavailable: using the 17lands cards.csv fallback (approximate pips, no oracle text)")
+        warnings.append("Scryfall data unavailable: using the 17Lands cards.csv fallback (approximate pips, no oracle text)")
     _check(cancel)
 
     # --- merge shards
@@ -462,11 +464,11 @@ def build_corpus(
     for f in games_files:
         m = metas.get(f.fingerprint)
         man_files.append(dict(path=f.path, fingerprint=f.fingerprint, kind=f.kind, event=f.event, fmt=f.fmt,
-                              rows=(m["rows"] if m else None), status=statuses.get(f.fingerprint, "missing"),
+                              size=f.size, rows=(m["rows"] if m else None), status=statuses.get(f.fingerprint, "missing"),
                               themed_v=(m or {}).get("themed_v")))
     for f in unused:
         man_files.append(dict(path=f.path, fingerprint=f.fingerprint, kind=f.kind, event=f.event, fmt=f.fmt,
-                              rows=None, status="registered (not used in v1)"))
+                              size=f.size, rows=None, status="registered (not used in v1)"))
     for f in csv_files + sf_files:
         man_files.append(dict(path=f.path, fingerprint=f.fingerprint, kind=f.kind, event=None, fmt=None,
                               rows=None, status="card metadata"))

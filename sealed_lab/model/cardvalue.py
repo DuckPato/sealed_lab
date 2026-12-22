@@ -438,6 +438,8 @@ def select_extra_sigma(stage: StageData, prior_deck: np.ndarray, spec: glm.Sigma
     """Grouped 5-fold CV of the prior SD of extra block `j` (card sigma `s` and the other blocks fixed)."""
     grid = EXTRA_GRID if grid is None else np.asarray(grid, dtype=float)
     info = dict(grid=[float(g) for g in grid], loss=[], done=False)
+    if len(grid) == 1:                                      # a block with a fixed prior SD
+        return float(grid[0]), info
     if stage.n_groups < MIN_GROUPS_FOR_CV or stage.n_games < 50:
         info["note"] = f"only {stage.n_groups} events: cross-validation skipped"
         return EXTRA_DEFAULT, info

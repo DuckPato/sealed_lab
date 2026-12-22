@@ -81,9 +81,9 @@ def game_wr_tip(fmt: str = "bo3", ref_wr: float | None = None, wr: float | None 
     return tip(
         "Game win rate",
         f"<b>What:</b> the chance of winning a single game with this 40-card deck, in {fmt_name(fmt)}, if it is played by an "
-        "<b>average 17lands pilot</b> of this format (skill-neutral), 50/50 on the play or the draw, against the typical mix "
+        "<b>average 17Lands pilot</b> of this format (skill-neutral), 50/50 on the play or the draw, against the typical mix "
         "of opponents.  It is the deck's strength, not your personal win rate: a stronger or weaker player wins more or less.",
-        "<b>How:</b> a statistical model fitted on real 17lands games.  Win chance (log-odds) = a baseline + the value of each "
+        "<b>How:</b> a statistical model fitted on real 17Lands games.  Win chance (log-odds) = a baseline + the value of each "
         "card + deck structure (land count, creatures, curve, colors) + a mana simulation (screw / flood / color screw).",
         "<b>Interval (80%):</b> how much the estimate would move if the model were refitted on resampled events (16 bootstrap "
         "refits by default).  It measures model uncertainty about the deck, not luck in a single game or match.",
@@ -107,7 +107,7 @@ def match_wr_tip(fmt: str = "bo3") -> str:
 def score_tip(fmt: str = "bo3") -> str:
     return tip(
         "Score (0–100)",
-        f"<b>What:</b> where this deck ranks among the real 17lands {fmt_name(fmt)} decks: the percentage of real decks whose "
+        f"<b>What:</b> where this deck ranks among the real 17Lands {fmt_name(fmt)} decks: the percentage of real decks whose "
         "estimated game win rate is lower.  <b>50 = the median real deck</b>, 80 = better than 80% of real decks.",
         "<b>How:</b> the model's game win rate of this deck is compared with the model's win rates of all real decks of the "
         "format (skill-neutral on both sides, so pilot skill does not move the score).",
@@ -133,7 +133,7 @@ def delta_tip(support: list[str] | None = None, base_label: str = "the generated
 def support_tip() -> str:
     return tip(
         "Why is the estimate less reliable?",
-        "The model learned from real 17lands decks.  When a deck is unlike them (for example an unusual land count, "
+        "The model learned from real 17Lands decks.  When a deck is unlike them (for example an unusual land count, "
         "many colors, or a color with almost no sources) the model has to extrapolate, and its win rate can be "
         "too optimistic or too pessimistic.  Prefer decks that stay inside the usual range, or treat the number as a rough guide.")
 
@@ -196,12 +196,6 @@ BASICS_TIP = tip(
     "double-click a basic in the 'Basic lands' strip below the deck, or drag it into the deck.")
 
 
-def color_row_tip(color_name: str, pips: int, sources: int, basics: int) -> str:
-    return tip(f"{color_name}",
-               f"{pips} {color_name.lower()} pips in the spells · {sources} sources · {basics} basic lands of this color.",
-               "See the column titles for what each number means.")
-
-
 def curve_bar_tip(label: str, creatures: int, other: int) -> str:
     return f"Mana value {label}: {creatures + other} spell(s) — {creatures} creature(s), {other} other"
 
@@ -209,11 +203,11 @@ def curve_bar_tip(label: str, creatures: int, other: int) -> str:
 SAMPLE_HAND_TIP = tip(
     "Sample hand",
     "Deals a random 7-card opening hand from the deck exactly as it is in the builder now (basic lands included), "
-    "with London mulligans and draws, so you can feel how it plays.  Bo1 uses Arena's hand smoother as the mana simulation "
-    "models it; Bo3 is a plain shuffle.")
+    "with London mulligans and draws, so you can feel how it plays.  Bo1 deals with Arena's hand smoother, measured from "
+    "17Lands replays; Bo3 is a plain shuffle.")
 SAMPLE_HAND_BO1_TIP = tip(
     "Bo1 (smoothed)",
-    "The number of lands in the 7 cards follows the same distribution as the mana simulation's Bo1 Sealed model "
+    "The number of lands in the 7 cards follows what 17Lands replays of Arena's Bo1 Sealed queue show "
     "(hands with very few or very many lands are rarer than in a plain shuffle); which cards they are is random.")
 SAMPLE_HAND_BO3_TIP = tip("Bo3 (plain shuffle)", "A plain random 7 cards, as in Traditional queues.")
 SAMPLE_HAND_MULL_TIP = tip(
@@ -277,7 +271,8 @@ def mana_tip(key: str, fmt: str = "bo3", smoothing_modelled: bool = False) -> st
 # --------------------------------------------------------------------------- win-rate breakdown
 
 BREAKDOWN_LABELS = {"intercept": "Baseline", "cards": "Cards", "structure": "Structure", "mana": "Mana",
-                    "synergy": "Synergies", "archetype": "Archetype fit", "mulligans": "Mulligans", "uncastable": "Dead cards"}
+                    "synergy": "Synergies", "archetype": "Archetype fit", "mulligans": "Mulligans", "uncastable": "Dead cards",
+                    "themes": "Deck themes"}
 
 _BREAKDOWN_TIPS = {
     "intercept": ("Baseline",
@@ -298,6 +293,8 @@ _BREAKDOWN_TIPS = {
                    "Effect of cards the deck's mana often cannot cast on time (the model's dead-cards term).  Each card's "
                    "own value is already scaled by its chance to be castable."),
     "synergy": ("Synergies", "Effect of card pairs that win more (or less) together than their separate values predict."),
+    "themes": ("Deck themes", "Some cards count on a kind of card: artifacts, a creature type, instants and sorceries...  This is what this deck "
+               "wins or loses because it has more or fewer of them than the usual deck with those cards.  Draft decks only."),
     "archetype": ("Archetype fit", "Effect of cards being better or worse in this deck's archetype than on average."),
 }
 
@@ -358,10 +355,6 @@ def _p_better_paras(n_refits: int | None = None) -> tuple[str, str]:
             f"<b>Read:</b> it is not a probability of being right.  With {n} refits it moves in steps of {100 / n:.1f}% and "
             "saturates at 100%; 94% (15/16) is stronger evidence than 60%.  A swap with a tiny gain can still show 100% "
             "if all refits agree it is slightly positive: look at the pp gain as well.")
-
-
-def p_better_tip(n_refits: int | None = None) -> str:
-    return tip("P(better)", *_p_better_paras(n_refits))
 
 
 def swap_tip(gain_pp: float, p: float | None, n_refits: int | None = None) -> str:
@@ -447,7 +440,7 @@ FAMILY_HELP = {
 
 ARCH_TIP = tip(
     "Archetype",
-    "<b>What:</b> the cluster of real 17lands decks (same color pair, similar cards) that this deck most resembles.  "
+    "<b>What:</b> the cluster of real 17Lands decks (same color pair, similar cards) that this deck most resembles.  "
     "'Similarity' is the cosine similarity of the card composition (1 = same as the cluster's typical deck).",
     "<b>Win rate:</b> what decks of that cluster actually won in this format, shrunk towards the format average, with a "
     "95% interval over events.  It describes decks that look like yours <i>and their pilots</i>; it is not a causal effect "
@@ -471,13 +464,6 @@ COMPARE_TIP = tip(
     "Compare with",
     "Difference between this deck and another build of the same pool: win rate (pp), match win rate, score and the "
     "cards that differ.  Cards marked + (green) are only in your deck, − only in the other.")
-
-
-def chip_tip(opp_lines: list[str]) -> str:
-    return tip("Sideboard card vs specific opponents",
-               "Bring this card in against these opponent colors: it is reliably better against them than on average, "
-               "and swapping it in raises the win rate against them (P(better) = share of refits where it does).",
-               "<br>".join(escape(x) for x in opp_lines))
 
 
 BASIC_STRIP_TIP = tip(
@@ -537,11 +523,11 @@ FORMAT_HELP = tip(
     "fitted on Premier Draft / Traditional Draft games, for a pool you drafted.  A draft number is never comparable with a Sealed one.")
 
 GUESS_HELP = tip(
-    "Card names that were guessed",
-    "These lines of your list are not exact card names of the set.  For each, the closest card name was used so the build "
-    "can go ahead (the match score is the similarity of the two names, 100% = identical).  Check the guess: pick another "
-    "of the five closest names, or 'remove this card'.  <b>These are right</b> writes the chosen names into your list and closes this "
-    "box.  Changing a guess makes the current result out of date: build again.")
+    "Card names to check",
+    "These lines of your list are not exact card names of the set.  When a card's name is close enough, that card is used so the "
+    "build can go ahead (the match is how similar the two names are, 100% = identical); otherwise the line is left out.  Pick "
+    "another of the closest cards, or 'Leave it out'.  <b>Use these names</b> writes your choices into the pasted list so you "
+    "are not asked again.  Changing a choice makes the current result out of date: build again.")
 
 
 def set_status_tip(state: str, detail: str = "") -> str:
@@ -560,11 +546,11 @@ def set_status_tip(state: str, detail: str = "") -> str:
     }
     texts = {
         "ready": "The model is up to date with all current files.",
-        "update": "New or changed files are available (on 17lands or on disk). Press Update to apply them.",
-        "pending": "New or changed files are available (on 17lands or on disk). Press Update to apply them.",
+        "update": "New or changed files are available (on 17Lands or on disk). Press Update to apply them.",
+        "pending": "New or changed files are available (on 17Lands or on disk). Press Update to apply them.",
         "waiting": "Waiting in line: sets update one after another.",
         "queued": "Waiting in line: sets update one after another.",
-        "downloading": "Downloading 17lands files for this set.",
+        "downloading": "Downloading 17Lands files for this set.",
         "running": "Calculating the model right now.",
         "failed": "The last update failed. Press Details to see the error, or Try again to resume.",
         "unadded": "This set is not in the app yet. Press Add to download or read its files and build its model.",
@@ -606,16 +592,37 @@ ARCHETYPES_TIP = tip(
 CARD_RELATIONS_TIP = tip(
     "Card relations",
     "<b>What:</b> how one card performs in each archetype (skill-adjusted, with 95% intervals), cards it is most often played "
-    "with (co-play habit, not strength), and shrunk pair estimates.  Also reaches Cards by color pair and Pair specialists.")
+    "with (co-play habit, not strength), and shrunk pair estimates.  Also reaches Cards by color pair, Pair specialists and Theme cards.")
+
+THEME_CARDS_TIP = tip(
+    "Theme cards",
+    "<b>What:</b> cards that count on a kind of card, such as a lord that helps artifact creatures, and how much better or worse they make a deck "
+    "with few or many of that kind.",
+    "<b>Use:</b> look at it before you take or play such a card.  For drafted decks the Deck Builder counts it by itself in the sets where it holds; the text under the list says whether it does for this set.")
 
 OVER_TIME_TIP = tip(
     "Over time",
     "<b>What:</b> how archetype shares and skill-adjusted effects changed across the weeks of the format, alongside each week's "
     "average player skill, first-half vs second-half trend verdicts, and card play-rate movers.")
 
+ASK_TIP = tip(
+    "Ask",
+    "<b>What:</b> type a question in plain English and get a chart from this set's 17Lands games.",
+    "<b>Example:</b> <i>win rate of Conquest Mission by number of artifacts</i>")
+
+ASK_HELP_TIP = tip(
+    "What you can ask",
+    "<b>What to measure:</b> win rate, share of decks, average number of a kind of card, game length, mulligan rate.",
+    "<b>Along the axis</b> (<i>by</i>, <i>against</i>, <i>per</i>): number of lands, creatures, artifacts, Elves, red cards, 2-drops, fliers, removal spells&hellip;; copies of a card; "
+    "color pair, rank, week, play or draw, opponent colors, game length, mulligans, average mana value, player skill, format.",
+    "<b>Which decks</b> (<i>with</i>, <i>without</i>, <i>in</i>): cards, <i>at least 8 artifacts</i>, <i>UR decks</i>, <i>on the play</i>, <i>at mythic</i>, <i>in the first week</i>, <i>in Premier Draft</i>.",
+    "<b>Comparisons:</b> <i>Card A vs Card B</i>, <i>with and without</i> a card, <i>split by</i> color pair.",
+    "<b>Lists:</b> <i>best 10 red commons</i>, <i>worst rares in UR decks</i>, <i>most played uncommons</i>.",
+    "Part of a card's name is enough, and small typing errors are fine.  \"Read as\" shows how the question was understood; put a card in quotes when it is mistaken for something else.", width=420)
+
 FORMAT_DISCOVERY_TIP = tip(
     "Format Discovery",
     "Explore a set's meta across Draft, Sealed Bo1 and Sealed Bo3: <b>Meta map</b>, <b>Archetypes</b>, <b>Card relations</b> "
-    "(including Cards by color pair and Pair specialists), <b>Over time</b>, <b>Sealed vs Draft</b>, and <b>Deck Search</b>.")
+    "(including Cards by color pair, Pair specialists and Theme cards), <b>Over time</b>, <b>Sealed vs Draft</b>, <b>Deck Search</b>, and <b>Ask</b> (a question in plain English).")
 
 FORMAT_EXPLORER_TIP = FORMAT_DISCOVERY_TIP

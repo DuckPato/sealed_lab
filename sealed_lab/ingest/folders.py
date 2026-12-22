@@ -52,7 +52,7 @@ def _cache_path() -> Path:
 
 def _read_json(p: Path) -> dict:
     try:
-        d = json.loads(p.read_text(encoding="utf-8"))
+        d = json.loads(registry.read_text_patient(p))
         return d if isinstance(d, dict) else {}
     except OSError:
         return {}
@@ -119,11 +119,6 @@ class ScanReport:
     missing: dict[str, list[str]] = field(default_factory=dict)   # {set: registered paths that are not on disk any more}
     deferred: list[str] = field(default_factory=list)         # sets not scanned because they were being calculated
     notes: list[str] = field(default_factory=list)
-
-    @property
-    def n_added(self) -> int:
-        return len(self.added)
-
 
 def _scanned(kind: str, event: str) -> bool:
     """Whether the scan registers a file of this kind (game / draft / replay) and event."""
@@ -242,6 +237,7 @@ def missing_files(set_code: str) -> list[str]:
     try:
         ents = registry.entries(set_code)
     except Exception:  # noqa: BLE001
+        log.warning("missing_files: failed, carrying on without it", exc_info=True)
         return []
     return [d["path"] for d in ents if d.get("path") and not os.path.exists(d["path"])]
 
@@ -286,6 +282,7 @@ def untracked_sets(data_dir: str | None) -> list[dict]:
 
         remote = datasets.load_state().get("remote") or []
     except Exception:  # noqa: BLE001 - the listing is optional
+        log.warning("untracked_sets: failed, carrying on without it", exc_info=True)
         remote = []
     for d in remote:
         code = str(d.get("set_code", "")).upper()

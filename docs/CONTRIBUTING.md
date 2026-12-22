@@ -13,6 +13,7 @@ Thanks for wanting to improve sealed_lab! Fixes, new report ideas and better wor
    which is what GitHub runs.
 3. Open a pull request against `main`. Say what the change does and why, and add a screenshot if it changes what the app looks like.
    GitHub then runs the quick tests on Windows and Ubuntu (for a first contribution, after the maintainer approves the run).
+   If it changes what the app does or says, update the pages in `docs/` with it.
 
 ## What happens next
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+from pathlib import Path
 
 import pytest
 
@@ -175,8 +177,9 @@ def test_save_goes_through_a_temp_file(env, monkeypatch):
     monkeypatch.setattr(os, "replace", lambda a, b: (seen.append((str(a), str(b))), real(a, b))[1])
     write(env, "Player.log", HEADER + block("24/10/2026 9:00:00", course("Sealed_MSH_20261001", [101])))
     my_events.update_journal(env)
-    assert seen and seen[-1][0].endswith("journal.json.tmp") and seen[-1][1].endswith("journal.json")
-    assert not (my_events.journal_path().parent / "journal.json.tmp").exists()
+    to_journal = [a for a, b in seen if b.endswith("journal.json")]
+    assert to_journal and all(a.endswith(".tmp") for a in to_journal)
+    assert not list(my_events.journal_path().parent.rglob("*.tmp"))
 
 
 def test_corrupt_journal_is_set_aside_not_overwritten(env):
@@ -187,6 +190,110 @@ def test_corrupt_journal_is_set_aside_not_overwritten(env):
     r = my_events.update_journal(env)
     assert any("set aside" in w for w in r["warnings"]) and r["total"] == 1
     assert (p.parent / "journal.broken.json").read_text(encoding="utf-8") == "{not json"
+
+
+def _one_event(env) -> dict:
+    write(env, "Player.log", HEADER + block("24/10/2026 9:00:00", course("Sealed_MSH_20261001", [101])))
+    my_events.update_journal(env)
+    write(env, "Player.log", HEADER)                       # Arena's log has moved on: only the journal still knows the event
+    return json.loads(my_events.journal_path().read_text(encoding="utf-8"))
+
+
+@pytest.fixture()
+def locked(monkeypatch):
+    """Another program has the journal open: reading (and moving) it fails; backups still open."""
+    real_read, real_replace = Path.read_text, os.replace
+    state = {"left": 0, "move": True}
+
+    def read(self, *a, **k):
+        if self.name == "journal.json" and state["left"]:
+            state["left"] -= 1
+            raise PermissionError(13, "in use")
+        return real_read(self, *a, **k)
+
+    def replace(a, b):
+        if Path(a).name == "journal.json" and not state["move"]:
+            raise PermissionError(13, "in use")
+        return real_replace(a, b)
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr("sealed_lab.ingest.registry.time.sleep", lambda s: None)
+    return state
+
+
+def test_journal_in_use_for_a_moment_is_read_again(env, locked):
+    _one_event(env)
+    locked["left"] = 2
+    r = my_events.update_journal(env)
+    assert r["total"] == 1 and not r["journal_note"]
+    assert not list(my_events.journal_path().parent.glob("journal.broken*"))
+
+
+@pytest.mark.parametrize("backup", [True, False])
+def test_journal_in_use_is_never_saved_over(env, locked, backup):
+    _one_event(env)
+    if not backup:
+        shutil.rmtree(my_events.backups_dir())
+    before = my_events.journal_path().read_bytes()
+    locked["left"] = 10 ** 6
+    r = my_events.update_journal(env)
+    assert "in use" in r["journal_note"] and r["total"] == (1 if backup else 0)
+    assert len(my_events.list_events()) == r["total"]
+    assert my_events.journal_path().read_bytes() == before and not list(my_events.journal_path().parent.glob("journal.broken*"))
+    locked["left"] = 0
+    assert my_events.update_journal(env)["total"] == 1 and len(my_events.list_events()) == 1
+
+
+def test_damaged_journal_is_restored_from_the_backup(env):
+    _one_event(env)
+    p = my_events.journal_path()
+    for i in range(2):                                    # the second damaged copy does not replace the first
+        p.write_text(f"\0\0{i}", encoding="utf-8")
+        assert len(my_events.list_events()) == 1 and p.exists()        # looking moves nothing
+        r = my_events.update_journal(env)
+        assert r["total"] == 1 and "backup" in r["journal_note"]
+    kept = {f.read_text(encoding="utf-8") for f in p.parent.glob("journal.broken*.json")}
+    assert kept == {"\0\x000", "\0\x001"} and len(json.loads(p.read_text(encoding="utf-8"))["events"]) == 1
+
+
+def test_damaged_journal_that_cannot_be_moved_is_not_saved_over(env, locked):
+    _one_event(env)
+    p = my_events.journal_path()
+    p.write_text("{not json", encoding="utf-8")
+    locked["move"] = False
+    r = my_events.update_journal(env)
+    assert r["total"] == 1 and p.read_text(encoding="utf-8") == "{not json"
+
+
+def test_missing_journal_comes_back_from_the_backup(env):
+    _one_event(env)
+    my_events.journal_path().unlink()
+    assert my_events.update_journal(env)["total"] == 1 and my_events.journal_path().exists()
+
+
+def test_one_bad_entry_costs_only_that_entry_and_stays_in_the_file(env):
+    raw = _one_event(env)
+    good = next(iter(raw["events"].values()))
+    raw["events"]["bad-id"] = dict(good, key="bad-id", pool=[101, "x", None])
+    raw["events"]["no-name"] = dict(good, event=None)
+    raw["events"]["a-list"] = dict(good, main=[1, 2])
+    my_events.journal_path().write_text(json.dumps(raw), encoding="utf-8")
+    for _ in range(2):                                    # they survive the save as they were found
+        r = my_events.update_journal(env)
+        assert r["total"] == 2 and "2 event(s)" in r["journal_note"]
+        assert {e["key"]: e["pool"] for e in my_events.list_events()}["bad-id"] == [101]
+        now = json.loads(my_events.journal_path().read_text(encoding="utf-8"))
+        assert now["unreadable_events"] == {k: raw["events"][k] for k in ("no-name", "a-list")}
+
+
+def test_backups_keep_the_last_days(env):
+    _one_event(env)
+    d = my_events.backups_dir()
+    for i in range(1, 12):
+        (d / f"journal-2026-01-{i:02d}.json").write_text("{}", encoding="utf-8")
+    my_events.update_journal(env)
+    left = sorted(f.name for f in d.iterdir())
+    assert len(left) == my_events.KEEP_BACKUPS and left[0] == "journal-2026-01-06.json"
 
 
 def test_names_resolved_offline_only(env, monkeypatch):
@@ -344,7 +451,7 @@ def test_final_record_comes_from_the_17lands_client_and_nothing_private_is_kept(
     my_events.update_journal(env, tracker_dir=t)
     assert (one()["wins"], one()["losses"], one()["completed"], one()["last_seen"]) == (7, 0, True, "2026-12-07T10:46:42")
     assert one("d2")["completed"] is False
-    kept = "".join(p.read_text(encoding="utf-8") for p in (home / "my_events").iterdir())
+    kept = "".join(p.read_text(encoding="utf-8") for p in (home / "my_events").rglob("*.json"))
     assert "SECRET" not in kept and str(t) not in kept and t.name not in kept.replace("17lands_mtga_client", "")
 
 

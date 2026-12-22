@@ -53,11 +53,6 @@ class _HandCard(QToolButton):
             self.setIcon(QIcon())
             self.setText(self.card.name)
 
-    @property
-    def shows_image(self) -> bool:
-        return self.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
-
-
 class SampleHandDialog(QDialog):
     """Opening hand + mulligans + draws for the deck currently in `builder` (read again at every "New hand")."""
 

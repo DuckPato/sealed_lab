@@ -111,11 +111,24 @@ class UpdateController(QObject):
         self.auto_action.toggled.connect(lambda on: new_settings().setValue(KEY_AUTO, bool(on)))
         menu.addAction(self.auto_action)
         menu.addSeparator()
+        self.log_action = menu.addAction("Open the error log")
+        self.log_action.setToolTip("A text file with the errors the app met, for a bug report")
+        self.log_action.triggered.connect(self.open_error_log)
         self.about_action = menu.addAction("About Limited Lab")
         self.about_action.triggered.connect(self.show_about)
 
     def auto_enabled(self) -> bool:
         return _as_bool(new_settings().value(KEY_AUTO), True)
+
+    def open_error_log(self) -> None:
+        from .export_ui import open_file
+        from .workers import error_log_path
+
+        p = error_log_path()
+        if p.exists():
+            open_file(str(p))
+        else:
+            self.last_box = show_message(self.window, "Error log", "No errors have been recorded.", icon=QMessageBox.Icon.Information)
 
     def show_about(self) -> None:
         self.last_box = show_message(self.window, "About Limited Lab", f"Limited Lab {__version__}\n{PROJECT_URL}\n\n{CREDIT_TEXT}\n\n{WOTC_DISCLAIMER}",

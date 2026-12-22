@@ -9,15 +9,12 @@ The full tour of every tab, setting and number. New here? Start with the [README
 2. [Calculating a set](#2-calculating-a-set)
 3. [Deck Builder tab](#3-deck-builder-tab)
 4. [Report tab](#4-report-tab)
-5. [Format Discovery tab (Meta map, Archetypes, Card relations, Over time, Sealed vs Draft, Deck Search)](#5-format-discovery-tab)
+5. [Format Discovery tab (Meta map, Archetypes, Card relations, Over time, Sealed vs Draft, Deck Search, Ask)](#5-format-discovery-tab)
 6. [Draft Assistant tab](#6-draft-assistant-tab)
 7. [My Events tab](#7-my-events-tab)
 8. [What the numbers mean](#8-what-the-numbers-mean)
 9. [Layout](#9-layout)
 10. [Install, updates and troubleshooting](#10-install-updates-and-troubleshooting)
-
-> There is no separate Deck score tab any more: its numbers are in the Deck Builder's side panel. The written report and the
-> analysis are one Report tab.
 
 ---
 
@@ -70,7 +67,7 @@ One row per set, with its symbol, full name, code, plain-word state and one butt
 
 | State | Meaning | Button |
 |---|---|---|
-| **Ready · Updated Dec 13** | the model fits the files on disk and nothing new is waiting on 17Lands (ready-made sets also show **Ready** until new data arrives) | none |
+| **Ready · Updated Dec 13** | the model fits the files on disk and nothing new is waiting on 17Lands (ready-made sets show **Ready** as they come: they hold all of 17Lands' data of that day) | none |
 | **Update available** | new files on 17Lands, or new or changed files on disk not used yet | **Update** (with the download size if any) |
 | **Not added** | known from your folder or 17Lands' list, hidden behind **Show N more sets** until expanded | **Add** (with the download size if any) |
 | **Waiting** / **Downloading 43%** / **Calculating 43%** | in progress | **Cancel** |
@@ -82,6 +79,9 @@ One row per set, with its symbol, full name, code, plain-word state and one butt
 - **New 17lands data (top strip):** when new files are waiting on 17Lands, a one-sentence bar appears at the top of the window with
   **Update** (running the same one-click path), **Not now** and **Details** (the file checklist, including optional draft pick files
   and **Don't ask again for these**).
+- **Ready-made sets** (the five newest, installed with the app) need no download and no calculation, and include the draft models. **Update** appears on one only when 17Lands has published something newer than
+  the set was made from; it then downloads all files of that set, because calculating it on your computer needs every one of them.
+  Updating the app brings newer ready-made sets too, except for a set you calculated yourself.
 - **Update all** appears only when two or more added sets have updates.
 
 ### The set panel
@@ -109,6 +109,8 @@ deployed combination, draft → Sealed transfer λ and data signature) and the f
   button. Cancelling or hitting an error keeps the set's previous model working and leaves finished downloads on disk, so
   **Try again** picks up from what is left.
 - A set being calculated is blocked only for that set elsewhere in the app.
+- After a calculation, and for the set you have chosen, the slow pages (the Draft report, Format Discovery) are prepared in the background
+  at low priority. It stops for a calculation or for a page you open.
 - **More** holds **Calculate again** (after changing Advanced settings), **Choose folder for this set…**, **Remove set…** (which
   asks first and explains what is deleted and what stays), **Advanced** and **Log**.
 
@@ -144,11 +146,13 @@ It uses all cores by default.
 
 ### Also build draft models (optional)
 
-On the right-hand set panel, **Also build draft models** is off by default:
+Ready-made sets come with their draft models, and an update keeps them. For a set you add yourself, **Also build draft models** on the
+right-hand set panel is off by default:
 
 - **Off:** only the Sealed model is built. Draft mode in the Deck Builder still works — it tells you there are no draft models yet (showing *Sealed model (no draft models for this set)* on the top strip) and scores your draft pool with the Sealed model of the same Bo1/Bo3 queue.
 - **On:** models are also fitted on Premier Draft and Traditional Draft games. Calculation takes about **18% longer**, and Sealed results do not change.
-- **What to expect:** in tests on five sets (`docs/draft_mode2/RESULT.md`), the draft model improved deck choices in **Traditional Draft** by about **+0.22 points** of game win rate, while in **Premier Draft** the difference was **about zero**.
+- **What to expect:** in [tests on five sets](HOW_IT_WORKS.md#how-the-draft-models-were-tested), the draft model improved deck choices in **Traditional Draft** by about **+0.22 points** of game win rate, while in **Premier Draft** the difference was **about zero**.
+- **Deck themes:** only the draft models know that some cards need the right deck (see [Theme cards](#theme-cards)). That part is newer than the test above.
 
 ### Brand-new sets with pick data only (provisional)
 
@@ -175,9 +179,9 @@ Before a result, the right side is a start page:
   one quiet line says so (for example "This pool is HOB").
 - **Format:** follows the tab's **Sealed / Draft** dropdown and the shared **Bo1 | Bo3** switch. If the pool's set lacks that format (for example,
   a set without draft models or a themed Sealed Bo1 event left out), a note explains what is used instead without changing your shared choice.
-- **Guessed names:** card names that are not exact are guessed and listed in a yellow box ("3 card names were guessed — please
-  confirm") with the five closest names and "Remove this card". Builds use the guesses; changing one marks the result out of date.
-  **These are right** writes all the guessed names into your list.
+- **Card names to check:** lines that are not exact card names show in a yellow box ("Check 3 card names in your list"): what
+  you pasted, and the card used for it, with the closest cards and "Leave it out" to choose from. Builds use the names shown;
+  changing one marks the result out of date. **Use these names** writes your choices into the pasted list.
 
 ### Watching Arena for new pools
 
@@ -210,8 +214,9 @@ The builder returns the **deck families** the model cannot tell apart: 1 to 5, o
 
 Every tab opens in the visual deck builder (MTGO style): card images in columns, the deck on top and the rest of the pool below.
 
-- **View:** the deck and the sideboard each have their own **Group by** (mana value / color / type / rarity), **Then by** (the
-  order inside a column) and **Split creatures**: for example the deck by mana value and the sideboard by color. Above the piles:
+- **View:** the deck and the sideboard each have their own **Sort** button, whose arrow chooses **Group by** (mana value / color /
+  type / rarity) and **Then by** (the order inside a column), and a **Split creatures** box beside it (ticked: creatures in their
+  own row; unticked: one group): for example the deck by mana value and the sideboard by color. Above the piles:
   resize the cards and toggle the value badge (pp of game win rate; yellow = little data).
 - **Moving cards:** double-click, drag and drop, or right-click. **Undo** / **Reset**. Drag a card to any column of its own pile,
   or to the empty space at the right for a new column; a card dragged from the other pile lands where you drop it. Cards you
@@ -230,7 +235,7 @@ Every change is re-scored at once: game and match win rate, score, change agains
 sources, and the mana simulation.
 
 - **Sample hand…** (in the mana simulation section) opens a window that deals 7-card hands from the deck as edited: Bo1 with
-  Arena's hand smoother as the simulator models it, Bo3 plain. It has London mulligans, draws up to turn 10 and a rough
+  Arena's hand smoother, Bo3 from a plain shuffle. It has London mulligans, draws up to turn 10 and a rough
   "castable now" line.
 - **Copy Arena export** copies deck and sideboard.
 - **Details (as generated)** keeps the list view of the build.
@@ -253,12 +258,16 @@ The window remembers its size and position.
 
 ### The side panel
 
-The side panel scores whatever deck is being edited. It holds the old Deck score tab's numbers: score 0–100 with its interval,
+The side panel scores whatever deck is being edited: score 0–100 with its interval,
 game and match win rate, expected run wins, P(max wins), the run rule, efficiency against the best build, and warnings.
 
 - The headline numbers are on top; the rest is in collapsible sections (open / closed is remembered; closed ones show a one-line
   summary).
 - **Hover any number** for a plain-language explanation: what it is, how it is computed, how to read it.
+- **Why this deck** goes step by step from the average real deck of the format to yours: the biggest cards, lands, curve, colors and mana, each
+  as points of win rate. The steps add up exactly to the gap. A drafted deck is compared with the average deck of its own queue, and shows a
+  **Deck themes** step when its cards support each other more (or less) than usual.
+- A list that is not 40 cards is not compared with the best build; the panel says how many cards it has.
 - A card whose mana struggles to cast it (castable on time < 80%) carries a "⚠ 62%" chip.
 - A deck unlike real decks (odd land count, …) gets a "less reliable" caution next to the win rate.
 
@@ -296,6 +305,8 @@ One page per set, or **All sets**.
   are in the data, one extra line compares the best and weakest 20% of those players. Shown when the format has at least 2,000
   Sealed events; ready-made sets carry it when built with this version. It never changes card values, the Deck Builder, or Live pick.
 - A list of sections on the left jumps to one (opening it) and follows the scrolling.
+- The numbers come first; sections worked out from the pick files follow on their own, and each says while it is being worked out. A section that
+  fails says so and is written to the error log.
 - Each section folds: click its title. The tiles, the Summary and **For your pool** start open, the rest folded; what you open or
   fold stays so until the app closes.
 
@@ -342,8 +353,8 @@ All three are under the **More** button at the top right of the tab (Sealed mode
 
 ## 5. Format Discovery tab
 
-Six pages, switched at the top: **Meta map**, **Archetypes**, **Card relations** (with **Cards by color pair** and **Pair
-specialists** inside it), **Over time**, **Sealed vs Draft** and **Deck Search**. All pages except Deck Search's own filters follow
+Seven pages, switched at the top: **Meta map**, **Archetypes**, **Card relations** (with **Cards by color pair**, **Pair
+specialists** and **Theme cards** inside it), **Over time**, **Sealed vs Draft**, **Deck Search** and [**Ask**](#ask), where you type a question. All pages except Deck Search's own filters follow
 the shared **set** and **Bo1 | Bo3** switches and the tab's **Sealed / Draft** dropdown, left of the pages (Draft means Premier Draft, and numbers of one format are
 never mixed with another's). How every number is made: [format_discovery/METHODS.md](format_discovery/METHODS.md).
 
@@ -379,14 +390,12 @@ does, so read the list as "no clear pair effect" unless the note says otherwise.
 Each archetype's share or effect week by week (thin weeks are joined to the week before), with each week's mean player skill, a
 rising / falling / steady verdict from the first half of the events against the second, and the cards whose play rate changed most.
 
-Older pages:
-
-> Apart from Deck Search's Model score, these pages only describe 17Lands games. The model, the Deck Builder and the pick advice do not
-> use them.
+> All Format Discovery pages describe 17Lands games. The model, the Deck Builder and the pick advice do not use them, with one exception: the
+> effect behind [Theme cards](#theme-cards) is also part of the draft models. (Deck Search's **Model score** is the Deck Builder's own.)
 
 ### Cards by color pair
 
-A picture of each card, placed by how it did in one two-color pair. It follows the shared set, the **Sealed / Draft** dropdown and **Bo1 | Bo3**.
+(**Card relations > Cards by color pair**.) A picture of each card, placed by how it did in one two-color pair. It follows the shared set, the **Sealed / Draft** dropdown and **Bo1 | Bo3**.
 
 - **Up and down:** better or worse than the pair's average card, in win-rate points. The players' skill, play or draw and mulligans are taken out first.
 - **Left and right:** better in this pair (right) or in the card's other pairs (left).
@@ -442,7 +451,7 @@ Traditional Sealed with Traditional Draft. Skill, play or draw and mulligans are
 
 ### Pair specialists
 
-Single-color and colorless cards that do better in some color pairs than in others.
+(**Card relations > Pair specialists**.) Single-color and colorless cards that do better in some color pairs than in others.
 
 | Column | Meaning |
 |---|---|
@@ -453,7 +462,48 @@ Single-color and colorless cards that do better in some color pairs than in othe
 
 Pair results need many games, so Draft comes first. It has not been checked whether a pair difference seen in Draft holds in Sealed.
 
-On both pages, rest the mouse on a row to see the card with a small chart of its numbers.
+### Theme cards
+
+(**Card relations > Theme cards**.) Cards that count on a kind of card (*Locutus, the One Who Speaks* on artifact creatures), and how their worth changes with the deck.
+
+| Column | Meaning |
+|---|---|
+| **Counts on** | the kind of card its text names |
+| **Worth it from** | how many of that kind the deck needs before the card is better than the set's average card; **always**: already with few, **never**: not even with many |
+| **With few**, **With many** | a low and a high number of that kind (one deck in ten has as few, one in ten as many), and the points of win rate the card gains or loses there |
+| **Usual** | how many the decks that play it have on average, without the card itself |
+| **Per 5 more (±)** | points of win rate for every 5 more, with the error; bold means more than luck for this card alone |
+
+It uses all Draft and Sealed games of the set. The Deck Builder counts it for drafted decks in the sets where it also holds in that set's own later games (the text under the list says whether it does), never for Sealed.
+
+On Sealed vs Draft, Pair specialists and Theme cards, rest the mouse on a row to see the card with a small chart of its numbers.
+
+### Ask
+
+Type a question in plain English and get a chart from the set's 17Lands games, for example *graph win rate of Conquest Mission against number of
+artifacts in deck*. Everything happens on your computer: no account, no internet, nothing is sent.
+
+- **Read as** repeats the question the way the app understood it. Words it did not understand are listed beside it and are not used.
+- The bold line says what the chart shows, and whether it is more than luck. The band or line around a value is its 95% range. Rest the mouse on the
+  chart for the games behind each point; **Numbers** has them all in a table.
+- **Go on with** offers the next questions: at equal player skill, only the games where the card was drawn, split by play or draw, another format.
+- **Recent** keeps your last 12 questions. When you change the set or the format, the question on the page is asked again for them.
+
+| You can ask about | Words, for example |
+|---|---|
+| **What to measure** | *win rate*, *share of decks*, *average number of creatures*, *game length*, *mulligan rate* |
+| **Along the axis** | *by number of lands*, *against number of artifacts*, *by number of 2-drops*, *by color pair*, *by rank*, *over time*, *by game length*, *by player skill*, *by average mana value* |
+| **Which decks or games** | *with Conquest Mission*, *without a splash*, *with at least 8 artifacts*, *in UR decks*, *on the play*, *at mythic*, *in the first week* |
+| **Comparisons** | *Locutus vs Borg Cube*, *with and without Locutus*, *16 vs 17 lands*, *split by play or draw* |
+| **Lists of cards** | *best 10 red commons*, *worst rares in UR decks*, *most played uncommons* |
+| **Format and set** | *in Premier Draft*, *in sealed bo3*, *in Traditional Draft*, *in The Hobbit*; without them, the set and format on top are used |
+
+- Part of a card's name is enough (*Locutus*), and small typing errors are fine. When several cards share the word, buttons offer the others. Put a card in quotes when
+  its name is mistaken for something else.
+- It is a fixed grammar, not a chatbot: a question about something else gets "I found no card, kind of card or split" and suggestions. It
+  knows every player's games on 17Lands, not your own events (My Events tab) and not draft picks (Report, Draft).
+- The numbers show what happened, not why: better players or better cards can be behind a difference. **At equal player skill** takes the players out.
+- One chart shows two splits at most. Player rank exists only for Draft games.
 
 ---
 
@@ -534,7 +584,7 @@ for the **Value**, and does not use these win rates.
 | **Plain value (color fit tiebreak)** | your colors only break ties |
 | **Win rate when drawn** | the win rate over all decks, without your colors; cards with few games are pulled toward the average. Not tested |
 
-- **Mana and curve help:** measured from decks of the set by replacing one copy of the card with another card from the same deck (a basic land for a nonbasic land), so cards that smooth mana or fill the curve move up and ones that strain them move down. Your two colors still come from the plain card values. Hover a card to see how its score adds up. For a set calculated before this update, it is worked out once in the background; sets with pick data only, or ready-made sets without game data, do not have it.
+- **Mana and curve help:** measured from decks of the set by replacing one copy of the card with another card from the same deck (a basic land for a nonbasic land), so cards that smooth mana or fill the curve move up and ones that strain them move down. Your two colors still come from the plain card values. Hover a card to see how its score adds up. For a set calculated with an old version of the app, it is worked out once in the background; sets with pick data only do not have it.
 - **The penalty grows with your picks.** It starts at 0 and is full after 14 picks: 4 points for an off-color card, 2 for a partly
   matching one. Early on the best card usually wins; later, an off-color card must be much better to come first.
 - In simulated drafts, adding mana and curve help built better decks than ranking by value and color penalty alone, and real games
@@ -561,7 +611,8 @@ of your picks. It is empty until you have picked cards.
 
 ## 7. My Events tab
 
-Your own Sealed and Draft events, read from Arena's log and kept in a local journal.
+Your own Sealed and Draft events, read from Arena's log and kept in a local journal. The app keeps a backup of the journal for each of the last
+7 days it was used. If the file is ever damaged, your events come back from the newest good backup, and the tab says so.
 
 > Arena keeps only its last few sessions of logs, so open this tab at least every few days. If the 17Lands client runs on your
 > computer, the app also reads the event records in that client's log, which goes back about a week.
@@ -652,4 +703,5 @@ for updates…**. Updates are verified against the project's signing key before 
 |---|---|
 | Update check fails | Check your internet connection, then use **Help > Check for updates…** |
 | App does not start | Run `run_windows.bat` (Windows) or `bash run_linux.sh` (Ubuntu) again |
-| An error message | Check `%LOCALAPPDATA%\sealed_lab\logs\` (Windows) or `~/.sealed_lab/logs/` (Ubuntu): `errors.log`, `update.log` |
+| A set asks for an **Update** you do not want | On the bar at the top: **Details > Don't ask again for these**. The set keeps working as it is |
+| An error message | **Help > Open the error log**, or check `%LOCALAPPDATA%\sealed_lab\logs\` (Windows) or `~/.sealed_lab/logs/` (Ubuntu): `errors.log`, `update.log` |

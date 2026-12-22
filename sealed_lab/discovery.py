@@ -20,6 +20,7 @@ The bundle is written next to the Report's cache and keyed by the corpus and mod
 """
 from __future__ import annotations
 
+import logging
 import json
 import math
 import time
@@ -290,6 +291,7 @@ def _profiles(sc: str, fmt: str, g: pl.DataFrame, model, sec: dict, keys: list[s
     try:
         pc = PC.pair_cards(sc, PAIR_CARDS_FMT[fmt])
     except Exception:  # noqa: BLE001 - the "best in this pair" values are optional
+        logging.getLogger(__name__).warning("_profiles: failed, carrying on without it", exc_info=True)
         pc = {}
     pc_eff = {(c["name"], r["pair"]): r for c in pc.get("cards", []) for r in c.get("rows", []) if not r.get("splash")}
 
@@ -542,6 +544,7 @@ def card_relations(set_code: str, fmt: str, name: str) -> dict:
                                             n_games=r["n"]) for r in (row or {}).get("rows", []) if not r.get("splash")]),
                                      key=lambda r: -r["effect_pp"])
     except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning("card_relations: failed, carrying on without it", exc_info=True)
         out["by_archetype"] = []
     # often played with: lift = P(B | A) / P(B)
     names = {int(r["card_id"]): str(r["name"]).split(" // ")[0] for r in cards.iter_rows(named=True)}

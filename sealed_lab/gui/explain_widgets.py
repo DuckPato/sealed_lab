@@ -8,7 +8,7 @@ from PySide6.QtGui import QBrush, QColor, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from . import helptext as H
-from .widgets import muted, semantic, sized_font
+from .widgets import muted, semantic
 
 
 class WaterfallChart(QWidget):

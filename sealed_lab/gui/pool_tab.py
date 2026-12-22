@@ -10,6 +10,7 @@ Locking is per set: a set being recalculated blocks only the actions on that set
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from html import escape
@@ -18,23 +19,8 @@ from typing import Any
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication,
-    QButtonGroup,
-    QCheckBox,
-    QComboBox,
-    QFrame,
-    QGridLayout,
-    QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QPushButton,
-    QRadioButton,
-    QScrollArea,
-    QTabWidget,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QPushButton, QScrollArea, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from sealed_lab.types import BuildResult, ScoreResult
@@ -45,38 +31,10 @@ from .deck_view import DeckView, fetch_context
 from .deckbuilder import DeckBuilder, ImageStore
 from .set_detector import SetDetector
 from .widgets import (
-    BoButtonProxy,
-    BusyStrip,
-    CardPreview,
-    ElidedCombo,
-    ElidedLabel,
-    FloatingCardPreview,
-    FlowLayout,
-    ModeBadge,
-    ModeChoice,
-    PasteEdit,
-    SET_ICON_H,
-    SET_ICON_W,
-    SetCombo,
-    SetInfoStore,
-    Splitter,
-    TabHeader,
-    UI_CONTROL_GAP,
-    WarningBox,
-    apply_page_layout,
-    color_tag,
-    empty_state,
-    heading_font,
-    help_button,
-    more_button,
-    muted,
-    new_settings,
-    pct,
-    primary_button,
-    remember_splitter,
-    semantic,
-    short_error,
-    sized_font,
+    BoButtonProxy, BusyStrip, CardPreview, ElidedCombo, ElidedLabel, FloatingCardPreview, FlowLayout, ModeBadge,
+    ModeChoice, PasteEdit, SET_ICON_H, SET_ICON_W, SetCombo, SetInfoStore, Splitter, TabHeader, UI_CONTROL_GAP,
+    WarningBox, apply_page_layout, color_tag, empty_state, heading_font, more_button, muted, new_settings, pct,
+    primary_button, remember_splitter, semantic, short_error, sized_font,
 )
 from .workers import TaskController, fetch_card_info
 
@@ -94,6 +52,7 @@ def fetch_card_values(api: Any, set_code: str, fmt: str) -> dict[int, dict] | No
     try:
         return dict(fn(set_code, fmt) or {})
     except Exception:  # noqa: BLE001 - cosmetic
+        logging.getLogger(__name__).warning("fetch_card_values: failed, carrying on without it", exc_info=True)
         return None
 
 
@@ -105,6 +64,7 @@ def fetch_play_rates(api: Any, set_code: str) -> dict[int, dict]:
     try:
         return dict(fn(set_code) or {})
     except Exception:  # noqa: BLE001 - cosmetic
+        logging.getLogger(__name__).warning("fetch_play_rates: failed, carrying on without it", exc_info=True)
         return {}
 
 
@@ -117,19 +77,6 @@ def default_format(status: Any) -> str | None:
 
 
 PREVIEW_MIN_ART_H = 160             # px: the docked card preview can be dragged down to this (CardPreview.READABLE_H by default)
-
-
-class _ClickLabel(QLabel):
-    """Wrapped text beside a radio button: clicking it picks the button."""
-
-    def __init__(self, text: str, button: QRadioButton):
-        super().__init__(text)
-        self._button = button
-
-    def mouseReleaseEvent(self, event) -> None:
-        if self._button.isEnabled():
-            self._button.click()
-        super().mouseReleaseEvent(event)
 
 
 WATCH_INTERVAL_MS = 2000
@@ -152,6 +99,37 @@ class _PoolPasteEdit(PasteEdit):
 
     def sizeHint(self) -> QSize:
         return QSize(super().sizeHint().width(), 110)
+
+
+class _RowsScroll(QScrollArea):
+    """A scroll area as tall as the rows it holds, up to `max_rows` of them (then it scrolls).  Measured at every layout pass, so
+    it never keeps a height taken while its rows were still being built or styled."""
+
+    def __init__(self, max_rows: int = 4, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.max_rows = max_rows
+
+    def _rows_height(self) -> int:
+        w = self.widget()
+        lay = w.layout() if w is not None else None
+        if lay is None:
+            return 0
+        lay.activate()
+        full = lay.sizeHint().height()
+        if not isinstance(lay, QGridLayout) or lay.rowCount() <= self.max_rows + 1:      # + the header row
+            return full
+        m = lay.contentsMargins()
+        h = m.top() + m.bottom()
+        for r in range(self.max_rows + 1):
+            h += max((lay.itemAtPosition(r, c).sizeHint().height() for c in range(lay.columnCount())
+                      if lay.itemAtPosition(r, c) is not None), default=0) + lay.verticalSpacing()
+        return h
+
+    def sizeHint(self) -> QSize:
+        return QSize(super().sizeHint().width(), self._rows_height() + 2 * self.frameWidth())
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(super().minimumSizeHint().width(), self._rows_height() + 2 * self.frameWidth())
 
 
 class PoolTab(QWidget):
@@ -387,30 +365,37 @@ class PoolTab(QWidget):
         self.guess_box = QFrame()
         self.guess_box.setFrameShape(QFrame.Shape.StyledPanel)
         gl = QVBoxLayout(self.guess_box)
-        gl.setContentsMargins(8, 4, 8, 4)
-        gl.setSpacing(2)
+        gl.setContentsMargins(10, 6, 10, 6)
+        gl.setSpacing(4)
         self.guess_title = QLabel("")
         self.guess_title.setTextFormat(Qt.TextFormat.RichText)
         self.guess_title.setWordWrap(True)
         self.guess_title.setToolTip(H.GUESS_HELP)
         gl.addWidget(self.guess_title)
+        self.guess_explain = muted(QLabel(""))
+        self.guess_explain.setWordWrap(True)
+        gl.addWidget(self.guess_explain)
         self.guess_grid_host = QWidget()
         self.guess_grid = QGridLayout(self.guess_grid_host)
-        self.guess_grid.setContentsMargins(0, 0, 0, 0)
-        self.guess_grid.setColumnStretch(2, 1)
-        gscroll = QScrollArea()
+        self.guess_grid.setContentsMargins(0, 2, 0, 2)
+        self.guess_grid.setHorizontalSpacing(10)
+        self.guess_grid.setVerticalSpacing(4)
+        self.guess_grid.setColumnStretch(3, 1)
+        gscroll = _RowsScroll(max_rows=4)                    # as tall as its rows (measured at every layout), scrolls beyond 4
         gscroll.setWidgetResizable(True)
         gscroll.setFrameShape(QFrame.Shape.NoFrame)
         gscroll.setStyleSheet("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }")
         gscroll.setWidget(self.guess_grid_host)
         self.guess_scroll = gscroll
         gl.addWidget(gscroll)
-        self.guess_ok_btn = QPushButton("These are right")
-        self.guess_ok_btn.setToolTip("Keep the names chosen above: they are written into your list (cards set to 'Remove this card' "
-                                     "are taken out), and this box closes.")
+        self.guess_ok_btn = primary_button("Use these names")
+        self.guess_ok_btn.setToolTip("Write the names chosen above into your list (lines set to 'Leave it out' are taken out), "
+                                     "so you are not asked again; this box closes.")
         self.guess_ok_btn.clicked.connect(self._accept_guesses)
         grow = QHBoxLayout()
-        grow.addStretch(1)
+        self.guess_hint = muted(QLabel("Builds already use the names shown; this also fixes your pasted list."))
+        self.guess_hint.setWordWrap(True)
+        grow.addWidget(self.guess_hint, 1)
         grow.addWidget(self.guess_ok_btn)
         gl.addLayout(grow)
         self.guess_box.setVisible(False)
@@ -1056,6 +1041,7 @@ class PoolTab(QWidget):
         try:
             info = _fci(self.api, self.set_code) or {}
         except Exception:  # noqa: BLE001 - cosmetic
+            logging.getLogger(__name__).warning("_load_set_info: failed, carrying on without it", exc_info=True)
             info = {}
         self.info = info
         self._index = self._make_index(info)
@@ -1075,6 +1061,7 @@ class PoolTab(QWidget):
             ids = sorted(info)
             return NameIndex(pl.DataFrame({"card_id": ids, "name": [info[i]["name"] for i in ids], "is_basic": [bool(info[i].get("is_basic")) for i in ids]}))
         except Exception:  # noqa: BLE001 - only the Report tab's "your pool" part depends on it
+            logging.getLogger(__name__).warning("_make_index: failed, carrying on without it", exc_info=True)
             return None
 
     # ------------------------------------------------------------------ what the Report tab is told
@@ -1266,19 +1253,28 @@ class PoolTab(QWidget):
             self.guess_box.setVisible(False)
             return
         col = semantic()["warn"].name()
-        parts = []
+        n = len(self.guesses)
+        self.guess_title.setText(f"<b style='color:{col}'>⚠ Check {n} card name{'s' if n != 1 else ''} in your list</b>")
+        bits = []
         if n_guess:
-            parts.append(f"<b style='color:{col}'>⚠ {n_guess} card name{'s were' if n_guess != 1 else ' was'} guessed — please confirm</b>")
+            bits.append(f"{'These names do' if n_guess != 1 else 'This name does'} not exactly match a card of the set, so the "
+                        "closest card is used.")
         if n_un:
-            parts.append(f"<b>{n_un} name{'s are' if n_un != 1 else ' is'} not a card of this set</b> (ignored unless you pick one)")
-        self.guess_title.setText("  ·  ".join(parts))
-        for k, r in enumerate(self.guesses):
-            lab = ElidedLabel(f"‘{r['raw']}’" + (f" ×{r['count']}" if r["count"] > 1 else "") + " →", min_chars=12)
+            bits.append(f"{'These names match' if n_un != 1 else 'This name matches'} no card closely enough and "
+                        f"{'are' if n_un != 1 else 'is'} left out unless you pick one.")
+        bits.append("Change a choice if it is wrong.")
+        self.guess_explain.setText(" ".join(bits))
+        hdr_you, hdr_card = muted(QLabel("You pasted")), muted(QLabel("Card used"))
+        self.guess_grid.addWidget(hdr_you, 0, 0)
+        self.guess_grid.addWidget(hdr_card, 0, 2)
+        for k, r in enumerate(self.guesses, start=1):
+            lab = ElidedLabel(f"‘{r['raw']}’" + (f"  ×{r['count']}" if r["count"] > 1 else ""), min_chars=12)
             lab.setToolTip(f"As pasted in the {'Deck' if r.get('section') == 'deck' else 'Sideboard'} section")
+            arrow = muted(QLabel("→"))
             cb = ElidedCombo()
             for c in r["candidates"]:
-                cb.addItem(f"{c['name']}  ({c['score'] * 100:.0f}%)", c["name"])
-            cb.addItem("Remove this card", "")
+                cb.addItem(f"{c['name']}  ({c['score'] * 100:.0f}% match)", c["name"])
+            cb.addItem("Leave it out", "")
             cb.setToolTip(H.GUESS_HELP)
             cb.setMinimumContentsLength(20)                 # shrinks to ~20 characters; the text is then elided (full name in the tooltip)
             cb.setMaximumWidth(520)
@@ -1287,10 +1283,10 @@ class PoolTab(QWidget):
             cb.setCurrentIndex(i if i >= 0 else cb.count() - 1)
             cb.activated.connect(lambda _i, raw=r["raw"], box=cb: self._on_guess_changed(raw, box))
             self.guess_grid.addWidget(lab, k, 0)
-            self.guess_grid.addWidget(cb, k, 1)
+            self.guess_grid.addWidget(arrow, k, 1)
+            self.guess_grid.addWidget(cb, k, 2)
             self.guess_rows.append((r["raw"], lab, cb))
-        row_h = max(w.sizeHint().height() for _raw, _lab, w in self.guess_rows) + max(self.guess_grid.verticalSpacing(), 6)
-        self.guess_scroll.setFixedHeight(min(self.guess_grid_host.sizeHint().height() + 4, 3 * row_h + 4))   # grows with the rows, scrolls beyond 3
+        self.guess_scroll.updateGeometry()
         self.guess_box.setVisible(True)
 
     def _on_guess_changed(self, raw: str, box: QComboBox) -> None:
@@ -1686,7 +1682,7 @@ class PoolTab(QWidget):
         b.archetype_line = line
         page = QTabWidget()
         page.setDocumentMode(True)
-        page.addTab(b, "Deck Builder")
+        page.addTab(b, "Edit deck")
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)

@@ -23,7 +23,7 @@ import re
 import sys
 import threading
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -35,7 +35,9 @@ log = logging.getLogger(__name__)
 VERSION = 1
 _LOCK = threading.RLock()
 
-_QUEUES = (("picktwotraddraft", "Pick Two Traditional Draft"), ("picktwodraft", "Pick Two Draft"), ("premierdraft", "Premier Draft"),
+_QUEUES = (("arenadirect", "Arena Direct Sealed"), ("qualifierplayin", "Qualifier Play-In"), ("midweekmagic", "Midweek Magic"),
+           ("limitedchampionshipqualifier", "Limited Championship Qualifier"), ("contenderdraft", "Contender Draft"),
+           ("picktwotraddraft", "Pick Two Traditional Draft"), ("picktwodraft", "Pick Two Draft"), ("premierdraft", "Premier Draft"),
            ("traddraft", "Traditional Draft"), ("quickdraft", "Quick Draft"), ("tradsealed", "Traditional Sealed"),
            ("sealed", "Sealed"), ("draft", "Draft"))
 
@@ -63,11 +65,16 @@ def event_fmt(event: str) -> str:
     return fmt if fmt in ("bo1", "bo3") else "bo1"
 
 
+def _spaced(name: str) -> str:
+    """"CubeSpecial" -> "Cube Special": an event name this app does not know, in words."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)
+
+
 def event_label(event: str, set_code: str | None = None) -> str:
     """Readable name: "PremierDraft_TRK_20261110" -> "Premier Draft - TRK" (an en dash in the text shown to the user)."""
     queue = (event or "").split("_")[0]
     low = queue.lower()
-    name = next((n for k, n in _QUEUES if low == k), None) or next((n for k, n in _QUEUES if k in low), None) or queue or "Event"
+    name = next((n for k, n in _QUEUES if low == k), None) or next((n for k, n in _QUEUES if k in low), None) or _spaced(queue) or "Event"
     sc = set_code or arenalog.event_set(event or "")
     return f"{name} — {sc}" if sc else name
 
@@ -109,12 +116,31 @@ def _int_map(d) -> dict[int, int]:
     return out
 
 
+def _int_list(v) -> list[int]:
+    out: list[int] = []
+    for i in v or []:
+        try:
+            out.append(int(i))
+        except (TypeError, ValueError):                   # one bad card id costs that card, not the event
+            continue
+    return out
+
+
 def _from_json(e: dict) -> dict:
+    """A journal entry as the app uses it.  Raises when it cannot be one (no event name, a list where a table belongs)."""
     e = dict(e)
-    e["pool"] = [int(i) for i in e.get("pool") or []]
+    if not isinstance(e.get("event"), str) or not e["event"]:
+        raise ValueError("an event without a name")
+    e["pool"] = _int_list(e.get("pool"))
     e["main"] = _int_map(e.get("main"))
     e["side"] = _int_map(e.get("side"))
     e["names"] = {int(k): str(v) for k, v in (e.get("names") or {}).items() if str(k).lstrip("-").isdigit()}
+    e["first_seen"], e["last_seen"] = str(e.get("first_seen") or ""), str(e.get("last_seen") or "")
+    e.setdefault("kind", event_kind(e["event"]))
+    e.setdefault("fmt", event_fmt(e["event"]))
+    e.setdefault("set", arenalog.event_set(e["event"]))
+    for k in ("wins", "losses", "completed", "picks"):
+        e.setdefault(k, None)
     return e
 
 
@@ -126,30 +152,115 @@ def _to_json(e: dict) -> dict:
     return out
 
 
-def _load() -> tuple[dict[str, dict], str, list[str]]:
-    """(entries by key, last refresh, warnings).  An unreadable journal is moved aside, never overwritten."""
+KEEP_BACKUPS = 7         # days with a refresh whose last journal is kept
+_UNREADABLE = "unreadable_events"      # entries this version cannot read: kept in the file as they were found
+
+
+@dataclass
+class Journal:
+    """What the journal file holds.  `writable` is False when the file is there but could not be read or set aside: saving would
+    then replace the player's history with the few events still in Arena's logs."""
+    entries: dict[str, dict] = field(default_factory=dict)
+    last_refresh: str = ""
+    warnings: list[str] = field(default_factory=list)
+    unreadable: dict = field(default_factory=dict)
+    writable: bool = True
+    restored: bool = False
+
+
+def backups_dir() -> Path:
+    return journal_path().with_name("backups")
+
+
+def _backups() -> list[Path]:
+    """The journal's backups, newest first."""
+    try:
+        return sorted(backups_dir().glob("journal-*.json"), reverse=True)
+    except OSError:
+        return []
+
+
+def _parse(text: str) -> Journal:
+    """Raises ValueError when `text` is not a journal at all; a single entry that cannot be read is put in `unreadable`."""
+    raw = json.loads(text)
+    evs = raw.get("events") if isinstance(raw, dict) else None
+    if not isinstance(evs, dict):
+        raise ValueError("not a journal")
+    j = Journal(last_refresh=str(raw.get("last_refresh") or ""))
+    kept = raw.get(_UNREADABLE)
+    for k, v in [*(kept.items() if isinstance(kept, dict) else ()), *evs.items()]:
+        try:
+            j.entries[k] = {"key": k} | _from_json(v)
+            j.unreadable.pop(k, None)
+        except (ValueError, TypeError, AttributeError):
+            j.unreadable[k] = v
+    if j.unreadable:
+        j.warnings.append(f"{len(j.unreadable)} event(s) in the my-events journal could not be read and are not shown; they stay in the file.")
+    return j
+
+
+def _from_backup(warning: str, writable: bool) -> Journal:
+    for b in _backups():
+        try:
+            j = _parse(b.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        j.warnings = [f"{warning} Your events come from the backup of {b.stem[-10:]}."]
+        j.writable, j.restored = writable, True
+        return j
+    return Journal(warnings=[warning], writable=writable)
+
+
+def _set_aside(p: Path) -> bool:
+    """Move the damaged journal to a name of its own, never over an earlier one."""
+    names = ["journal.broken.json", f"journal.broken-{datetime.now():%Y%m%d-%H%M%S-%f}.json"]
+    dest = next((p.with_name(n) for n in names if not p.with_name(n).exists()), None)
+    try:
+        if dest is not None:
+            os.replace(p, dest)
+            return True
+    except OSError:
+        log.warning("the damaged my-events journal could not be set aside", exc_info=True)
+    return False
+
+
+def _load(set_aside: bool = True) -> Journal:
+    """The journal.  A file that cannot be opened (another program has it) is left alone and nothing may be saved over it; a damaged
+    one is set aside (unless `set_aside` is False: only looking).  Either way the newest readable backup stands in."""
+    from sealed_lab.ingest import registry
+
     p = journal_path()
     try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
-        ents = {k: _from_json(v) for k, v in (raw.get("events") or {}).items() if isinstance(v, dict)}
-        return ents, str(raw.get("last_refresh") or ""), []
+        return _parse(registry.read_text_patient(p))
     except FileNotFoundError:
-        return {}, "", []
-    except (OSError, ValueError, AttributeError, TypeError):
-        try:
-            os.replace(p, p.with_name("journal.broken.json"))
-        except OSError:
-            pass
-        return {}, "", ["The my-events journal could not be read; it was set aside and a new one started."]
+        if _backups():
+            return _from_backup("The my-events journal was missing.", writable=True)
+        return Journal()
+    except OSError:
+        log.warning("the my-events journal could not be opened", exc_info=True)
+        return _from_backup("The my-events journal is in use by another program; nothing was saved. Press Refresh to try again.", writable=False)
+    except ValueError:
+        log.warning("the my-events journal is damaged", exc_info=True)
+        moved = _set_aside(p) if set_aside else False
+        return _from_backup("The my-events journal was damaged and was set aside." if moved else "The my-events journal is damaged.", writable=moved)
 
 
-def _save(entries: dict[str, dict], last_refresh: str) -> None:
-    p = journal_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
+def _save(entries: dict[str, dict], last_refresh: str, unreadable: dict | None = None) -> None:
+    from sealed_lab.ingest import registry
+
     doc = dict(version=VERSION, last_refresh=last_refresh, events={k: _to_json(v) for k, v in entries.items()})
-    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
+    if unreadable:
+        doc[_UNREADABLE] = unreadable
+    text = json.dumps(doc, ensure_ascii=False, indent=1)
+    registry.write_text_atomic(journal_path(), text)
+    if not entries:
+        return
+    try:                                                  # one copy per day; a failed backup never fails the save
+        registry.write_text_atomic(backups_dir() / f"journal-{datetime.now():%Y-%m-%d}.json", text)
+        for old in _backups()[KEEP_BACKUPS:]:
+            old.unlink()
+    except OSError:
+        log.warning("the my-events backup could not be written", exc_info=True)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -484,10 +595,12 @@ def update_journal(log_dir=None, online: bool = False, http=None, sleep=None, se
     unknown are looked up on Scryfall (rate limited, cached), a failure only adds a warning."""
     with _LOCK:
         courses, warnings, log_found, detailed, drafts, lists = _read_courses(log_dir)
-        entries, last_refresh, jw = _load()
-        older, older_lists, older_drafts, done = _read_older(_older_logs(log_dir, session_dir, tracker_dir), _load_done() if entries else {})
+        jr = _load()
+        entries, last_refresh = jr.entries, jr.last_refresh
+        # a restored journal may lack what the older logs held, so they are all read again
+        older, older_lists, older_drafts, done = _read_older(_older_logs(log_dir, session_dir, tracker_dir), _load_done() if entries and not jr.restored else {})
         courses, lists, drafts = older + courses, older_lists + lists, older_drafts + drafts
-        warnings = jw + warnings
+        warnings = jr.warnings + warnings
         if log_found and detailed is False:
             warnings.append("Arena is not writing detailed logs: enable Options > Account > Detailed Logs (Plugin Support), "
                             "restart Arena and play or open your events.")
@@ -522,13 +635,16 @@ def update_journal(log_dir=None, online: bool = False, http=None, sleep=None, se
         if log_found:
             last_refresh = now
         try:
-            _save(entries, last_refresh)
-            if done:
-                _save_done(done)
+            if jr.writable:
+                _save(entries, last_refresh, jr.unreadable)
+                if done:
+                    _save_done(done)
         except OSError:
-            warnings.append("The my-events journal could not be saved.")
+            log.warning("the my-events journal could not be saved", exc_info=True)
+            jr.warnings.append("The my-events journal could not be saved. Press Refresh to try again.")
+            warnings.append(jr.warnings[-1])
         return dict(added=added, updated=len(updated), total=len(entries), warnings=warnings, log_found=log_found,
-                    detailed_logs=detailed, last_refresh=last_refresh)
+                    detailed_logs=detailed, last_refresh=last_refresh, journal_note=" ".join(jr.warnings))
 
 
 def _cards(counts: dict[int, int], names: dict[int, str]) -> list[dict]:
@@ -544,7 +660,7 @@ def list_events() -> list[dict]:
     deck, and the rest of the pool), pool_text (the whole pool as Arena-export text, "" when no name is known) and model_score
     (None here: `api.my_events` fills it) and builder_text (the deck + sideboard when the event has a 40+ card deck, else the pool)."""
     with _LOCK:
-        entries, _last, _w = _load()
+        entries = _load(set_aside=False).entries
     out = []
     for e in entries.values():
         names = e["names"]
@@ -568,7 +684,7 @@ def list_events() -> list[dict]:
 
 def last_refresh() -> str:
     with _LOCK:
-        return _load()[1]
+        return _load(set_aside=False).last_refresh
 
 
 def deck_text(ev: dict, strict: bool = True) -> str:

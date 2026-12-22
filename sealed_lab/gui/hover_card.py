@@ -5,7 +5,7 @@ shows a card when the mouse rests on a table row.  Colors come from the app pale
 from __future__ import annotations
 
 import math
-from typing import Any, Callable
+from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPalette, QPen, QPixmap
@@ -354,6 +354,35 @@ class SpecialistHoverCard(CardHoverCard):
         lines = specialist_lines(info, rows)
         super().__init__(info, lines, specialist_axis(lines), specialist_summary(info), SPECIALIST_FOOT, store,
                          legend=[("base", "pair average"), ("main", "this card")], parent=parent)
+
+
+# ------------------------------------------------------------------------------------------------------------------ Theme cards
+THEME_FOOT = ("Points of win rate against the usual deck that plays the card, at equal player skill. Bars: how sure the figure is (95%). "
+              "The card itself is not counted.")
+
+
+def theme_lines(r: dict) -> list[dict]:
+    """The card's worth with few, the usual number and many of its kind."""
+    sg = _fe().signed
+    out = []
+    for name, n, pp in (("With few", r["few"], r["few_pp"]), ("Usual", r["usual"], 0.0), ("With many", r["many"], r["many_pp"])):
+        half = 1.96 * r["per5_se"] * abs(n - r["usual"]) / 5.0
+        usual = name == "Usual"
+        out.append(dict(label=f"{name} ({n:.0f})", n=None, text="0" if usual else sg(pp), dots=[(pp, not usual, "base" if usual else "main")],
+                        whisker=None if usual else (pp - half, pp + half), tone=""))
+    return out
+
+
+class ThemeHoverCard(CardHoverCard):
+    """Hover card of a "Theme cards" row: the card's image, what its text counts on and its worth with few and many of that kind."""
+
+    def __init__(self, info: dict, store: ImageStore, parent: QWidget | None = None):
+        lines = theme_lines(info)
+        w = info["worth_from"]
+        worth = {"always": ". Better than an average card even with few.", "never": ". Below an average card even with many.",
+                 "": "."}.get(w, f". Better than an average card from {w} on.")
+        summary = f"Counts on {info['label']}: {_fe().signed(info['per5'])} ± {info['per5_se']:.1f} points for every 5 more{worth}"
+        super().__init__(info, lines, dict(compare_axis(lines), title="points of win rate"), summary, THEME_FOOT, store, parent=parent)
 
 
 # ------------------------------------------------------------------------------------------------------------------ Sealed vs Draft

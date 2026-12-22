@@ -149,15 +149,15 @@ def test_fake_api_discovery_and_card_relations_contract():
 def test_format_discovery_tab_default_meta_map_and_navigation(win):
     t = win.format_explorer_tab
     assert win.tabs.tabText(win.tabs.indexOf(t)) == "Format Discovery"
-    assert list(t.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks"]
+    assert list(t.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks", "ask"]
     assert [b.text() for b in t.page_buttons.values()] == [
-        "Meta map", "Archetypes", "Card relations", "Over time", "Sealed vs Draft", "Deck Search",
+        "Meta map", "Archetypes", "Card relations", "Over time", "Sealed vs Draft", "Deck Search", "Ask",
     ]
     assert t.current_page() == "meta" and t.page_buttons["meta"].isChecked()
 
     t.page_buttons["cards"].click()
     assert t.current_page() == "cards"
-    assert list(t.card_relations_host.sub_buttons) == ["relations", "pairs", "specialists"]
+    assert list(t.card_relations_host.sub_buttons) == ["relations", "pairs", "specialists", "themes"]
     t.card_relations_host.sub_buttons["pairs"].click()
     assert t.current_page() == "pairs"
     t.card_relations_host.sub_buttons["specialists"].click()

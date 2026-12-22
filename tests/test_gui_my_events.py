@@ -34,7 +34,6 @@ from sealed_lab.gui.my_events_tab import (  # noqa: E402
     MyEventsTab,
     event_color_pair,
     event_short_name,
-    group_event_cards,
     summarize_events,
 )
 from sealed_lab.gui.widgets import RESULT_TONE_ROLE, apply_theme  # noqa: E402
@@ -231,8 +230,6 @@ def test_summarize_events_best_color_pair_rules():
     # Helper sanity
     assert event_short_name({"label": "Premier Draft \u2014 TRK", "set": "TRK"}) == "Premier Draft"
     assert event_color_pair({"main_cards": [{"name": "Mountain", "n": 9}, {"name": "Forest", "n": 8}]}) == "RG"
-    grouped = group_event_cards([{"name": "Plains", "n": 9}, {"name": "Unknown Spell", "n": 2}], None)
-    assert [g for g, _ in grouped] == ["Spells", "Lands"]
 
 
 def test_open_in_builder_payload(tab):
@@ -352,3 +349,19 @@ def test_a_splash_needs_a_basic_land_of_its_color():
     deck2 = deck + [dict(name="Red Bolt", n=1), dict(name="Mountain", n=1)]
     assert event_splash(dict(main_cards=deck2), "WB", info) == "R"
     assert event_splash(dict(colors="WB+R"), "WB", None) == "R" and event_splash(dict(main_cards=deck2), "", info) == ""
+
+
+def test_a_journal_problem_is_shown_on_the_tab(tab, monkeypatch):
+    assert tab.journal_box.isHidden()
+    real = fake_api.refresh_my_events
+
+    def damaged(*a, **k):
+        return dict(real(*a, **k), journal_note="The my-events journal was damaged. 40 events were restored from the backup of 2026-12-20.")
+    monkeypatch.setattr(fake_api, "refresh_my_events", damaged, raising=False)
+    tab.refresh()
+    wait_until(lambda: not tab.task.running, what="refresh")
+    assert tab.journal_box.isVisible() and "restored from the backup" in tab.journal_box.label.text()
+    monkeypatch.setattr(fake_api, "refresh_my_events", real)
+    tab.refresh()
+    wait_until(lambda: not tab.task.running, what="refresh")
+    assert tab.journal_box.isHidden()

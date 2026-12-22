@@ -377,13 +377,6 @@ def _assemble_base(
     return sp.hstack([C_fixed, Q_mat], format="csr"), np.concatenate([sig_fixed, q_sigs])
 
 
-def _build_base_design(g: pl.DataFrame) -> tuple[sp.csr_matrix, np.ndarray, np.ndarray, np.ndarray]:
-    """Build `[CovEncoder | main_pair dummies | non-splash deck quality spline]` matrix and cluster groups."""
-    C_fixed, sig_fixed, y, grp = _build_fixed_design(g)
-    C_base, sig_base = _assemble_base(C_fixed, sig_fixed, g["ns_quality"].to_numpy().astype(float))
-    return C_base, sig_base, y, grp
-
-
 def _fit_contrasts(
     C_base: sp.csr_matrix,
     sig_base: np.ndarray,

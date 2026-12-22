@@ -213,6 +213,7 @@ class DeckSpace:
     # castability (model "MK"): per regime, the card block holding copies x castability (n_c * p_c(D)) instead of the copies; the
     # structure block then has the expected-dead-cards feature as its last column (part of `regime_phi`). `D` itself keeps the raw copies.
     cast_cards: dict[str, sp.csr_matrix] | None = None
+    theme: "object | None" = None        # decktheme.Links: 1 + K trailing deck-theme columns (their sum, then one per link)
     _dcache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def D_regime(self, regime: str) -> sp.csr_matrix:
@@ -254,8 +255,12 @@ class DeckSpace:
         return 0 if self.arch_ca is None else len(self.arch_ca)
 
     @property
+    def n_theme(self) -> int:
+        return 0 if self.theme is None else 1 + len(self.theme)
+
+    @property
     def n_extra(self) -> int:
-        return self.n_pair + self.n_archc
+        return self.n_pair + self.n_archc + self.n_theme
 
     @property
     def extra_start(self) -> int:
@@ -430,6 +435,18 @@ def with_archetype_columns(space: DeckSpace, deck_arch: np.ndarray, ca: np.ndarr
     M = sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cc))), shape=(V.shape[0], len(ca)))
     return replace(space, D=sp.hstack([space.D, M], format="csr"), arch_ca=np.asarray(ca, dtype=np.int64),
                    deck_arch=np.asarray(deck_arch, dtype=np.int32))
+
+
+def with_themes(space: DeckSpace, links) -> DeckSpace:
+    """Copy of `space` with the deck-theme columns of `links` (decktheme.Links) after every earlier block."""
+    from dataclasses import replace
+
+    from sealed_lab.model import decktheme
+
+    if links is None or not len(links):
+        return space
+    M = decktheme.columns(links, card_copies(space), space.nb_ids)
+    return replace(space, D=sp.hstack([space.D, M], format="csr"), theme=links)
 
 
 # ---------------------------------------------------------------------------------------------

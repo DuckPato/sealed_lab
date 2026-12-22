@@ -29,7 +29,6 @@ id, n). ``gid`` is globally unique across shards. Ingest is incremental by file 
 from __future__ import annotations
 
 import concurrent.futures as cf
-import io
 import json
 import logging
 import multiprocessing
@@ -45,7 +44,7 @@ import polars as pl
 
 from sealed_lab import config
 from sealed_lab.ingest import registry
-from sealed_lab.procguard import watch_parent
+from sealed_lab.procguard import STALLED, PoolWatch, helper_env, watch_parent
 from sealed_lab.types import Cancelled, FileInfo
 
 log = logging.getLogger(__name__)
@@ -486,8 +485,8 @@ def ingest_replays(set_code: str, progress: Progress | None = None, cancel: thre
         total = sum(max(t["end"] - t["start"], 1) if not t.get("gz") else max(t["size"], 1) for t in tasks)
         order = sorted(tasks, key=lambda t: (-t["size"], t["ri"]))
         ctx = multiprocessing.get_context("spawn")
-        prev = os.environ.get("POLARS_MAX_THREADS")
-        os.environ["POLARS_MAX_THREADS"] = "1"
+        env = helper_env()
+        env.__enter__()
         ex = cf.ProcessPoolExecutor(max_workers=max(1, min(n_jobs, len(tasks))), mp_context=ctx, initializer=watch_parent)
         results: dict[str, list[dict]] = {fp: [] for _, fp in todo}
         remaining = {fp: sum(1 for t in tasks if owner[t["ri"]][1] == fp) for _, fp in todo}
@@ -495,7 +494,11 @@ def ingest_replays(set_code: str, progress: Progress | None = None, cancel: thre
         try:
             futs = {ex.submit(parse_range_task, t): t for t in order}
             pending = set(futs)
+            watch = PoolWatch(ex, looks=36)
             while pending:
+                if watch.stalled():
+                    watch.stop()
+                    raise RuntimeError(STALLED)
                 if cancel is not None and cancel.is_set():
                     for p in pending:
                         p.cancel()
@@ -524,10 +527,7 @@ def ingest_replays(set_code: str, progress: Progress | None = None, cancel: thre
         else:
             ex.shutdown(wait=True)
         finally:
-            if prev is None:
-                os.environ.pop("POLARS_MAX_THREADS", None)
-            else:
-                os.environ["POLARS_MAX_THREADS"] = prev
+            env.__exit__(None, None, None)
     # garbage-collect shards of files that are no longer registered (only when all registered files were considered)
     if events is None:
         keep = set(metas)

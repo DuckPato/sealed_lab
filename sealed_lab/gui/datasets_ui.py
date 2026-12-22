@@ -45,7 +45,7 @@ from .widgets import (
 )
 from .workers import TaskController
 
-STATUS_TEXT = {"new": "New", "updated": "Updated", "unregistered": "On disk, not loaded"}
+STATUS_TEXT = {"new": "New", "updated": "Updated", "needed": "Needed", "unregistered": "On disk, not loaded"}
 
 
 def human_size(n: int | None) -> str:
@@ -112,8 +112,8 @@ def announcements(items: list, announced: set[str]) -> list[dict]:
 def announcement_text(a: dict) -> str:
     events = ", ".join(dict.fromkeys(i.event for i in a["items"]))
     total = human_size(sum(i.size or 0 for i in a["items"] if i.needs_download))
-    what = (f"17lands now has data for a new set: {a['set_code']}" if a["reason"] == "new_set"
-            else f"Sealed data for {a['set_code']} is now on 17lands")
+    what = (f"17Lands now has data for a new set: {a['set_code']}" if a["reason"] == "new_set"
+            else f"Sealed data for {a['set_code']} is now on 17Lands")
     return f"{what} ({events}, {total} in total). Download it now?"
 
 
@@ -226,7 +226,7 @@ class DatasetPanel(QFrame):
         self.folder_label = ElidedLabel("", Qt.TextElideMode.ElideMiddle)
         foot.addWidget(self.folder_label, 1)
         self.folder_btn = QPushButton("Data folder…")
-        self.folder_btn.setToolTip("Where 17lands files are downloaded to (one sub-folder per set)")
+        self.folder_btn.setToolTip("Where 17Lands files are downloaded to (one sub-folder per set)")
         self.folder_btn.clicked.connect(self.choose_folder)
         foot.addWidget(self.folder_btn)
         self.never_btn = QPushButton("Don't ask again for these")
@@ -302,7 +302,7 @@ class DatasetPanel(QFrame):
         self.folder_label.setText(self.data_dir())
 
     def choose_folder(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "17lands data folder", self.data_dir())
+        d = QFileDialog.getExistingDirectory(self, "17Lands data folder", self.data_dir())
         if d:
             self.set_data_dir(d)
 
@@ -327,17 +327,17 @@ class DatasetPanel(QFrame):
         data_dir = self.data_dir() or None
         self._manual = manual
         if manual:
-            self.statusMessage.emit("Checking 17lands for new data…")
+            self.statusMessage.emit("Checking 17Lands for new data…")
 
         def job(progress, cancel):
             return fn(data_dir=data_dir, force=force)
-        self.check_task.run(job, label="check for new 17lands data")
+        self.check_task.run(job, label="check for new 17Lands data")
         return True
 
     def _on_check_error(self, tb: str) -> None:
-        self.logMessage.emit("17lands data check failed: " + (tb.strip().splitlines() or ["?"])[-1])
+        self.logMessage.emit("17Lands data check failed: " + (tb.strip().splitlines() or ["?"])[-1])
         if getattr(self, "_manual", False):
-            self.statusMessage.emit("Could not check for new 17lands data")
+            self.statusMessage.emit("Could not check for new 17Lands data")
 
     def _on_check_result(self, res: object) -> None:
         self.check = res
@@ -345,12 +345,12 @@ class DatasetPanel(QFrame):
         items = list(getattr(res, "items", []) or [])
         manual = getattr(self, "_manual", False)
         if err:
-            self.logMessage.emit(f"17lands data check: {err}")
+            self.logMessage.emit(f"17Lands data check: {err}")
             if manual:
-                self.statusMessage.emit(f"Could not check for new 17lands data: {err}")
+                self.statusMessage.emit(f"Could not check for new 17Lands data: {err}")
             return
         self.logMessage.emit(
-            f"17lands data check: {len(items)} new / updated file(s)"
+            f"17Lands data check: {len(items)} new / updated file(s)"
             + (f", {res.n_dismissed} hidden by you" if getattr(res, "n_dismissed", 0) else "")
             + f" ({getattr(res, 'elapsed', 0.0):.1f} s)"
         )
@@ -358,7 +358,7 @@ class DatasetPanel(QFrame):
         if not items:
             if manual:
                 extra = f" ({res.n_dismissed} hidden by \"don't ask again\")" if getattr(res, "n_dismissed", 0) else ""
-                self.statusMessage.emit(f"17lands data is up to date{extra}")
+                self.statusMessage.emit(f"17Lands data is up to date{extra}")
             if not self.dl_task.running and not self.result_label.isVisible():
                 self.setVisible(False)
             return
@@ -379,7 +379,7 @@ class DatasetPanel(QFrame):
         st.sync()
         chosen: list = []
         for a in todo:
-            if ask(self.window(), "New 17lands data", announcement_text(a)):
+            if ask(self.window(), "New 17Lands data", announcement_text(a)):
                 chosen.extend(a["items"])
         if chosen:
             urls = {i.url for i in chosen}
@@ -473,7 +473,7 @@ class DatasetPanel(QFrame):
         """One plain sentence: 'New data for TRK and HOB (412 MB)'."""
         src = sel if sel else self.items
         if not src:
-            return "17lands data is up to date"
+            return "17Lands data is up to date"
         codes_raw = list(dict.fromkeys(i.set_code for i in src))
         codes = order_sets(codes_raw, release_dates(codes_raw, fetch=False))
         dl_bytes = sum(i.size or 0 for i in sel if i.needs_download)
@@ -492,7 +492,7 @@ class DatasetPanel(QFrame):
         self.summary_label.setText(sentence)
         all_codes = order_sets(list({i.set_code for i in (sel or self.items)}),
                                release_dates(list({i.set_code for i in (sel or self.items)}), fetch=False))
-        self.summary_label.setToolTip(f"New 17lands data for {', '.join(all_codes)}" if all_codes else "")
+        self.summary_label.setToolTip(f"New 17Lands data for {', '.join(all_codes)}" if all_codes else "")
 
         blocked = sorted({i.set_code.upper() for i in sel} & self.locked_sets)
         free = not self.dl_task.running and not blocked
@@ -525,7 +525,7 @@ class DatasetPanel(QFrame):
         if fn is not None and self.items:
             try:
                 fn(self.items)
-                self.logMessage.emit(f"17lands data: {len(self.items)} file version(s) will not be announced again")
+                self.logMessage.emit(f"17Lands data: {len(self.items)} file version(s) will not be announced again")
             except Exception as e:  # noqa: BLE001 - cosmetic
                 self.logMessage.emit(f"could not remember the choice: {e}")
         self.items = []
@@ -560,7 +560,7 @@ class DatasetPanel(QFrame):
         if fn is None or not sel or self.dl_task.running:
             return
         data_dir = self.data_dir()
-        self.logMessage.emit(f"=== Download 17lands data into {data_dir} ===")
+        self.logMessage.emit(f"=== Download 17Lands data into {data_dir} ===")
         self.strip.setVisible(True)
         self.strip.begin("Starting download…")
         self.result_label.setText("")
@@ -568,7 +568,7 @@ class DatasetPanel(QFrame):
 
         def job(progress, cancel):
             return fn(sel, data_dir, progress=progress, cancel=cancel)
-        self.dl_task.run(job, label="download 17lands data")
+        self.dl_task.run(job, label="download 17Lands data")
         self._update_buttons()
 
     def _on_download_error(self, tb: str) -> None:
@@ -606,7 +606,7 @@ class DatasetPanel(QFrame):
             self.details_box.setVisible(False)
             self.never_btn.setVisible(False)
             self.later_btn.setText("Close")
-            self.summary_label.setText("17lands data")
+            self.summary_label.setText("17Lands data")
         self.result_label.setText(msg)
         self.result_label.setVisible(bool(msg))
         self.statusMessage.emit(msg.splitlines()[0])

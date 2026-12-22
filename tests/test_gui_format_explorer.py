@@ -85,7 +85,7 @@ def test_tab_is_where_deck_search_was_and_pages_switch(win):
     t = win.format_explorer_tab
     assert win.tabs.tabText(4) == "Format Discovery" and win.tabs.widget(4) is t
     assert t.pair_page is page(win) and t.deck_search is win.deck_search_tab
-    assert list(t.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks"]
+    assert list(t.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks", "ask"]
     assert t.current_page() == "pairs" and t.card_relations_host.stack.currentWidget() is t.pair_page
     assert t.card_relations_host.sub_buttons["pairs"].text() == "Cards by color pair" and t.card_relations_host.sub_buttons["pairs"].isChecked()
     t.page_buttons["decks"].click()
@@ -462,7 +462,7 @@ def _num(text: str) -> float:
 
 def test_sealed_vs_draft_page_has_the_headline_columns_and_note(win):
     tab, c = _open_compare(win, "bo1")
-    assert list(tab.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks"] and tab.page_buttons["compare"].text() == "Sealed vs Draft"
+    assert list(tab.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks", "ask"] and tab.page_buttons["compare"].text() == "Sealed vs Draft"
     assert c.set_code() == tab.pair_page.set_code()
     assert [c.table.horizontalHeaderItem(i).text() for i in range(7)] == [
         "Card", "Sealed", "Draft", "Difference seen", "Likely difference", "Certainty", "Games (Sealed / Draft)"]
@@ -511,7 +511,7 @@ def _open_specialists(win, fmt="draft"):
 
 def test_pair_specialists_page_has_the_headline_columns_clear_marker_and_note(win):
     tab, s = _open_specialists(win)
-    assert list(tab.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks"]
+    assert list(tab.page_buttons) == ["meta", "archetypes", "cards", "over_time", "compare", "decks", "ask"]
     assert tab.card_relations_host.sub_buttons["specialists"].text() == "Pair specialists"
     assert s.set_code() == tab.pair_page.set_code()
     assert [s.table.horizontalHeaderItem(i).text() for i in range(8)] == [
@@ -554,6 +554,45 @@ def test_pair_specialists_format_list_hides_a_missing_bo1(win):
     win.set_bo("bo3")
     wait_until(lambda: s.data is not None and s.data.get("fmt") == "bo3" and not s.task.running, what="SOS bo3 specialists")
     assert s.data.get("available") is True
+
+
+# ------------------------------------------------------------------------------------------------------ Theme cards page
+
+def test_theme_cards_page_lists_every_case_whatever_the_format(win):
+    tab = win.format_explorer_tab
+    s = tab.themes_page
+    s.cache.clear()
+    s.data = None
+    win.set_mode("draft")
+    tab.show_theme_cards()
+    s.sync()
+    wait_until(lambda: tab.current_page() == "themes" and s.data is not None and not s.task.running, what="theme cards loaded")
+    assert tab.card_relations_host.sub_buttons["themes"].text() == "Theme cards"
+    assert [s.table.horizontalHeaderItem(i).text() for i in range(s.table.columnCount())] == [
+        "Card", "Counts on", "Worth it from", "With few", "Usual", "With many", "Per 5 more (±)", "Games"]
+    assert not s.clear_only.isChecked() and s.table.rowCount() == len(s.data["rows"]) > 3
+    per5 = [_num(s.table.item(i, 6).text().split(" ")[0]) for i in range(s.table.rowCount())]
+    assert per5 == sorted(per5, reverse=True) and per5[-1] < 0                       # the strongest link first, the negative one last
+    assert "cards count on a kind of card" in s.headline.text() and s.note.text().endswith("the Deck Builder uses it for drafted decks.")
+    data = s.data
+    win.set_shared_choice(mode="sealed", bo="bo3")                                    # the same answer for every format: nothing is asked again
+    s.sync()
+    assert s.data is data and s.table.rowCount() == len(data["rows"])
+    s.search.setText("dwarves")                                                       # by the kind of card too
+    assert 0 < s.table.rowCount() < len(data["rows"]) and all("Dwarves" == s.table.item(i, 1).text() for i in range(s.table.rowCount()))
+    s.search.setText("")
+    s.clear_only.setChecked(True)
+    assert s.table.rowCount() == sum(r["clear"] for r in data["rows"])
+    s.clear_only.setChecked(False)
+    card = s._hover_card(0)
+    r = s.table.item(0, 0).data(ROW_ROLE)
+    assert card.chart.line_labels() == [f"With few ({r['few']})", f"Usual ({r['usual']:.0f})", f"With many ({r['many']})"]
+    assert r["label"] in card.summary.text() and "average card" in card.summary.text() and not card.grab_image().isNull()
+    card.deleteLater()
+    s.table.sortByColumn(2, Qt.SortOrder.AscendingOrder)                              # always, then the counts, then never, then the empty ones
+    order = [{"always": -1, "never": 998, "": 999}.get(t) or int(t) for t in (s.table.item(i, 2).text() for i in range(s.table.rowCount()))]
+    assert order == sorted(order) and len(set(order)) > 2
+    s.table.sortByColumn(6, Qt.SortOrder.DescendingOrder)
 
 
 # ------------------------------------------------------------------------------------------------------------------ hover cards

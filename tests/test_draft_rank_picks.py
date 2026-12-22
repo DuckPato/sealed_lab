@@ -482,7 +482,7 @@ def test_gui_report_tab_embeds_draft_rank_panel_and_preserves_nav(qapp, tmp_path
             t0 = time.monotonic()
             while time.monotonic() - t0 < 30.0:
                 QApplication.processEvents()
-                if tab._loaded_key == (sc, fmt) and not tab.task.running:
+                if tab._loaded_key == (sc, fmt) and not tab.task.running and not tab.draft_task.running:
                     return
                 time.sleep(0.01)
             raise AssertionError(f"timed out loading {sc} {fmt}; loaded={tab._loaded_key}; errors={errors[-1:]}")
@@ -492,6 +492,7 @@ def test_gui_report_tab_embeds_draft_rank_panel_and_preserves_nav(qapp, tmp_path
         assert shorts[:4] == ["Set at a glance", "Summary", "Color pairs", "Cards"]
         tab.set_mode("draft")                       # (Limited Lab: the Drafting sections show in Draft mode; Sealed nav checked above)
         assert "draft_ranks" in tab._secs
+        wait_loaded("TST", "bo3")                   # (these sections load on their own, after the report)
 
         dsec = tab._secs["draft_ranks"]
         joined = " ".join(w.text() for w in dsec.findChildren(QLabel))

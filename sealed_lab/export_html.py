@@ -23,7 +23,7 @@ RARITY_TITLE = {"common": "Common", "uncommon": "Uncommon", "rare": "Rare", "myt
 Z_LIKELY, Z_STRONG = 2.0, 3.0
 NO_REPORT = "No written report yet for this set: the Analysis section has the numbers."
 OUTDATED = "Outdated: written for older data; the Analysis section is current."
-DISCLAIMER = ("Everything here is observed in 17lands data; the builder does not use archetypes.  Win rates are compared between players of "
+DISCLAIMER = ("Everything here is observed in 17Lands data; the builder does not use archetypes.  Win rates are compared between players of "
               "the same skill and given in points (one point = one percentage point of the chance to win a game).")
 BADGE_LEGEND = ("Strong: the result is clear; it would be very surprising if it were just luck.  Likely: probably real, but give it some room.  "
                 "Weak: could easily be chance: do not act on it.")
@@ -244,7 +244,7 @@ def _written_section(written: dict | None, facts: dict | None) -> str:
 # ------------------------------------------------------------------------------------------------ analysis sections
 def _intro(rep: dict) -> str:
     gl = rep["glance"]
-    return muted(f"Based on {gl['n_decks']:,} real {FMT_NAME.get(rep['fmt'], rep['fmt'])} Sealed decks ({gl['n_games']:,} games) on 17lands.  "
+    return muted(f"Based on {gl['n_decks']:,} real {FMT_NAME.get(rep['fmt'], rep['fmt'])} Sealed decks ({gl['n_games']:,} games) on 17Lands.  "
                  "Win rates are always compared between players of the same skill, and given in points (one point = one percentage point of the chance "
                  "to win a game).  Each estimate carries a badge: Strong, Likely or Weak.")
 
@@ -253,7 +253,7 @@ def _glance(rep: dict) -> str:
     gl = rep["glance"]
     cards = []
     if gl.get("median_turns") is not None:
-        cards.append(("Typical game length", f"{gl['median_turns']:.0f} turns", "median, as counted by 17lands"))
+        cards.append(("Typical game length", f"{gl['median_turns']:.0f} turns", "median, as counted by 17Lands"))
     op = gl.get("on_play")
     if op:
         cards.append(("Playing first", pts(op["diff_pp"]) + " pts", f"{op['wr_play'] * 100:.1f}% on the play, {op['wr_draw'] * 100:.1f}% on the draw"))
@@ -318,7 +318,7 @@ def _pairs(rep: dict) -> str:
                          f"{d['median_turns']:.0f} turns", f"{d['mulligan_rate'] * 100:.0f}%", f'<span title="{e(tip)}">{e(txt)}</span>'])
         out.append(details("More detail: each color pair", muted(pd.get("note", "")) + table(
             [("Colors", ""), ("Going first (points)", "Win rate on the play minus on the draw, first games, players of the same skill"),
-             ("How sure?", ""), ("Typical game", "Median number of turns, as counted by 17lands"),
+             ("How sure?", ""), ("Typical game", "Median number of turns, as counted by 17Lands"),
              ("Mulligans", "Share of games that start with a mulligan (a plain figure, not adjusted for skill)"),
              ("Splash pay-off (points)", "Win rate of the decks that splash this color against the same pair without a splash. Only Likely or Strong results are shown.")],
             body, right=(1, 3, 4))))
@@ -597,7 +597,7 @@ def _data_notes(rep: dict) -> str:
     n = rep["data_notes"]
     return ("<h3>About these numbers</h3>"
             f"<p>This analysis rests on {n['n_games']:,} {FMT_NAME.get(rep['fmt'], rep['fmt'])} games of {n['n_decks']:,} Sealed decks ({n['n_drafts']:,} events, "
-            f"{e(n['date_from'])} to {e(n['date_to'])}) on 17lands.  A card is judged only with at least {n['min_eligible']} decks that could play it and "
+            f"{e(n['date_from'])} to {e(n['date_to'])}) on 17Lands.  A card is judged only with at least {n['min_eligible']} decks that could play it and "
             f"{n['min_exposure']} games with it in the deck (below {n['thin_exposure']:,} games it is marked limited data); a color pair needs {n['min_pair_decks']} "
             f"decks, a splash color {n['min_splash_decks']} and a deck-shape band {n['min_band_decks']}.  Strong means it would be very surprising if it were luck, "
             "Likely means probably real, Weak means no clear difference: only Strong and Likely results are stated as findings.</p>")

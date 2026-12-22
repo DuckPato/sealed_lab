@@ -7,6 +7,7 @@ that holds the figure (`fact_target`).  Card names of the set become hover targe
 """
 from __future__ import annotations
 
+import logging
 import html
 import math
 import re
@@ -345,6 +346,7 @@ class SummaryPanel(QWidget):
             try:
                 names = sorted({d["name"] for d in self.api.card_info(code).values() if not d.get("is_basic")})
             except Exception:  # noqa: BLE001 - the text is readable without the card links
+                logging.getLogger(__name__).warning("_cards_of: failed, carrying on without it", exc_info=True)
                 names = []
             self._cards[code] = card_pattern(names)
         return self._cards[code]

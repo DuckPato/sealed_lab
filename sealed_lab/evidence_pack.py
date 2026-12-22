@@ -15,6 +15,7 @@ Combines:
 """
 from __future__ import annotations
 
+import logging
 import json
 import math
 import re
@@ -723,6 +724,7 @@ def _load_local_card_rows(set_code: str) -> list[dict]:
         sel = [c for c in want if c in cols]
         return pl.read_parquet(p, columns=sel).to_dicts()
     except Exception:  # noqa: BLE001 - best-effort read-only fallback
+        logging.getLogger(__name__).warning("_load_local_card_rows: failed, carrying on without it", exc_info=True)
         return []
 
 

@@ -29,6 +29,10 @@ def record_error(operation: str, text: str) -> None:
     errors.log rotates at ~2 MB, keeping errors.1.log .. errors.3.log; writing it must never raise.
     """
     log.error("%s failed\n%s", operation or "task", text)
+    write_error_log(operation, text)
+
+
+def write_error_log(operation: str, text: str) -> None:
     try:
         path = error_log_path()
         with _error_lock:
@@ -44,6 +48,32 @@ def record_error(operation: str, text: str) -> None:
                 fh.write(f"===== {stamp}  {operation or 'task'}\n{text.rstrip()}\n\n")
     except Exception:  # noqa: BLE001 - the error log must never become a second error
         pass
+
+
+class ErrorLogHandler(logging.Handler):
+    """Failures the app carries on after (logged with their traceback, e.g. a page that is drawn without one of its parts) go to
+    errors.log too: nobody would hear of them otherwise.  The same failure is written once per session."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self._seen: set[tuple] = set()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        exc = record.exc_info[1] if isinstance(record.exc_info, tuple) else None
+        if exc is None or record.name == log.name or isinstance(exc, FileNotFoundError) or is_cancelled_exc(exc) or is_busy_exc(exc):
+            return
+        key = (record.name, record.lineno, type(exc).__name__, str(exc)[:200])
+        if key in self._seen:
+            return
+        self._seen.add(key)
+        text = "".join(traceback.format_exception(*record.exc_info))        # type: ignore[misc]
+        write_error_log(f"{record.name}: {record.getMessage()}", text)
+
+
+def install_error_log_handler() -> None:
+    root = logging.getLogger("sealed_lab")
+    if not any(isinstance(h, ErrorLogHandler) for h in root.handlers):
+        root.addHandler(ErrorLogHandler())
 
 
 def is_cancelled_exc(exc: BaseException) -> bool:

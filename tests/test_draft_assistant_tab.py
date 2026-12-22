@@ -128,6 +128,11 @@ def test_changing_set_or_format_reaches_all_three_subtabs(qapp, tmp_path, monkey
         assert not tab.colors_panel.empty_label.isVisibleTo(tab.colors_panel)
         assert "Best of 1" in tab.colors_panel.header_label.text()
         assert tab.colors_panel.color_table.rowCount() >= 5
+        t = tab.colors_panel.color_table                                        # narrow: the names stay whole ("Bl…" could be Blue or Black)
+        t.setFixedWidth(260)
+        QApplication.processEvents()
+        t._col_sizer.refit_now()
+        assert t.columnWidth(0) >= t.sizeHintForColumn(0)
         assert tab.colors_panel.picks_table.rowCount() == 3
 
         # Switch format to Bo3 -> propagates to Live pick, Pick list, AND Colors so far

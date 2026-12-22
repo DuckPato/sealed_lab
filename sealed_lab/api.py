@@ -147,10 +147,15 @@ def _options_path(set_code: str) -> Path:
 
 
 def get_option(set_code: str, key: str, default=None):
-    """One per-set option (`sets/<SET>/settings.json`); `default` (else the built-in default of the key) when unset or unreadable."""
+    """One per-set option (`sets/<SET>/settings.json`); `default` (else the built-in default of the key) when unset or unreadable.
+    "draft_formats" never chosen: on when the set's model has draft models (a ready-made set can come with them, and an update must keep them)."""
     d = _read_json(_options_path(set_code))
     if isinstance(d, dict) and key in d:
         return d[key]
+    if key == "draft_formats" and default is None:
+        meta = _read_json(config.model_dir(set_code) / "meta.json")
+        if isinstance(meta, dict) and any(config.is_draft_format(str(f)) for f in (meta.get("formats") or [])):
+            return True
     return SET_OPTION_DEFAULTS.get(key) if default is None else default
 
 
@@ -184,7 +189,7 @@ def set_status(set_code: str) -> SetStatus:
     set_code = set_code.upper()
     files = registry.files(set_code)
     note = bundled.set_note(set_code)
-    ready_made = bool(note) and not any(f.kind == "game" for f in files)     # a bundled set the user has not registered files for
+    ready_made = bool(note) and bundled.is_ready_made(set_code, files)       # a bundled set as it came (no other game files registered)
     sd = config.set_dir(set_code)
     man = _read_json(config.corpus_dir(set_code) / "manifest.json")
     tables_ok = man is not None and all((config.corpus_dir(set_code) / f"{t}.parquet").exists()
@@ -366,7 +371,7 @@ def _calculate_set(set_code: str, progress: Progress | None = None, cancel: thre
                   sigma_cv: str = "time", stack: str = "auto", confirm: bool = True, recency_scope: str = "format",
                   leak_free: bool = False, extra_draft: str = "auto", theta_sigma: str = "rule",
                   playdraw: str = "auto", oppflags: str = "off", pickprior: str = "auto", quick: bool = False,
-                  draft_formats: bool = False, draft_boot: int = 16) -> SetStatus:
+                  draft_formats: bool = False, draft_boot: int = 16, themes: str = "auto") -> SetStatus:
     """Ingest (incremental) + model + validation report.
 
     `quick`: the quick calculation. Forces manasim="v1", recency="off", attributes="off", extra_draft="off" (whatever was passed):
@@ -439,7 +444,7 @@ def _calculate_set(set_code: str, progress: Progress | None = None, cancel: thre
                   crossset=crossset, synergy=synergy, archcond=archcond, matchups=matchups, manasim=manasim, castability=castability,
                   sigma_cv=sigma_cv, stack=stack, confirm=confirm, recency_scope=recency_scope, leak_free=leak_free,
                   extra_draft=extra_draft, theta_sigma=theta_sigma, playdraw=playdraw, oppflags=oppflags, pickprior=pickprior,
-                  quick=quick, draft_formats=draft_formats, draft_boot=draft_boot)
+                  quick=quick, draft_formats=draft_formats, draft_boot=draft_boot, themes=themes)
         if draft_formats:
             _mark_draft_calculated(set_code)
         from sealed_lab import bundled
@@ -484,13 +489,13 @@ def _precompute_analysis(set_code: str, *, progress: Progress | None = None, can
             archetype_link.proj_path(set_code, fmt).unlink(missing_ok=True)
             archetype_link.get_projectors(set_code, fmt, builder.load_model(set_code.upper()), rep)
         except Exception:  # noqa: BLE001 - fitted on first request instead
-            logging.getLogger(__name__).info("could not precompute the %s archetype projector of %s", fmt, set_code, exc_info=True)
+            logging.getLogger(__name__).warning("could not precompute the %s archetype projector of %s", fmt, set_code, exc_info=True)
     try:
         from sealed_lab import play_rates
 
         play_rates.play_rates_df(set_code, refresh=True)
     except Exception:  # noqa: BLE001 - computed lazily on first Deck builder open instead
-        logging.getLogger(__name__).info("could not precompute play rates of %s", set_code, exc_info=True)
+        logging.getLogger(__name__).warning("could not precompute play rates of %s", set_code, exc_info=True)
     try:
         from sealed_lab import pool_luck as _pl
 
@@ -499,27 +504,27 @@ def _precompute_analysis(set_code: str, *, progress: Progress | None = None, can
                 continue
             _pl.pool_luck(set_code, fmt, refresh=True)
     except Exception:  # noqa: BLE001 - computed lazily on Report tab open instead
-        logging.getLogger(__name__).info("could not precompute pool luck of %s", set_code, exc_info=True)
+        logging.getLogger(__name__).warning("could not precompute pool luck of %s", set_code, exc_info=True)
     try:
         from sealed_lab import splash_economics as _se
 
         for fmt in _se.FORMATS:
             _se.splash_economics(set_code, fmt, refresh=True)
     except Exception:  # noqa: BLE001 - computed lazily on Report tab open instead
-        logging.getLogger(__name__).info("could not precompute splash economics of %s", set_code, exc_info=True)
+        logging.getLogger(__name__).warning("could not precompute splash economics of %s", set_code, exc_info=True)
     try:
         from sealed_lab import format_compare as _fc
 
         for pair in _fc.PAIRS:
             _fc.compare(set_code, pair, refresh=True)
     except Exception:  # noqa: BLE001 - computed on first Sealed vs Draft open instead
-        logging.getLogger(__name__).info("could not precompute the Sealed vs Draft comparison of %s", set_code, exc_info=True)
+        logging.getLogger(__name__).warning("could not precompute the Sealed vs Draft comparison of %s", set_code, exc_info=True)
     try:
         from sealed_lab import deck_help as _dh
 
         _dh.ensure_deck_help(set_code, refresh=True, n_jobs=n_jobs, progress=progress, cancel=cancel)
     except Exception:  # noqa: BLE001 - computed lazily on first Live pick / My Events open instead
-        logging.getLogger(__name__).info("could not precompute deck help of %s", set_code, exc_info=True)
+        logging.getLogger(__name__).warning("could not precompute deck help of %s", set_code, exc_info=True)
 
 
 class CalculationError(RuntimeError):
@@ -537,17 +542,20 @@ def _calc_child_cmd(set_code: str, options: dict, cancel_file: str) -> list[str]
     return [str(exe), "-X", "faulthandler", "-m", "sealed_lab.calcproc", arg]
 
 
-def _run_calc_child(cmd: list[str], progress: Progress | None, cancel: threading.Event | None, cancel_file: str) -> tuple[int, str]:
-    """Run one calculation child: forward its progress and log lines, pass a cancel on (by creating `cancel_file`).
+def _run_calc_child(cmd: list[str], progress: Progress | None, cancel: threading.Event | None, cancel_file: str,
+                    env: dict[str, str] | None = None) -> tuple[int, str]:
+    """Run one calculation child (`env`: added to its environment): forward its progress and log lines, pass a cancel on (by creating `cancel_file`).
     Returns (exit code, last stderr lines)."""
     import collections
     import os
     import subprocess
     import sys
 
+    from sealed_lab.procguard import plain_env
+
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                         errors="replace", bufsize=1, creationflags=flags, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+                         errors="replace", bufsize=1, creationflags=flags, env=dict(plain_env(), PYTHONIOENCODING="utf-8", **(env or {})))
     tail: collections.deque[str] = collections.deque(maxlen=300)
     child_log = logging.getLogger("sealed_lab.calc")
     done = threading.Event()
@@ -634,6 +642,21 @@ def calculate_set_isolated(set_code: str, progress: Progress | None = None, canc
                 continue
             raise CalculationError(f"{tail[-8000:]}\n{what}, {retries + 1} times")
     raise AssertionError("unreachable")
+
+
+def pages_prepared(set_code: str) -> bool:
+    """Whether the set's slow pages (Draft report, Format Discovery, ...) are worked out already (see `sealed_lab.prepare`)."""
+    from sealed_lab import prepare
+
+    return prepare.pages_prepared(set_code)
+
+
+def prepare_pages(set_code: str, progress: Progress | None = None, cancel: threading.Event | None = None) -> None:
+    """Work them out in a low-priority process of its own."""
+    from sealed_lab import prepare
+
+    _guard(set_code)
+    prepare.prepare_isolated(set_code, progress=progress, cancel=cancel)
 
 
 _CARD_INFO_CACHE: dict[str, tuple[int, dict[int, dict]]] = {}
@@ -875,6 +898,7 @@ def _real_names(text: str, set_code: str) -> str:
         fix = {n.split(" // ")[0].strip(): f for n, f in zip(cards["name"].to_list(), cards["front_name"].to_list())
                if "?" in n and f and "?" not in f}
     except Exception:  # noqa: BLE001 - the export still works with the 17lands spelling
+        log.warning("_real_names: failed, carrying on without it", exc_info=True)
         return text
     out = []
     for line in text.split("\n"):
@@ -1021,6 +1045,100 @@ def pair_specialists(set_code: str, fmt: str = "draft", refresh: bool = False) -
 
     _guard(set_code)
     return PS.pair_specialists(set_code.upper(), fmt, refresh=refresh)
+
+
+def deck_themes(set_code: str, refresh: bool = False) -> dict:
+    """Cards whose worth depends on how many cards of one kind the deck has ("Theme cards" view of the Format Discovery tab; see
+    `sealed_lab.deck_theme_stats`), from all Draft and Sealed games of the set.  `available=False` with a plain `reason` without them."""
+    from sealed_lab import deck_theme_stats as DT
+
+    _guard(set_code)
+    sc = set_code.upper()
+    d = DT.deck_themes(sc, refresh=refresh)
+    try:
+        comp = model_components(sc).get("themes")
+    except Exception:  # noqa: BLE001 - no model yet: the list stands without the line about the Deck Builder
+        return d
+    return dict(d, note=f"{d['note']} {DT.use_text(sc, comp)}") if d.get("available") else d
+
+
+_ASK_CACHE: dict[str, tuple[int, tuple]] = {}
+
+
+def _ask_words(sc: str) -> tuple:
+    """(words, tables, card links) a question about the set needs; the words are kept while the set's card table stays the same."""
+    import polars as pl
+
+    from sealed_lab import ask, ask_data
+    from sealed_lab.ingest import setinfo
+
+    cd = config.corpus_dir(sc)
+    if not all((cd / f"{n}.parquet").exists() for n in ("games", "deck_cards", "cards")):
+        raise ValueError(f"{sc} has no 17Lands game data on this computer: questions need the games.")
+    t = ask_data.tables(cd)
+    stamp = (cd / "games.parquet").stat().st_mtime_ns
+    with _CACHE_LOCK:
+        hit = _ASK_CACHE.get(sc)
+    if hit is None or hit[0] != stamp:
+        plays = dict(t.deck_cards.group_by("card_id").agg(pl.col("n").sum()).collect().iter_rows())
+        events = tuple(t.games.select(pl.col("event").unique()).collect()["event"].to_list())
+        have = [s for s in registry.known_sets() if (config.corpus_dir(s) / "games.parquet").exists()]
+        names = {s: str((setinfo.set_metadata([s], fetch=False).get(s) or {}).get("name") or s) for s in have}
+        v = ask.Vocab(sc, t.cards, plays, names, events)
+        hit = (stamp, (v, ask_data.links(t.cards, v)))
+        with _CACHE_LOCK:
+            while len(_ASK_CACHE) > 3:
+                _ASK_CACHE.pop(next(iter(_ASK_CACHE)))
+            _ASK_CACHE[sc] = hit
+    v, card_links = hit[1]
+    return v, t, card_links
+
+
+def ask(set_code: str, question: str, fmt: str = "bo1") -> dict:
+    """The answer to a question in plain English about a set's 17Lands games ("Ask" page of the Format Discovery tab; see `sealed_lab.ask` for
+    the sentences and `sealed_lab.ask_data` for the numbers).  `fmt` ("draft", "bo1", "bo3") is used when the question names no format; a
+    question can name another set.  `ok=False` with a plain `message` when it holds nothing to look up or no games answer it."""
+    from sealed_lab import ask as A
+    from sealed_lab import ask_data
+
+    sc = home = set_code.upper()
+    _guard(sc)
+    try:
+        v, t, card_links = _ask_words(sc)
+        other, rest = A.find_set(question, v.sets)
+        if other:
+            question = rest
+        if other and other != sc:
+            sc = other
+            _guard(sc)
+            v, t, card_links = _ask_words(sc)
+    except ValueError as e:
+        return dict(ok=False, set_code=sc, question=question, read_as="", unread=[], message=str(e), notes=[], counted=[], others=[], next=[])
+    d = ask_data.answer(question, v, t, fmt, card_links, _theme_rows(sc))
+    if sc != home:                                        # the questions to go on with stay on the set this one named
+        d |= {k: [(label, f"{q}, set {sc}") for label, q in d[k]] for k in ("next", "others")}
+    return d
+
+
+def _theme_rows(sc: str) -> list[dict]:
+    """The rows of the Theme cards view when it has been worked out (never worked out for a question)."""
+    from sealed_lab import deck_theme_stats as DT
+
+    d = DT.cached(sc) or {}
+    return d.get("rows") or [] if d.get("available") else []
+
+
+def ask_examples(set_code: str, fmt: str = "bo1") -> list[str]:
+    """Questions to start from, with cards of the set (empty without game data)."""
+    from sealed_lab import ask_data
+
+    sc = set_code.upper()
+    _guard(sc)
+    try:
+        v, _t, card_links = _ask_words(sc)
+    except ValueError:
+        return []
+    return ask_data.examples(v, card_links, ask_data.default_format(fmt, v.events))
 
 
 def discovery(set_code: str, fmt: str = "draft", refresh: bool = False, progress: Progress | None = None) -> dict:
@@ -1247,7 +1365,7 @@ def model_components(set_code: str) -> dict:
     """What the optional model layers did in the last calculation: {name: {applied, mode, reason, gain: {fmt: {gain, lo, hi}}}}
     for 'synergy', 'archcond', 'matchups', 'attributes', 'crossset' and 'recency' (empty dict without a model)."""
     meta = _read_json(config.model_dir(set_code.upper()) / "meta.json") or {}
-    return {k: meta[k] for k in ("synergy", "archcond", "matchups", "attributes", "crossset", "recency", "archetypes", "manasim", "castability", "extra_draft", "playdraw", "oppflags", "pickprior") if k in meta}
+    return {k: meta[k] for k in ("synergy", "archcond", "matchups", "attributes", "crossset", "recency", "archetypes", "manasim", "castability", "extra_draft", "playdraw", "oppflags", "pickprior", "themes") if k in meta}
 
 
 def calibration_note(set_code: str, fmt: str) -> dict | None:
@@ -1658,7 +1776,7 @@ COMPONENT_LABELS = {"extra_draft": "Extra draft events (PickTwo / QuickDraft / C
                     "recency": "Recency weighting", "attributes": "Card-attribute prior", "crossset": "Cross-set prior",
                     "synergy": "Card-pair synergies", "archcond": "Archetype-conditional values", "matchups": "Opponent matchups",
                     "manasim": "Mana simulator v2", "castability": "Castability", "playdraw": "Play/draw card effects",
-                    "oppflags": "Opponent color flags"}
+                    "oppflags": "Opponent color flags", "themes": "Cards that need the right deck (draft)"}
 
 
 def _file_date(path: str) -> str:
@@ -1720,6 +1838,7 @@ def _top_cards(set_code: str, meta: dict, n: int = 5) -> dict[str, list[dict]]:
     try:
         df = pl.read_parquet(p)
     except Exception:  # noqa: BLE001
+        log.warning("_top_cards: failed, carrying on without it", exc_info=True)
         return {}
     out: dict[str, list[dict]] = {}
     for fmt in meta.get("formats", []):

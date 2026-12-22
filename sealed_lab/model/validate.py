@@ -31,7 +31,7 @@ MIN_PRIOR_GAMES = 200
 GIH_SHRINK = 50.0
 N_REP = 500
 RECENCY_GRID = (60.0, 30.0, 14.0, 7.0)       # half-lives in days tried against "no weighting"
-MODELS = ["M", "MR", "MA", "MX", "MS", "MC", "MO", "MP", "MM", "P", "B0", "B1", "B1d", "B2"]
+MODELS = ["M", "MR", "MA", "MX", "MS", "MC", "MO", "MP", "MM", "MT", "P", "B0", "B1", "B1d", "B2"]
 MODEL_LABEL = {
     "M": "Full model (chain)",
     "MR": "Full model, recency-weighted",
@@ -42,6 +42,7 @@ MODEL_LABEL = {
     "MO": "Full model + card x opponent-color interactions",
     "MP": "Full model + card x play/draw interactions",
     "MM": "Full model with the calibrated mana simulator (v2)",
+    "MT": "Full model + deck themes",
     "P": "Prior only (earlier stage x lambda)",
     "B0": "B0: covariates only",
     "B1": "B1: B0 + mean GIH WR of deck spells",
@@ -500,7 +501,8 @@ class RefFit:
 
 # component code -> key of its result in the validation dict, in the order the models are scored
 COMPONENTS = (("MR", "recency"), ("MA", "attributes"), ("MX", "crossset"), ("MS", "synergy"), ("MC", "archcond"),
-              ("MM", "manasim"), ("MK", "castability"), ("MO", "opponent"), ("MP", "playdraw"), ("MF", "oppflags"))
+              ("MM", "manasim"), ("MK", "castability"), ("MO", "opponent"), ("MP", "playdraw"), ("MF", "oppflags"),
+              ("MT", "themes"))
 
 
 def opponent_grid() -> np.ndarray:
@@ -529,7 +531,8 @@ def run_validation(fmt: str, games: pl.DataFrame, space: DeckSpace, cards: pl.Da
                    space_m: DeckSpace | None = None, space_k: DeckSpace | None = None,
                    cache: "vcache.ValCache | None" = None, runner=None, keep: dict | None = None,
                    recency_scope: str = "format", opts: "cardvalue.ChainOpts | None" = None,
-                   flags_test: bool = False, only: tuple[str, ...] | None = None, playdraw: bool = False) -> dict:
+                   flags_test: bool = False, only: tuple[str, ...] | None = None, playdraw: bool = False,
+                   space_t: DeckSpace | None = None) -> dict:
     """Time-based hold-out validation for one target format.
 
     `flags_test`: also fit the chain with the opponent color flags in its game covariates ("MF", design.OPP_FLAG_MARK) and score it
@@ -553,6 +556,7 @@ def run_validation(fmt: str, games: pl.DataFrame, space: DeckSpace, cards: pl.Da
     play/draw layer on top of the chain ("MP", see model/playdraw.py). `space_m` (a DeckSpace
     with regime-specific mana features, see pipeline.v2_space) refits the whole chain on the calibrated mana simulator ("MM").
     `space_k` (pipeline.cast_space) refits it with castability-weighted card copies and the dead-cards feature ("MK").
+    `space_t` (design.with_themes) adds the deck-theme columns ("MT", model/decktheme.py) at the plain chain's card sigmas.
     Every variant is scored on the same hold-out, paired with M.
 
     Every variant (and the plain chain with its baselines) is an independent fit.  With a `runner` (parallel.Runner) they run
@@ -584,6 +588,7 @@ def run_validation(fmt: str, games: pl.DataFrame, space: DeckSpace, cards: pl.Da
     use_c = space_c is not None and space_c.n_archc > 0
     use_m = space_m is not None
     use_k = space_k is not None
+    use_t = space_t is not None and space_t.n_theme > 0
     _check(cancel)
 
     # ---- what was asked, and the cache keys (the plain chain "core" and every component paired with it)
@@ -600,6 +605,7 @@ def run_validation(fmt: str, games: pl.DataFrame, space: DeckSpace, cards: pl.Da
         "MC": dict(space=vcache.space_digest(space_c)) if use_c else None,
         "MM": dict(space=vcache.space_digest(space_m)) if use_m else None,
         "MK": dict(space=vcache.space_digest(space_k)) if use_k else None,
+        "MT": dict(space=vcache.space_digest(space_t)) if use_t else None,
         "MO": dict(modes=list(opp_modes)) if opp_modes else None,
         "MP": dict(grid=[float(x) for x in opponent_grid()]) if playdraw else None,
         "MF": dict(flags=list(design.OPP_FLAG_NAMES)) if flags_test and design.OPP_FLAG_MARK not in games.columns else None,
@@ -699,16 +705,19 @@ def run_validation(fmt: str, games: pl.DataFrame, space: DeckSpace, cards: pl.Da
                     pho, _, _ = design.make_problem(gf_ho, st[fmt].enc, space, clamp_time=True)
                 return dict(fits=fits, stages={fmt: st[fmt]}, pred=expit(pho.eta(fits[fmt].coef)))
             # variants fitted on their own deck space (the reservation covers building their stages too)
-            sp_ = dict(MA=space_a, MS=space_s, MC=space_c, MM=space_m, MK=space_k)[code]
+            sp_ = dict(MA=space_a, MS=space_s, MC=space_c, MM=space_m, MK=space_k, MT=space_t)[code]
             kw: dict = {}
             if code == "MA":
                 kw = dict(attr_load=space_a.attr_load)
             elif code in ("MS", "MC"):
                 kw = dict(extras=[dict(name="pairs", n=space_s.n_pair)] if code == "MS" else [dict(name="arch", n=space_c.n_archc)],
                           ref_fits=runner.result(fut["M"]))
+            elif code == "MT":
+                from sealed_lab.model import decktheme
+                kw = dict(extras=decktheme.extras(space_t.theme), ref_fits=runner.result(fut["M"]))
             lab = dict(MA=" (card-attribute prior)", MS=" (pair synergies)", MC=" (archetype-conditional values)",
-                       MM=" (calibrated mana simulator)", MK=" (castability)")[code]
-            sub = dict(MA="attr", MS="pairs", MC="archc", MM="manasim", MK="cast")[code]
+                       MM=" (calibrated mana simulator)", MK=" (castability)", MT=" (deck themes)")[code]
+            sub = dict(MA="attr", MS="pairs", MC="archc", MM="manasim", MK="cast", MT="themes")[code]
             with runner.slot(memory.estimate_chain_bytes(chain_games, pairs=code in ("MS", "MC"))):
                 st = chain_stages(fmt, games, g_tr, t_cut, sp_)
                 fits = chain(code, st, sp_.n_feat if code == "MK" else space.n_feat, lab, f"{tmpdir}/val_{fmt}_{sub}", own_slot=False,
@@ -868,10 +877,10 @@ def run_validation(fmt: str, games: pl.DataFrame, space: DeckSpace, cards: pl.Da
             entry = dict(gain=-d["diff"], lo=-d["hi"], hi=-d["lo"], auc_gain=-a["diff"], auc_lo=-a["hi"], auc_hi=-a["lo"],
                          sigma=float(fts[fmt].sigma), sigma_base=float(fT.sigma))
             if fts[fmt].extra_cv:
-                ecv = fts[fmt].extra_cv[0]
+                ecv = fts[fmt].extra_cv[-1 if code == "MT" else 0]           # (themes: the first block is the common mean)
                 entry.update(extra_sigma=float(ecv["sigma"]), extra_grid=ecv["grid"], extra_loss=ecv["loss"],
                              extra_edge=bool(ecv.get("best", -1) == 0), n_columns=int(ecv["n"]),
-                             extra_sigma_by_stage={n: float(f_.extra_cv[0]["sigma"]) for n, f_ in fts.items() if f_.extra_cv})
+                             extra_sigma_by_stage={n: float(f_.extra_cv[-1 if code == "MT" else 0]["sigma"]) for n, f_ in fts.items() if f_.extra_cv})
             if code == "MF":
                 nm_ = r["stages"][fmt].enc.names
                 kk_ = len(nm_)
@@ -890,6 +899,9 @@ def run_validation(fmt: str, games: pl.DataFrame, space: DeckSpace, cards: pl.Da
                 entry.update(pair_effects_validation(fts[fmt], space_s, r["stages"][fmt], syn_info))
             elif code == "MC":
                 entry["n_arch_columns"] = int(space_c.n_archc)
+            elif code == "MT":
+                from sealed_lab.model import decktheme
+                entry["links"] = decktheme.summary(space_t.theme, decktheme.slopes(fts[fmt].extra), cards.sort("card_id")["name"].to_list())
             elif code == "MA":
                 entry.update(attribute_summary(fts[fmt], fT, stT, space_a, cards))
             elif code == "MX":
@@ -2126,6 +2138,29 @@ def render_playdraw(pd: dict, val: dict) -> str:
     return "".join(P)
 
 
+def render_themes(th: dict, val: dict) -> str:
+    """Report section: the deck-theme term of the draft formats (model MT, docs/deck_themes)."""
+    P = ["<h2>Cards that need the right deck (draft)</h2>"]
+    if th.get("mode") == "off":
+        P.append("<p>The deck-theme term was switched off for this calculation.</p>")
+        return "".join(P)
+    P.append("<p class='small mut'>Some cards say in their text that they count on a kind of card (artifacts, a creature type, instants...). Each gets one "
+             "column: its copies times the number of other cards of that kind in the deck, measured from the usual number of the decks that play it. "
+             "The coefficients share one mean and may deviate from it (prior SD chosen by grouped CV). Test: the draft chains with these columns "
+             "(model MT) vs without, on the same hold-out. Sealed decks do not use it: the pre-registered test passed for Draft only.</p>")
+    rows = [[_e(FMT_TITLE.get(f, f)), f"{_f(v['themes']['gain'], 4, True)} {_ci(v['themes']['lo'], v['themes']['hi'], 4, True)}", *_halves_cells(v["themes"])]
+            for f, v in val.items() if v.get("status") == "ok" and v.get("themes")]
+    if rows:
+        P.append(_table(["Format", "Log-loss gain (95% CI)", "Earlier half (95% CI)", "Later half (gain; 90% lower bound)"], rows, left={0}))
+    P.append(_decision_box(bool(th.get("applied")), "Deployed: drafted decks are valued with it", "Not deployed", th.get("reason", "")))
+    for f, s in (th.get("final") or {}).items():
+        P.append(f"<details><summary>{_e(FMT_TITLE.get(f, f))}: every card, win-rate points per 5 more cards of its kind</summary>"
+                 + _table(["Card", "Counts on", "Usual number", "Points per 5 more", "Games"],
+                          [[_e(r["card"]), _e(r["cls"]), f"{r['usual']:.1f}", _f(r["pp_per_unit"], 2, True), f"{r['games']:,.0f}"] for r in s["rows"]], left={0, 1})
+                 + "</details>")
+    return "".join(P)
+
+
 def render_matchups(mo: dict, val: dict) -> str:
     """Report section: card x opponent-color interactions (model MO) and sideboard evidence."""
     P = ["<h2>Opponent matchups and sideboard plans</h2>"]
@@ -2310,6 +2345,8 @@ def render_report(R: dict) -> str:
         P.append(render_manasim(R["manasim"], R["validation"]))
     if R.get("castability"):
         P.append(render_castability(R["castability"], R["validation"]))
+    if R.get("themes") and R.get("validation_draft"):
+        P.append(render_themes(R["themes"], R["validation_draft"]))
     P.append(render_confirmation(R))
     # ---------------- chain
     P.append("<h2>Model chain: priors, sigma by cross-validation</h2>")

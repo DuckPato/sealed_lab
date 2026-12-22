@@ -311,14 +311,6 @@ def shape_summary(sh: dict[str, np.ndarray], m: np.ndarray, splash: np.ndarray) 
                 splash_cards=_med(sh["splash_cards"][m]), splash_share=float(splash[m].mean()) if m.any() else 0.0)
 
 
-def effect_sentence(a: dict) -> str:
-    if a.get("effect_pp") is None:
-        return ""
-    if a["badge"] == "weak":
-        return "No clear win-rate difference from an average deck."
-    return f"{R.signed(a['effect_pp'])} points of win rate against an average deck ({a['badge']})."
-
-
 # ---------------------------------------------------------------------------------------------
 # win rates of the archetypes
 # ---------------------------------------------------------------------------------------------
@@ -946,8 +938,3 @@ def _fmt_range(r: dict | None, digits: int) -> str:
 # ---------------------------------------------------------------------------------------------
 # color-pair table for any games (used for the draft comparison)
 # ---------------------------------------------------------------------------------------------
-
-def pair_table(g: pl.DataFrame) -> dict[str, dict]:
-    """{pair: share, effect_pp, se_pp, z, badge} of the ten color pairs from `report.pairs_section` on any games."""
-    sec = R.pairs_section(g)
-    return {r["key"]: r for r in sec.get("rows", []) if r["key"] in design.PAIRS and not r["hidden"]}

@@ -272,7 +272,7 @@ class SetPanel(QScrollArea):
         self.add_btn = QPushButton("Add")
         self.add_btn.setToolTip("Download any missing files, read this set's data and build its model")
         self.choose_btn = QPushButton("Choose folder for this set…")
-        self.choose_btn.setToolTip("Pick a folder on disk holding 17lands files for this set")
+        self.choose_btn.setToolTip("Pick a folder on disk holding 17Lands files for this set")
         # Compatibility aliases (use_btn / download_btn point to the unified Add action when needed)
         self.use_btn = self.add_btn
         self.download_btn = self.add_btn
@@ -375,10 +375,10 @@ class SetPanel(QScrollArea):
         bits = []
         folder = entry.get("folder") or ""
         if folder:
-            bits.append(f"The folder <b>{escape(folder)}</b> holds {entry.get('n_local', 0)} 17lands file(s) for this set.")
+            bits.append(f"The folder <b>{escape(folder)}</b> holds {entry.get('n_local', 0)} 17Lands file(s) for this set.")
         if entry.get("n_remote"):
             ev = ", ".join(entry.get("events") or [])
-            bits.append(f"17lands lists {entry['n_remote']} file(s) for this set" + (f" ({escape(ev)})." if ev else "."))
+            bits.append(f"17Lands lists {entry['n_remote']} file(s) for this set" + (f" ({escape(ev)})." if ev else "."))
         if not bits:
             bits.append("This set has not been added to the app yet.")
         bits.append(f"Added sets are read from <b>{escape(root)}</b>/&lt;SET&gt; (or from a folder you choose for the set).")
@@ -472,15 +472,20 @@ class SetPanel(QScrollArea):
             if rem:
                 dl_items = [i for i in rem if getattr(i, "needs_download", True)]
                 total_sz = sum(i.size or 0 for i in dl_items)
-                names = ", ".join(i.name for i in rem[:2]) + (" …" if len(rem) > 2 else "")
+                needed = [i for i in rem if getattr(i, "status", "") == "needed"]        # a ready-made set: not newer, but the calculation needs them
+                news = [i for i in rem if i not in needed]
+                names = ", ".join(i.name for i in news[:2]) + (" …" if len(news) > 2 else "")
                 sz_txt = f" ({human_size(total_sz)})" if total_sz > 0 else ""
-                reasons.append(f"{len(rem)} new or updated file{'s' if len(rem) != 1 else ''} on 17lands{sz_txt}: {names}")
+                if news:
+                    reasons.append(f"{len(news)} new or updated file{'s' if len(news) != 1 else ''} on 17Lands{'' if needed else sz_txt}: {names}")
+                if needed:
+                    reasons.append(f"updating a ready-made set calculates it on your computer from all its files{sz_txt}")
             if st.stale:
                 for x in (st.pending or ["the data changed since the model was last updated"]):
                     clean = str(x).replace("Calculate", "Update").replace("calculate again", "update")
                     if clean not in reasons:
                         reasons.append(clean)
-            act_hint = "Press <b>Update</b> to download the new files and update the model." if rem else "Press <b>Update</b> to update the model."
+            act_hint = "Press <b>Update</b> to download the files and update the model." if rem else "Press <b>Update</b> to update the model."
             self.pending_label.setText(
                 "<ul style='margin:0 0 0 -18px'>" + "".join(f"<li>{escape(x)}</li>" for x in reasons) + f"</ul>{act_hint}"
             )

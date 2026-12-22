@@ -477,6 +477,16 @@ def test_api_end_to_end(calc, held, name2id):
     assert sc.efficiency_pp is not None and -1.0 < sc.efficiency_pp <= 1e-9
 
 
+def test_a_pasted_pool_is_not_compared_with_the_best_build(model, held):
+    """It used to say "the best build from your pool (+68.5pp ...) plays nothing instead of ...": the list was not a deck."""
+    h = held[0]
+    res = score.score_deck("TST", text_of(h["pool"], dict(list(h["pool"].items())[:3])), "bo3")
+    n = sum(h["pool"].values())
+    assert n > 40 and res.efficiency_pp is None and res.best_alternative is not None
+    assert any(f"This list has {n} cards" in w and "Use Build" in w for w in res.warnings)
+    assert not any(w.startswith("Tip:") for w in res.warnings)
+
+
 def test_cli_score(calc, held, tmp_path, capsys):
     h = held[5]
     pool = tmp_path / "pool.txt"

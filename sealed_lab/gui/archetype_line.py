@@ -75,7 +75,7 @@ class ArchetypeLine(QWidget):
         s = r.get("spectrum") or {}
         if s.get("end") in ("a", "b") and s.get("range"):
             tip.append(f"{s['label']} end: {s['range']}.")
-        tip.append("Observed in 17lands data, adjusted for pilot skill. The builder does not use archetypes and did not choose a style.")
+        tip.append("Observed in 17Lands data, adjusted for pilot skill. The builder does not use archetypes and did not choose a style.")
         self.label.setToolTip(" ".join(t for t in tip if t))
 
     def _open(self) -> None:

@@ -448,6 +448,7 @@ def pool_luck(
         try:
             cols_present = set(pl.read_parquet_schema(cd / fn).keys())
         except Exception:  # noqa: BLE001
+            log.warning("pool_luck: failed, carrying on without it", exc_info=True)
             return _unavailable(sc, fmt, f"No corpus pool data is available for {sc}.", stamp=stamp)
         if not need.issubset(cols_present):
             return _unavailable(sc, fmt, f"No corpus pool data is available for {sc}.", stamp=stamp)

@@ -1,6 +1,6 @@
-# How sealed_lab Works
+# How Limited Lab works
 
-When you paste a Sealed pool into `sealed_lab` and click **Build best decks**, the app shows up to five decks with estimated win rates, scores from 0 to 100, and per-card values. Sections 1 to 7 cover Sealed; section 8 covers Draft. This page explains in plain language where those numbers come from, how the builder picks cards and lands, what the app refuses to claim, and how every model change is tested before it ships.
+When you paste a Sealed pool into Limited Lab and click **Build best decks**, the app shows up to five decks with estimated win rates, scores from 0 to 100, and per-card values. Sections 1 to 7 cover Sealed; section 8 covers Draft. This page explains in plain language where those numbers come from, how the builder picks cards and lands, what the app refuses to claim, and how every model change is tested before it ships.
 
 No statistics background is needed. Any technical term is explained in one line.
 
@@ -8,7 +8,7 @@ No statistics background is needed. Any technical term is explained in one line.
 
 ## 1. Where the data comes from
 
-Everything `sealed_lab` learns about a set starts from the public datasets published by [17Lands](https://www.17lands.com/public_datasets), recorded by MTG Arena players using the 17Lands tracker. Card costs, types, and mana symbols come from [Scryfall](https://scryfall.com).
+Everything Limited Lab learns about a set starts from the public datasets published by [17Lands](https://www.17lands.com/public_datasets), recorded by MTG Arena players using the 17Lands tracker. Card costs, types, and mana symbols come from [Scryfall](https://scryfall.com).
 
 17Lands publishes three kinds of files per set:
 
@@ -31,9 +31,9 @@ Three terms have fixed meanings in the app:
 
 ## 2. How games become card values
 
-Most stats sites headline raw win rates, such as game-in-hand win rate. `sealed_lab` does **not** use raw win rates to value cards. Raw win rates mix three things together: how good the card is, how strong the *rest* of the deck is, and how skilled the players running it are. A filler common in the best color pair often posts a higher raw win rate than a bomb stuck in a weak color pair.
+Most stats sites headline raw win rates, such as game-in-hand win rate. Limited Lab does **not** use raw win rates to value cards. Raw win rates mix three things together: how good the card is, how strong the *rest* of the deck is, and how skilled the players running it are. A filler common in the best color pair often posts a higher raw win rate than a bomb stuck in a weak color pair.
 
-Instead, `sealed_lab` estimates how much adding one copy of a card changes a deck's chance of winning a game, **holding the rest of the deck and the pilot fixed**.
+Instead, Limited Lab estimates how much adding one copy of a card changes a deck's chance of winning a game, **holding the rest of the deck and the pilot fixed**.
 
 ### Why a card's value depends on the deck it is in
 
@@ -46,11 +46,15 @@ Cards do not win games alone; the shape of your 40 cards matters too. Alongside 
 
 Because these deck-shape terms are fitted alongside the cards, a cheap two-drop creature helps both through its own value and by smoothing your curve, while a fourth six-drop pays a curve penalty even if it looks strong alone.
 
+**Deck themes (drafted decks only).** Some cards count on others: "Artifact creatures you control get +1/+1" is worth little beside three artifact creatures and a lot beside twelve. Trying every pair of cards never found anything reliable, because there are tens of thousands of pairs. So the app reads the card texts instead: which card names a kind of card (a creature type, artifacts, noncreature spells, cards that gain life...), and which cards of the set are of that kind. That leaves 30 to 65 links per set, each with one number: how much the card's worth changes for every 5 more cards of its kind. The numbers share a common average, and a card with few games stays close to it. The deck's usual count is the zero point, so a theme card's own value keeps its meaning: its worth in the usual deck that plays it.
+
+The rule of the test was written before any win rate was read. Draft passed on every line. Sealed did not (its later half was not above zero on its own), so Sealed decks are valued without it. In a set's calculation the term must also pass that set's own hold-out, like every other part of the model; the text under the **Theme cards** list says whether it does.
+
 ### Pilot skill and learning in stages
 
 Strong players win more with almost any deck. To avoid confusing "good players play this card" with "this card wins games," the model adjusts every game for the pilot's overall 17Lands win-rate tier, play or draw, both players' mulligans, opponent colors, and when in the format the game was played.
 
-Sealed also has far fewer 17Lands games than Draft, and Bo3 Sealed has fewer still. Learning Bo3 from scratch would leave most rares noisy. So `sealed_lab` learns in three stages, each starting from the one before it:
+Sealed also has far fewer 17Lands games than Draft, and Bo3 Sealed has fewer still. Learning Bo3 from scratch would leave most rares noisy. So Limited Lab learns in three stages, each starting from the one before it:
 
 1. **Draft** goes first, using the largest game volume to set baseline card values. (For sets with fewer than 40,000 Draft games, early draft picks 1–5 give the Draft stage a starting hint.)
 2. **Best-of-1 Sealed** starts from the Draft values (scaled to how well Draft translates to Sealed in that set) and adjusts wherever Sealed games show a real difference.
@@ -64,7 +68,7 @@ Cards with fewer than 2,000 card-games of exposure in the target format lean hea
 
 Even tens of thousands of games leave estimation noise: a slightly different sample of runs would nudge every card value and flip close choices.
 
-To measure that uncertainty, `sealed_lab` refits the Sealed stages **16 extra times** on resampled versions of the set's Sealed runs (whole runs drawn with replacement, while the Draft starting point is varied within its own uncertainty). These are called **bootstrap refits**, or **draws** in the app. Each draw is one plausible version of the model given the data.
+To measure that uncertainty, Limited Lab refits the Sealed stages **16 extra times** on resampled versions of the set's Sealed runs (whole runs drawn with replacement, while the Draft starting point is varied within its own uncertainty). These are called **bootstrap refits**, or **draws** in the app. Each draw is one plausible version of the model given the data.
 
 Those 16 draws power three parts of the app:
 
@@ -95,7 +99,9 @@ For each promising color configuration and land count, a fast optimizer generate
 
 ### Castability and the mana simulation
 
-Every candidate deck is tested by a Monte Carlo **mana simulator** that deals thousands of random opening hands and draws through the early turns using a keep/mulligan rule calibrated to real 17Lands play. Bo1 models Arena's opening-hand smoother, which favors hands near the deck's average land count; Bo3 uses plain shuffles.
+Every candidate deck is tested by a Monte Carlo **mana simulator** that deals thousands of random opening hands, mulligans the ones with fewer than two or more than five lands, and plays through the first seven turns.
+
+Arena's Best-of-1 queues do not shuffle plainly: they favor opening hands near the deck's average land count. The simulator in use does not copy that, so in Bo1 its screw, flood and mulligan levels read a little high. Compare decks with each other rather than reading the levels as forecasts. A second version of the simulator does copy it, along with players' real keep decisions, both measured from 17Lands replays. Every full calculation tests that version, and it is used only if it predicts held-out games better. So far it has not in any set. (**Sample hand…** does deal with Arena's smoother.)
 
 The simulator measures five deck-wide metrics (mana screw, flood, color screw, mana spent on turns 1–7, and mulligan rate) plus **per-card castability**: how often you can cast each spell on time in *this* deck. When castability is active, each spell's value scales down by its on-time castability, and the uncastable share adds a **dead cards** penalty.
 
@@ -113,6 +119,11 @@ The app shows up to **5 families** the data cannot cleanly separate — #1, plus
 
 Several panels show **observed player behavior**, not estimates of what wins games.
 
+- **Theme cards (Format Discovery):** the same measure as the deck themes above, from all Draft and Sealed games of the set, for reading. The bold ones are more than luck for that card alone; the others lean on the common average.
+- **Ask (Format Discovery):** the question is read by a fixed grammar on your computer (`ask.py`) and counted from the set's games (`ask_data.py`).
+  Win rates are plain shares of games won. The 95% range counts the games of one event as belonging together, so it is wider than games alone would give. Shares and
+  averages of decks count each event once, with the deck it played most. *At equal player skill* takes from every game what players of the same 17Lands win rate and
+  number of games win on average, on the play or on the draw. In a list of best cards, a card with few games is placed nearer to the average.
 - **Cards by color pair, Sealed vs Draft and Pair specialists (Format Discovery):** These pages show how a card's games went, with player skill, play or draw and mulligans taken out. Cards with few games are pulled toward zero. The **Certainty** column allows for hundreds of cards being compared at once, and only 95% or more is marked **clear**. No model or builder uses them: a card has one value per format, not one per color pair, because values per color pair have not improved held-out predictions in any set calculated so far.
 - **Format Discovery's meta map, archetype profiles, card relations and weekly trends:** described in [format_discovery/METHODS.md](format_discovery/METHODS.md). They describe 17Lands games and are not used by the model, the builder or the pick advice. Matchups between archetypes are not shown: 17Lands records only the colors an opponent showed, which depends on how long the game lasted.
 - **Pool luck (Report tab, Sealed, information only):** Measures how much opening a stronger Sealed pool affects win rate, without touching card values, the Deck Builder, the Pool tab, or Live pick. Events are split into five folds; card points for each fold are fitted strictly on the other four folds (never on a pool's own games, and separate from the app's full-data card values). Each pool's strength is the sum of its best 23 nonland cards in its best three colors (lands excluded, colorless spells counted, multiple copies counted up to 23). Pools with at least 70 cards are split into five equal fifths from weakest to strongest, and the best-minus-worst fifth difference is adjusted for player skill with a 95% range clustered by event. Shown only when the format has at least 2,000 Sealed events (excluding Arena Direct / Qualifier and themed Sealed); when the 95% range crosses zero, the section states there is no clear difference. When at least 1,000 events come from players with 100 or more games, one comparison line reports the best-minus-worst fifth gap across those players, noting that a player's skill level includes those same games so the skill figure is probably a little too big.
@@ -140,6 +151,7 @@ Recent tests and what they mean for players:
 | **Rank bias from matchmaking** (diagnostic) | **Real, but small** (~0.13 pp typical shift) | High-rank drafters face tougher opponents at the same win-rate tier, slightly understating their favorite cards, but too slightly to move most picks. |
 | **Platinum+ Draft stage** | **Worse** (worse in Bo1, neither in Bo3) | Dropping lower-rank Draft games loses roughly half the data and hurts accuracy more than filtering helps. |
 | **Rank-corrected Draft stage** | **Inconclusive, then failed on new sets** | Adjusting Draft for Arena rank looked promising on five sets, failed to repeat on five fresh sets, and was not shipped. |
+| **Deck themes** (cards whose text counts on a kind of card) | **Draft: pass on every line. Sealed: not confirmed** | +0.7 points of win rate per 5 more cards of the kind on average, in 1.8 million games of five sets. Used for drafted decks where the set's own hold-out agrees; shown as information (**Theme cards**) for all. |
 
 Other tested ideas left out include per-archetype creature windows (failed on held-out decks), pre-game Bo3 opponent-color adjustments (no reliable pre-game gain), and pilot-skill shrinkage (worse in every set).
 
@@ -147,7 +159,7 @@ Other tested ideas left out include per-archetype creature windows (failed on he
 
 ## 7. New sets: the provisional pick-file model
 
-When a new set releases, 17Lands often publishes Premier Draft **pick files** days before Sealed **game files**. Since 0.1.10, `sealed_lab` can build a **provisional model** from Premier Draft pick files whenever a set has no game files yet. It rebuilds each run's main deck and win–loss record from the pick file, fits a Draft-stage model, scales those card values to Sealed using the average transfer from recent sets, and borrows deck-shape and baseline terms from recent sets.
+When a new set releases, 17Lands often publishes Premier Draft **pick files** days before Sealed **game files**. Since 0.1.10, Limited Lab can build a **provisional model** from Premier Draft pick files whenever a set has no game files yet. It rebuilds each run's main deck and win–loss record from the pick file, fits a Draft-stage model, scales those card values to Sealed using the average transfer from recent sets, and borrows deck-shape and baseline terms from recent sets.
 
 Tested on the first 12 days of five sets, this clearly beats having no card values in Bo1 Sealed (card-value correlation 0.87–0.95 with the full model). Bo3 uses the same card values; there the test leaned the same way but did not confirm, so treat provisional Bo3 numbers with extra caution. Two more limits:
 
@@ -169,18 +181,18 @@ Sections 1 to 7 describe Sealed. Draft reuses the same ideas (card values that h
 | **Pool** | The six packs you opened | The cards you picked (basic lands excluded, as in Sealed) |
 | **Bo1 model** | Arena Sealed games | Premier Draft games (`dbo1`) |
 | **Bo3 model** | Traditional Sealed games | Traditional Draft games (`dbo3`) |
-| **Opening-hand simulation** | Bo1 smoother, Bo3 plain shuffle | The same: `dbo1` uses Arena's Bo1 smoother, `dbo3` a plain shuffle |
+| **Sample hands** | Bo1 with Arena's smoother, Bo3 a plain shuffle | The same: `dbo1` as Bo1, `dbo3` as Bo3 |
+| **Deck themes** (section 2) | Not used | Used where the set's own hold-out agrees |
 
 - A draft number is never comparable with a Sealed number. They come from different models and different players.
 - Draft models leave out some optional parts used for Sealed (matchup and archetype-conditional terms, for example), and sideboard and play/draw advice is not offered for Draft.
 
 ### How you turn the draft models on
 
-Draft models are **optional and off by default**. In the **Sets** tab, tick **Also build draft models** for a set, then click **Update** in its row (or **More > Calculate again**).
+The ready-made sets come with their draft models, and an update keeps them. For a set you add yourself they are **optional and off by default**: in the **Sets** tab, tick **Also build draft models** for a set, then click **Update** in its row (or **More > Calculate again**).
 
 - **Off:** Draft mode in the Deck builder still works. It says so, and scores your draft pool with the Sealed model of the same Bo1 or Bo3 queue.
 - **On:** an update also fits the two draft models, and the Deck builder then offers **Draft (Bo1)** and **Draft (Bo3)**. Calculation takes about 18% longer (22 minutes against 26 minutes in total over five sets). Sealed results do not change: the test checked that every Sealed result was identical with the switch on and off in all five sets.
-- **Ready-made sets** keep it off.
 - **A set with pick data only** (section 7) cannot use it: the box is greyed out, because draft models need game data.
 
 ### How the draft models are fitted
@@ -214,7 +226,7 @@ In plain terms:
 - **It repeats an earlier test.** A first test on different pools gave +0.14 overall (Traditional +0.26, Premier +0.02) but was blocked by the deviation-cost check, which had too few events to be precise. The second test used about six times more events, and both formats cleared the bar.
 - **Traditional Draft passed the deviation-cost check narrowly.** The measured slopes were −0.91 (Premier) and −0.77 (Traditional) against the model's expected −1. The bar was an interval upper end of −0.5 or lower; Traditional's was −0.53.
 
-The verdict was **pass**, so the code shipped with the switch **off**. It is an option, not a claim that Draft is much better than using the Sealed model.
+The verdict was **pass**, so the draft models shipped as an option. Since version 1.1.0 the ready-made sets include them, because only the draft models can use deck themes (section 2). That is still not a claim that they are much better than the Sealed model.
 
 ### New sets: the provisional pick-only model
 
@@ -238,13 +250,13 @@ The **Draft Assistant** tab has two parts: **Live pick** and **Colors so far** b
 
 **The default order** gives each card one score: its value plus its mana and curve help, minus a color penalty. The penalty grows evenly over your first 14 picks, up to 4 points for an off-color card and 2 for a partial one. So early picks follow value, and later an off-color card comes first only when it is much better. Plain value with color fit as a tiebreak is still offered; it reads your colors from mana symbols and treats every card as on-color until you have three colored picks. (The older "color fit first, then value" order, the default before 0.2.13, left the box in 1.0: the default already puts on-color cards first unless an off-color card is much better.)
 
-**How the color penalty was chosen.** The rule was written before any result (`docs/soft_color/RULE.md`). Fourteen versions were compared on 200 simulated drafts, and only the best one went on to 1,000 fresh drafts of the five newest sets. Each order made its own picks from the packs real drafters saw; the decks were built from the picks and scored by a model fitted on the other half of the data. The new order's decks were 0.18 points better on average than those of the old default [+0.12, +0.24], and better in four of the five sets (slightly worse in FRA, within chance). Limits: the other drafters do not react to the simulated picks, and the model scored the decks, not real games.
+**How the color penalty was chosen.** The rule was written before any result. Fourteen versions were compared on 200 simulated drafts, and only the best one went on to 1,000 fresh drafts of the five newest sets. Each order made its own picks from the packs real drafters saw; the decks were built from the picks and scored by a model fitted on the other half of the data. The new order's decks were 0.18 points better on average than those of the old default [+0.12, +0.24], and better in four of the five sets (slightly worse in FRA, within chance). Limits: the other drafters do not react to the simulated picks, and the model scored the decks, not real games.
 
-**How the mana and curve help was tested.** Again the rule came first (`docs/deck_help/RULE.md`). Four versions were compared on 200 simulated drafts, and the best one went on to 1,000 fresh drafts. Its decks were 0.63 points better on average than without the help [+0.56, +0.69], and better in all five sets. The model that scored the decks has the same structure as the one that made the help, so real games were checked too: in 1.1 million Premier Draft games, decks whose cards had more help won more than their card values alone explain, in all five sets. That check is about whole decks, not about following this order pick by pick.
+**How the mana and curve help was tested.** Again the rule came first. Four versions were compared on 200 simulated drafts, and the best one went on to 1,000 fresh drafts. Its decks were 0.63 points better on average than without the help [+0.56, +0.69], and better in all five sets. The model that scored the decks has the same structure as the one that made the help, so real games were checked too: in 1.1 million Premier Draft games, decks whose cards had more help won more than their card values alone explain, in all five sets. That check is about whole decks, not about following this order pick by pick.
 
 **The win rates under the cards are for reading, not for the score.** Live pick also shows each card's plain win rate when drawn, over all decks and by deck colors. Every copy in the opening hand or drawn later counts once, as in 17Lands' "games in hand" win rate. The numbers come from 17Lands' public files (Premier Draft for Best of 1, Traditional Draft for Best of 3). The website counts more games, so its numbers differ a little. A plain win rate mixes the card with the decks and players that use it. The card value tries to separate them, and that is why the default order uses the value. You can also sort by win rate. That order ignores your colors, pulls cards with few games toward the average, and has not been tested.
 
-**Will it come back? (picks 1 to 6, information only).** In a 14-card, 8-seat draft, a pack you see at picks 1 to 6 comes back 8 picks later (at picks 9 to 14). For each pick `k` from 1 to 6, the app counts from 17Lands Premier Draft pick files what share of packs holding a card at pick `k` still held it at pick `k + 8`, capped at 100%, and leaves it blank when the card was seen fewer than 200 times at that pick. Checked out of sample on the five sets (counted on the first 60% of drafts, checked on the last 40%), the numbers were off by about 1 percentage point on average. Because the chance depends strongly on which pick you are on, Pick list's **Wheel %** (pick 9 / pick 1) is never reused for later picks. Nothing is shown at picks 7 and later, for packs that did not start with 14 cards, in Quick Draft (bots) or Pick-Two Draft, for pasted packs, or when a set has no pick data. It never changes the card order.
+**Will it come back? (picks 1 to 6, information only).** In a 14-card, 8-seat draft, a pack you see at picks 1 to 6 comes back 8 picks later (at picks 9 to 14). For each pick `k` from 1 to 6, the app counts from 17Lands Premier Draft pick files what share of packs holding a card at pick `k` still held it at pick `k + 8`, capped at 100%, and leaves it blank when the card was seen fewer than 200 times at that pick. Checked out of sample on the five sets (counted on the first 60% of drafts, checked on the last 40%), the numbers were off by about 1 percentage point on average. Because the chance depends strongly on which pick you are on, the Report's **Wheel %** (pick 9 / pick 1) is never reused for later picks. Nothing is shown at picks 7 and later, for packs that did not start with 14 cards, in Quick Draft (bots) or Pick-Two Draft, for pasted packs, or when a set has no pick data. It never changes the card order.
 
 **Open colors in packs 2 and 3 (two-color nonland cards only, information only).** When cards of two colors came back more (or less) often than usual in earlier packs of the same draft, two-color spells of that pair come back more (or less) often later. For each pick `k` = 1 to 6 of earlier packs that was also seen 8 picks later, every single-copy card you did not take whose baseline come-back rate is known contributes `returned (1 or 0) - usual rate` to its two-color `gold[pair]` or one-color `mono[color]` sum (lands, colorless, and 3+ color cards are excluded). In pack 2 or 3, provided at least 4 of the 6 return pairs of the pack just before were seen, a two-color nonland card's odds shift by `lane = a * gold[pair] + b * (mono[c1] + mono[c2])` on the log-odds scale (fixed weights `a, b = 0.45, 0.14` in pack 2 and `0.40, 0.10` in pack 3, fitted on four sets and checked out of sample on the fifth for every set, beating the plain average in all five sets). When `lane >= 0.4` the card notes the pair as **open**; when `lane <= -0.4` as **taken**; hover text states the usual rate and notes that fewer or more drafters near you probably play those colors. Pack 1, lands, colorless, one-color, and three-color cards keep the plain average, and card order never changes.
 
@@ -263,13 +275,13 @@ Agreement with players is not proof of a better pick. It only shows the change d
 
 ### Draft statistics: observed, not effects
 
-The Report's Draft sections (and the old Pick list, removed from the Draft Assistant in 1.0) come from 17Lands pick files. They are **descriptive**: they count what drafters did. They do not claim any of it causes wins, and they never change a model or the builder.
+The Report's Draft sections come from 17Lands pick files. They are **descriptive**: they count what drafters did. They do not claim any of it causes wins, and they never change a model or the builder.
 
 | Column | What it counts |
 | --- | --- |
 | **ATA** | Average pick position of the card (average taken at) |
-| **Taken when seen** | How often the card is taken when it is in the pack, in picks 1–5, 6–9 and 10–14 |
-| **Wheel %** | How often a card seen at a pack's first pick is still there when that pack comes back at pick 9 (first pick only) |
+| **Taken when seen** (hover a card) | How often the card is taken when it is in the pack |
+| **Wheel %** (sets with pick data only) | How often a card seen at a pack's first pick is still there when that pack comes back at pick 9 (first pick only) |
 | **Drafted later / earlier than value** | The card's model value compared with the value its pick position would predict, within its rarity |
 
 A card is flagged as drafted later or earlier than its value only when the gap is at least 1 point and has the same sign in two random halves of the data.

@@ -19,26 +19,13 @@ from typing import Any
 from html import escape
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDrag, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QPainterPath, QPalette, QPen,
-                           QPixmap, QShortcut)
+from PySide6.QtGui import (
+    QAction, QActionGroup, QColor, QDrag, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QPainterPath, QPalette,
+    QPen, QPixmap, QShortcut,
+)
 from PySide6.QtWidgets import (
-    QApplication,
-    QCheckBox,
-    QComboBox,
-    QFormLayout,
-    QFrame,
-    QGridLayout,
-    QGroupBox,
-    QHBoxLayout,
-    QLabel,
-    QMenu,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QSlider,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
+    QScrollArea, QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget,
 )
 
 from sealed_lab.types import DeckEval, SetBusy
@@ -1024,8 +1011,9 @@ class ReadOnlyPile(PileView):
 
 
 class PileControls(QToolButton):
-    """The Sort button of one pile (deck or sideboard): a click sorts the pile; its menu chooses how (Group by, Then by, Split
-    creatures), remembered per pile, and choosing sorts at once.  Cards moved by hand stay put until the pile is sorted."""
+    """The Sort button of one pile (deck or sideboard): a click sorts the pile; its menu chooses how (Group by, Then by), and the
+    `split_box` check box beside it puts the creatures in their own row; all remembered per pile, and each choice sorts at once.
+    Cards moved by hand stay put until the pile is sorted."""
 
     changed = Signal()          # a choice changed (the pile is sorted with it)
     sortRequested = Signal()
@@ -1060,13 +1048,15 @@ class PileControls(QToolButton):
             (store.get(want) or store[default]).setChecked(True)
             for act in store.values():
                 act.triggered.connect(self._on_change)
-        m.addSeparator()
-        self.split_action = QAction("Split creatures", m)
+        self.split_action = QAction("Split creatures", self)        # (not in the menu: shown as the check box beside the button)
         self.split_action.setCheckable(True)
-        self.split_action.setToolTip("Creatures in one row, everything else in a second row")
         self.split_action.setChecked(str(s.value(f"builder/{zone}_split", s.value("builder/split", "true"))).lower() in ("true", "1"))
         self.split_action.triggered.connect(self._on_change)
-        m.addAction(self.split_action)
+        self.split_box = QCheckBox("Split creatures")
+        self.split_box.setToolTip("Ticked: creatures in one row, everything else in a second row.  Unticked: one group.  "
+                                  "(Grouping by Type already keeps them apart.)")
+        self.split_box.setChecked(self.split_action.isChecked())
+        self.split_box.clicked.connect(lambda on: (self.split_action.setChecked(bool(on)), self._on_change()))
         self.setMenu(m)
         self.clicked.connect(self.sortRequested)
         self._label()
@@ -1091,6 +1081,8 @@ class PileControls(QToolButton):
             self.split_action.trigger()
 
     def _label(self) -> None:
+        self.split_box.setChecked(self.split_action.isChecked())
+        self.split_box.setEnabled(self.group() != "type")
         name = dict((k, lab) for lab, k in GROUP_MODES)[self.group()]
         self.setText(f"Sort: {name}")
         then = dict((k, lab) for lab, k in SORT_MODES)[self.order()]
@@ -1206,12 +1198,23 @@ class _TileArt(QWidget):
             drag.exec(Qt.DropAction.CopyAction)
 
 
+class _StatusLabel(QLabel):
+    """A label that takes no room while it has nothing to say."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__("", parent)
+        self.setVisible(False)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt's name
+        super().setText(text)
+        self.setVisible(bool(text))
+
+
 class BasicLandStrip(QFrame):
-    """Five basic lands (unlimited supply) beside the sideboard: double-click or drag one into the deck, − / + buttons,
-    the number in the deck.  Basics dragged from the deck onto the strip leave the deck."""
+    """Five basic lands (unlimited supply) beside the sideboard: double-click or drag one into the deck.  Basics dragged from the deck
+    onto the strip leave the deck.  The numbers and their − / + are beside the deck's title (`BasicSteppers`)."""
 
     addRequested = Signal(str)          # color letter
-    removeRequested = Signal(str)
     dropRemove = Signal(int)            # card_id of a deck basic dropped on the strip
 
     def __init__(self, store: ImageStore, parent: QWidget | None = None):
@@ -1219,8 +1222,6 @@ class BasicLandStrip(QFrame):
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setAcceptDrops(True)
         self.arts: dict[str, _TileArt] = {}
-        self.counts: dict[str, QLabel] = {}
-        self.minus: dict[str, QToolButton] = {}
         self.accepts_basic = lambda cid: False
         lay = QHBoxLayout(self)
         lay.setContentsMargins(6, 3, 6, 3)
@@ -1230,42 +1231,19 @@ class BasicLandStrip(QFrame):
         cap.setFont(sized_font(self.font(), -1))
         lay.addWidget(cap)
         for col in "WUBRG":
-            tile = QVBoxLayout()
-            tile.setSpacing(1)
             art = _TileArt(store, col)
             art.activated.connect(lambda c=col: self.addRequested.emit(c))
-            row = QHBoxLayout()
-            row.setSpacing(1)
-            mn, pl = QToolButton(), QToolButton()
-            mn.setText("−")
-            pl.setText("+")
-            for b in (mn, pl):
-                b.setFixedSize(*stepper_size(b))
-            n = QLabel("0")
-            n.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            n.setFont(sized_font(self.font(), 0, bold=True))
-            n.setMinimumWidth(QFontMetrics(n.font()).horizontalAdvance("00") + 2)
-            mn.clicked.connect(lambda _=False, c=col: self.removeRequested.emit(c))
-            pl.clicked.connect(lambda _=False, c=col: self.addRequested.emit(c))
-            row.addWidget(mn)
-            row.addWidget(n, 1)
-            row.addWidget(pl)
-            tile.addWidget(art)
-            tile.addLayout(row)
-            lay.addLayout(tile)
-            self.arts[col], self.counts[col], self.minus[col] = art, n, mn
-            for w in (art, mn, pl, n):
-                w.setToolTip(H.BASIC_STRIP_TIP)
+            art.setToolTip(H.BASIC_STRIP_TIP)
+            lay.addWidget(art)
+            self.arts[col] = art
         lay.addStretch(1)
         self.setToolTip(H.BASIC_STRIP_TIP)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
-    def set_state(self, set_code: str, ids: dict[str, int], counts: dict[str, int]) -> None:
+    def set_state(self, set_code: str, ids: dict[str, int]) -> None:
         for col, art in self.arts.items():
             art.set_code, art.cid = set_code, ids.get(col, -1)
             art.setEnabled(col in ids)
-            self.counts[col].setText(str(counts.get(col, 0)))
-            self.minus[col].setEnabled(counts.get(col, 0) > 0)
             art.update()
 
     def _deck_basic(self, event) -> int | None:
@@ -1675,6 +1653,7 @@ class DeckBuilder(QWidget):
             ll.setSpacing(10)
             ll.addWidget(title)
             ll.addWidget(ctrl, 0, Qt.AlignmentFlag.AlignVCenter)
+            ll.addWidget(ctrl.split_box, 0, Qt.AlignmentFlag.AlignVCenter)
             ll.addStretch(1)
             head_host = QWidget()                               # ... and its basics beside them where they fit, under them where they do not
             head = HeaderLayout(head_host)                     # (the title is never elided to make room for them)
@@ -1685,7 +1664,7 @@ class DeckBuilder(QWidget):
             sc.setWidgetResizable(True)
             sc.setWidget(pile)
             sc.setFrameShape(QFrame.Shape.StyledPanel)
-            sc.setMinimumHeight(3 * QFontMetrics(self.font()).lineSpacing())   # 3 lines: room for the Sort button in a short window
+            sc.setMinimumHeight(2 * QFontMetrics(self.font()).lineSpacing())   # 2 lines: room for the Sort row in a short window
             bl.addWidget(sc, 1)
             self.vsplit.addWidget(box)
         self.vsplit.setStretchFactor(0, 3)
@@ -1708,7 +1687,7 @@ class DeckBuilder(QWidget):
             p.dropped.connect(lambda cid, src: self.move(cid, src))
         for w in (self.steppers, self.basic_strip):
             w.addRequested.connect(lambda c: self.add_basic(c, +1))
-            w.removeRequested.connect(lambda c: self.add_basic(c, -1))
+        self.steppers.removeRequested.connect(lambda c: self.add_basic(c, -1))
         self.basic_strip.dropRemove.connect(lambda cid: self.move(cid, "deck"))
         self.badge_combo.currentIndexChanged.connect(self._opts_changed)
         self.values_cb.toggled.connect(self._opts_changed)
@@ -1779,11 +1758,12 @@ class DeckBuilder(QWidget):
         self.m_wins = MetricCard("Expected run wins")
         self.m_pmax = MetricCard("P(max wins)")
         self.m_delta = MetricCard("vs generated build")
-        for i, m in enumerate((self.m_game, self.m_match, self.m_score, self.m_wins, self.m_pmax, self.m_delta)):
+        for m in (self.m_game, self.m_match, self.m_score, self.m_wins, self.m_pmax, self.m_delta):
             m.value.setFont(sized_font(self.font(), 3, bold=True))
-            grid.addWidget(m, i // 2, i % 2)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
+        self._tiles = grid
+        self._lay_tiles(False)
         self.m_game.set_tip(H.game_wr_tip(self.fmt))
         self.m_match.set_tip(H.match_wr_tip(self.fmt))
         self.m_score.set_tip(H.score_tip(self.fmt))
@@ -1794,7 +1774,14 @@ class DeckBuilder(QWidget):
         self.rule_label = muted(QLabel(run_rule_text(self.fmt)))
         self.rule_label.setWordWrap(True)
         self.rule_label.setToolTip(H.exp_wins_tip(self.fmt))
-        lay.addWidget(self.rule_label)
+        self.status = muted(_StatusLabel())                      # "Evaluating…", beside the run's rule: no empty line kept for it
+        self.status.setWordWrap(True)
+        self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        rrow = QHBoxLayout()
+        rrow.setSpacing(8)
+        rrow.addWidget(self.rule_label, 1)
+        rrow.addWidget(self.status, 1)
+        lay.addLayout(rrow)
         self.eff_label = QLabel("")
         self.eff_label.setWordWrap(True)
         self.eff_label.setTextFormat(Qt.TextFormat.RichText)
@@ -1803,9 +1790,6 @@ class DeckBuilder(QWidget):
         self.support_box = WarningBox("Estimate less reliable: this deck is outside what real decks look like")
         self.support_box.setToolTip(H.support_tip())
         lay.addWidget(self.support_box)
-        self.status = muted(QLabel(""))
-        self.status.setWordWrap(True)
-        lay.addWidget(self.status)
         self.warnings = WarningBox("Warnings")
         lay.addWidget(self.warnings)
 
@@ -2563,6 +2547,7 @@ class DeckBuilder(QWidget):
     def _refresh_explain(self) -> None:
         e = self.expl
         self.waterfall.set_explanation(e)
+        self.waterfall.setVisible(e is not None)
         if e is None:
             self.why_caption.setText("")
             self.sections["why"].set_title("Why this deck")
@@ -2982,7 +2967,7 @@ class DeckBuilder(QWidget):
             lp.setText(str(pips[col]))
             ls.setText(str(srcs[col]))
             lb.setText(str(nbasic[col]))
-        self.basic_strip.set_state(self.set_code, self._basic_ids, nbasic)
+        self.basic_strip.set_state(self.set_code, self._basic_ids)
         self.steppers.set_counts(nbasic, set(self._basic_ids))
         self._update_buttons()
 
@@ -2996,6 +2981,20 @@ class DeckBuilder(QWidget):
         if any(self._opts(z)["sort"] == "value" for z in ("deck", "side")):
             self._refresh()
 
+    def _lay_tiles(self, match: bool) -> None:
+        """The headline tiles two by two; the match win rate only where matches are played (Bo3), so Bo1 shows no empty tile."""
+        if match != self.m_match.isHidden() and self._tiles.count():
+            return
+        tiles = [self.m_game, self.m_score, self.m_wins, self.m_pmax, self.m_delta]
+        if match:
+            tiles.insert(1, self.m_match)
+        for m in (self.m_match, *tiles):
+            self._tiles.removeWidget(m)
+        self.m_match.setVisible(match)
+        for i, m in enumerate(tiles):
+            last = i == len(tiles) - 1 and i % 2 == 0          # alone in its row: the whole width
+            self._tiles.addWidget(m, i // 2, i % 2, 1, 2 if last else 1)
+
     def _show_eval(self, d: DeckEval) -> None:
         ref = self.expl.start_wr if self.expl is not None else None
         sup = list(getattr(d, "support", None) or [])
@@ -3006,6 +3005,7 @@ class DeckBuilder(QWidget):
             sub += "\n⚠ less reliable"
         self.m_game.set(pct(d.game_wr), sub, tip=H.game_wr_tip(self.fmt, ref, d.game_wr, bool(sup), level=self.level_note),
                         sub_role="warn" if sup else None)
+        self._lay_tiles(d.match_wr is not None)
         if d.match_wr is None:
             self.m_match.set("—", "Bo1: no match", tip=H.match_wr_tip(self.fmt))
         else:

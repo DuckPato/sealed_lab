@@ -13,6 +13,8 @@ swapped spell is a mana source, and running chunks across processes via `model/g
 
 Stored per set as `sets/<SET>/model/deck_help.parquet` (`card_id`, and `help_<fmt>`, `n_<fmt>` for
 every format of the model) plus a portable stamp sidecar `sets/<SET>/model/deck_help.json`.
+
+The deck-theme term of the draft formats (`model/decktheme.py`) is left out on purpose: Live pick's order is the one that was tested without it.
 """
 from __future__ import annotations
 
@@ -824,15 +826,6 @@ def _corpus_stamp(set_code: str) -> str | None:
         return None
 
 
-def _full_stamp(set_code: str) -> tuple | None:
-    """Full stamp `(constants, model_stamp, corpus_stamp)` when model + corpus exist, else None."""
-    ms = _model_stamp(set_code)
-    cs = _corpus_stamp(set_code)
-    if ms is None or cs is None:
-        return None
-    return (tuple(_constants_stamp()), ms[0], cs)
-
-
 def _stamp_matches_disk(mdir: Path, set_code: str) -> bool:
     """True when `deck_help.parquet` on disk matches the current model (and corpus when present)."""
     pq = mdir / HELP_FILE
@@ -909,6 +902,7 @@ def read_cached_df(set_code: str) -> pl.DataFrame | None:
             if "card_id" not in df.columns:
                 return None
         except Exception:  # noqa: BLE001
+            log.warning("read_cached_df: failed, carrying on without it", exc_info=True)
             return None
         _MEM_CACHE[sc] = (key, df)
         return df
@@ -967,6 +961,7 @@ def _can_run_corpus(set_code: str) -> bool:
         ds = set(pl.read_parquet_schema(dp))
         return {"deck_key", "main_colors"} <= gs and {"deck_key", "card_id", "n"} <= ds
     except Exception:  # noqa: BLE001
+        log.warning("_can_run_corpus: failed, carrying on without it", exc_info=True)
         return False
 
 

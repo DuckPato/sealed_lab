@@ -53,6 +53,19 @@ def write_text_atomic(path: Path, text: str) -> None:
         raise
 
 
+def read_text_patient(path: Path, waits: tuple[float, ...] = (0.05, 0.1, 0.2, 0.4)) -> str:
+    """The text of `path`.  Windows refuses a file for a moment while another program (a virus scanner, a backup tool) has it open:
+    wait and try again before giving up with the OSError.  A missing file raises FileNotFoundError at once."""
+    for w in waits:
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            raise
+        except OSError:
+            time.sleep(w)
+    return path.read_text(encoding="utf-8")
+
+
 def quarantine(path: Path) -> None:
     """Keep an unreadable (damaged) JSON file as `<name>.corrupt` and say so: the caller then carries on with an empty state, and
     the next write would otherwise destroy the only copy."""
@@ -64,12 +77,17 @@ def quarantine(path: Path) -> None:
         log.warning("%s is not valid JSON (could not keep a backup)", path)
 
 
-def _read(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
+def _read(path: Path, for_write: bool = False) -> list[dict]:
+    """The files listed in a registry.  `for_write`: the list is about to be changed and written back, so a file that is there but
+    cannot be read raises instead of counting as empty (the write would lose the other files)."""
     try:
-        d = json.loads(path.read_text(encoding="utf-8"))
+        d = json.loads(read_text_patient(path))
+    except FileNotFoundError:
+        return []
     except OSError:
+        if for_write:
+            raise
+        log.warning("%s could not be read", path, exc_info=True)
         return []
     except ValueError:
         quarantine(path)
@@ -268,10 +286,6 @@ def files(set_code: str, include_shared: bool = True, include_held: bool = False
     return out
 
 
-def shared_files() -> list[FileInfo]:
-    return [_to_info(d) for d in _read(_global_path())]
-
-
 def _stem(path: str) -> str:
     """File name without `.gz`, case folded: the .csv and .csv.gz copies of one dataset share it (a Combined file does not)."""
     n = Path(path).name.casefold()
@@ -284,7 +298,7 @@ def _register_in(path: Path, info: FileInfo, mtime: float) -> RegisterResult:
 
 
 def _register_locked(path: Path, info: FileInfo, mtime: float) -> RegisterResult:
-    ents = _read(path)
+    ents = _read(path, for_write=True)
     for d in ents:
         if d["fingerprint"] == info.fingerprint and d["kind"] == info.kind:
             return RegisterResult(False, info, [], "already registered")
@@ -305,7 +319,7 @@ def _register_locked(path: Path, info: FileInfo, mtime: float) -> RegisterResult
                 replaced.append(_to_info(d))
                 continue
             return RegisterResult(False, info, [], f"differs from the registered {Path(d['path']).name}, which is preferred "
-                                                   "(compressed copies match the 17lands download); ignored")
+                                                   "(compressed copies match the 17Lands download); ignored")
         if d["path"] == info.path or mtime >= d.get("mtime", 0.0):
             replaced.append(_to_info(d))
         else:
@@ -334,12 +348,12 @@ def remove(set_code: str, fingerprint: str) -> bool:
     """Remove a file (by fingerprint) from the set registry, or from the shared registry if only there."""
     with _LOCK:
         p = _reg_path(set_code)
-        ents = _read(p)
+        ents = _read(p, for_write=True)
         keep = [d for d in ents if d["fingerprint"] != fingerprint]
         if len(keep) != len(ents):
             _write(p, keep)
             return True
-        g = _read(_global_path())
+        g = _read(_global_path(), for_write=True)
         keepg = [d for d in g if d["fingerprint"] != fingerprint]
         if len(keepg) != len(g):
             _write(_global_path(), keepg)

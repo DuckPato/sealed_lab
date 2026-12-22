@@ -127,8 +127,19 @@ def _copy_cache_file(src: Path, dst: Path) -> None:
     shutil.copy2(src, dst)
 
 
+def fill_sizes(man: dict, files) -> dict:
+    """The manifest with the size of every 17Lands file it names (tables built before 1.1.0 did not record it), from the registered files:
+    the app compares it with 17Lands' own file to tell whether a ready-made set lacks anything."""
+    size = {f.fingerprint: f.size for f in files if f.size}
+    for d in man.get("files") or []:
+        if d.get("size") is None and d.get("fingerprint") in size:
+            d["size"] = size[d["fingerprint"]]
+    return man
+
+
 def _copy_set(code: str, out: Path, with_written: bool) -> dict:
     from sealed_lab import archetype_wins, bundled, discovery, color_commitment, config, deck_help, deck_search, draft_insights, draft_provisional, draft_rank_picks, draft_stats, mulligan_summary, play_rates, pool_luck, provisional, splash_economics, written_report
+    from sealed_lab.ingest import registry
 
     dest = out / code
     model = config.model_dir(code)
@@ -140,7 +151,7 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
 
     def _stale_fmt(name: str) -> bool:
         return any(name.startswith(pre) and name.endswith(f"_{f}.json") for f in no_fmt
-                   for pre in ("report_", "mulligan_summary_", "pool_luck_", "splash_economics_", "archetype_wins_", "archetype_proj_"))
+                   for pre in ("report_", "mulligan_summary_", "pool_luck_", "splash_economics_", "archetype_wins_", "archetype_proj_", "pair_cards_"))
     # Remove any legacy derived caches from dest/model (they live under dest/cache now)
     for legacy_name in (color_commitment.CACHE_FILENAME, draft_rank_picks.CACHE_FILENAME):
         (dest / "model" / legacy_name).unlink(missing_ok=True)
@@ -200,7 +211,7 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
     (dest / "corpus").mkdir(parents=True)
     for p in sorted(cd.glob("*.parquet")):
         shutil.copy2(p, dest / "corpus" / p.name)
-    man = json.loads((cd / "manifest.json").read_text(encoding="utf-8"))
+    man = fill_sizes(json.loads((cd / "manifest.json").read_text(encoding="utf-8")), registry.files(code, include_shared=False))
     (dest / "corpus" / "manifest.json").write_text(json.dumps(bundled.sanitize_manifest(man), indent=1, ensure_ascii=False), encoding="utf-8")
     (dest / "cache").mkdir()
     for pat in bundled.CACHE_PATTERNS:

@@ -52,7 +52,7 @@ from scipy.spatial.distance import squareform
 
 from sealed_lab.deck import builder
 from sealed_lab.deck.builder import Ctx, Searcher
-from sealed_lab.procguard import watch_parent
+from sealed_lab.procguard import PoolWatch, helper_env, watch_parent
 from sealed_lab.model import structure
 from sealed_lab.model.artifact import SetModel
 from sealed_lab.types import BuildResult, Cancelled
@@ -302,8 +302,9 @@ class _Runner:
                                 locked=dict(st.ctx0.locked), excluded=sorted(st.ctx0.excluded),
                                 start_decks=[dict(d) for d in st.prep.start_decks],
                                 draw_subset=draw_subset)
-                for _ in range(n):                       # starts all workers now, while the caller does its own first search
-                    self.ex.submit(_worker_ping)
+                with helper_env():
+                    for _ in range(n):                   # starts all workers now, while the caller does its own first search
+                        self.ex.submit(_worker_ping)
             except Exception:  # noqa: BLE001 - cannot spawn: fall back to this process
                 log.warning("process pool unavailable; searching in this process", exc_info=True)
                 if self._held:
@@ -330,8 +331,10 @@ class _Runner:
                 if progress:
                     progress(k + 1, len(tasks))
             return results  # type: ignore[return-value]
-        futs = {self.ex.submit(_worker_task, self.job, t): k for k, t in enumerate(tasks)}
+        with helper_env():                               # (a submit may still start a worker)
+            futs = {self.ex.submit(_worker_task, self.job, t): k for k, t in enumerate(tasks)}
         pending = set(futs)
+        watch = PoolWatch(self.ex)
         done_n = 0
         redo: list[int] = []
         try:
@@ -347,6 +350,10 @@ class _Runner:
                     done_n += 1
                     if progress:
                         progress(done_n, len(tasks))
+                if pending and watch.stalled():          # the helpers no longer answer: stopped, and their tasks redone here below
+                    redo += [futs[f] for f in pending]
+                    pending = set()
+                    shutdown_pool(kill=True)
         except BaseException:
             for f in pending:
                 f.cancel()                               # queued tasks are dropped; the running ones finish within seconds
@@ -656,4 +663,5 @@ def _archetype(model: SetModel, deck: dict[int, int], fmt: str) -> str:
         m = insight.archetype_of(model, deck, fmt)
         return m.label if m.status == "ok" else ""
     except Exception:  # noqa: BLE001 - descriptive only
+        log.warning("_archetype: failed, carrying on without it", exc_info=True)
         return ""

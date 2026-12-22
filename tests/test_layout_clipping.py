@@ -228,7 +228,7 @@ def test_status_bar_elides_a_long_message_with_a_tooltip(app):
     win = QMainWindow()
     win.setStatusBar(ElidedStatusBar())
     win.statusBar().addPermanentWidget(QLabel("fake backend"))
-    msg = "Could not check for new 17lands data: " + "connection refused " * 12
+    msg = "Could not check for new 17Lands data: " + "connection refused " * 12
     win.statusBar().showMessage(msg, 0)
     shown(win, 400, 100, app)
     bar = win.statusBar()

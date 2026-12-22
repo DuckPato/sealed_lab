@@ -38,30 +38,14 @@ from sealed_lab import card_winrates as CW
 from sealed_lab import deck_help
 from sealed_lab import live_pick
 from sealed_lab.deck import arenalog
+from sealed_lab.my_events import event_label
 from sealed_lab.types import SetBusy
 
 from .card_grid import CardGrid, WinrateChart, winrate_lines
 from .deckbuilder import ImageStore
 from .widgets import (
-    MTG_COLORS,
-    CardPreview,
-    Collapsible,
-    ElidedCombo,
-    ElidedLabel,
-    FlowLayout,
-    SetCombo,
-    Splitter,
-    WarningBox,
-    apply_page_layout,
-    heading_font,
-    is_dark,
-    muted,
-    new_settings,
-    primary_button,
-    remember_splitter,
-    semantic,
-    short_error,
-    sized_font,
+    MTG_COLORS, CardPreview, Collapsible, ElidedLabel, FlowLayout, SetCombo, Splitter, WarningBox, apply_page_layout,
+    heading_font, help_button, is_dark, muted, new_settings, primary_button, remember_splitter, semantic, short_error, sized_font,
 )
 from .workers import TaskController
 
@@ -299,22 +283,8 @@ class LivePickPanel(QWidget):
     # ------------------------------------------------------------------ UI construction
     def _build_ui(self) -> None:
         root = apply_page_layout(QVBoxLayout(self))
-
-        # Prominent honest framing banner
-        self.disclaimer_banner = QFrame()
-        self.disclaimer_banner.setFrameShape(QFrame.Shape.StyledPanel)
-        self.disclaimer_banner.setProperty("card", True)
-        dl = QVBoxLayout(self.disclaimer_banner)
-        dl.setContentsMargins(10, 6, 10, 6)
-        dl.setSpacing(2)
-        self.disclaimer_label = QLabel(f"<b>{escape(self.DISCLAIMER_TEXT)}</b>")
-        self.disclaimer_label.setTextFormat(Qt.TextFormat.RichText)
-        self.disclaimer_label.setWordWrap(True)
-        self.disclaimer_detail = muted(QLabel(live_pick.DISCLAIMER))
-        self.disclaimer_detail.setWordWrap(True)
-        dl.addWidget(self.disclaimer_label)
-        dl.addWidget(self.disclaimer_detail)
-        root.addWidget(self.disclaimer_banner)
+        if self._embedded:
+            root.setContentsMargins(0, 0, 0, 0)               # the tab around it has the page margin
 
         # Controls bar
         ctrl = FlowLayout(spacing=8)
@@ -373,6 +343,21 @@ class LivePickPanel(QWidget):
         else:
             fmt_box.setVisible(False)
 
+        # how the order is made, always in sight; the longer explanation behind the "?" beside it
+        note_box = QWidget()
+        nbl = QHBoxLayout(note_box)
+        nbl.setContentsMargins(0, 0, 0, 0)
+        nbl.setSpacing(6)
+        self.disclaimer_label = muted(QLabel(escape(self.DISCLAIMER_TEXT)))
+        self.disclaimer_label.setTextFormat(Qt.TextFormat.RichText)
+        self.disclaimer_detail = muted(QLabel(live_pick.DISCLAIMER))
+        self.disclaimer_detail.setWordWrap(True)
+        self.disclaimer_detail.setVisible(False)
+        self.disclaimer_help = help_button(live_pick.DISCLAIMER)
+        nbl.addWidget(self.disclaimer_label)
+        nbl.addWidget(self.disclaimer_help)
+        nbl.addWidget(self.disclaimer_detail)
+
         sort_box = QWidget()
         rbl = QHBoxLayout(sort_box)
         rbl.setContentsMargins(0, 0, 0, 0)
@@ -397,6 +382,7 @@ class LivePickPanel(QWidget):
             lambda *_: new_settings().setValue("livepick/order", self.sort_mode()))
         rbl.addWidget(self.sort_combo)
         ctrl.addWidget(sort_box)
+        ctrl.addWidget(note_box)
 
         root.addLayout(ctrl)
 
@@ -582,7 +568,7 @@ class LivePickPanel(QWidget):
         self._style_close_call_label()
         self.grid._on_theme_changed()
         self.missing_grid._on_theme_changed()
-        for lbl in (self.disclaimer_detail, self.help_label, self.missing_colors_label, self.chart_note):
+        for lbl in (self.disclaimer_label, self.disclaimer_detail, self.help_label, self.missing_colors_label, self.chart_note):
             muted(lbl)
             lbl.update()
 
@@ -593,8 +579,9 @@ class LivePickPanel(QWidget):
 
     def _show_order_note(self) -> None:
         head, detail = WINRATE_NOTE if self.sort_mode() == WINRATE_ORDER else (self.DISCLAIMER_TEXT, live_pick.DISCLAIMER)
-        self.disclaimer_label.setText(f"<b>{escape(head)}</b>")
+        self.disclaimer_label.setText(escape(head))
         self.disclaimer_detail.setText(detail)
+        self.disclaimer_help.setToolTip(detail)
 
     # ------------------------------------------------------------------ state helpers
     def draft_format(self) -> str:
@@ -873,7 +860,7 @@ class LivePickPanel(QWidget):
         ev = self.draft_state.get("event_name") or "Draft"
         done_tag = " · Draft completed" if self.draft_state.get("completed") else ""
         dfmt = {"bo1": " · Best of 1", "bo3": " · Best of 3"}.get(self.draft_format(), "")
-        self.pack_header.setText(f"Pack {pnum}, Pick {knum} · {sc or '?'} · {ev}{dfmt}{done_tag}")
+        self.pack_header.setText(f"Pack {pnum}, Pick {knum} · {event_label(str(ev), sc or '?')}{dfmt}{done_tag}")
 
         if not sc or sc not in self.statuses:
             self._clear_rank_state()
@@ -1241,9 +1228,6 @@ class LivePickPanel(QWidget):
             kind=ctx[4],
         )
 
-    def _card_comeback_prob(self, set_code: str, card: dict[str, Any]) -> float | None:
-        return self._card_comeback_info(set_code, card)[0]
-
     def _comeback_tile_lines(self, cb_line: str, lane_tag: str) -> list[tuple[str, str]]:
         if not cb_line:
             return []
@@ -1531,7 +1515,9 @@ class LivePickPanel(QWidget):
         """The missing box at its natural height: one row of pictures."""
         g = self.missing_grid
         m = self.missing_box.layout().contentsMargins()
-        above = max(self.missing_header.sizeHint().height(), g.slider.sizeHint().height()) + self.missing_colors_label.sizeHint().height()
+        head = self.missing_header                                  # (a wrapping label's hint is for a narrow column: ask at its real width)
+        head_h = head.heightForWidth(head.width()) if head.wordWrap() and head.width() > 0 else head.sizeHint().height()
+        above = max(head_h, g.slider.sizeHint().height()) + self.missing_colors_label.sizeHint().height()
         return max(above + g.row_height() + m.top() + m.bottom() + 2 * self.missing_box.layout().spacing() + 4, self.missing_box.minimumHeight())
 
     def _on_missing_size(self, *_a) -> None:
@@ -1674,7 +1660,7 @@ class LivePickHelperDialog(QDialog):
 
     def __init__(self, api: Any, parent: QWidget | None = None, statuses: list[Any] | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Live draft pick helper — sealed_lab")
+        self.setWindowTitle("Live draft pick helper — Limited Lab")
         self.setModal(False)
         self.resize(1040, 720)
         lay = QVBoxLayout(self)

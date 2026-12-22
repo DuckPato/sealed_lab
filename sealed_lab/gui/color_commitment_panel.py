@@ -114,11 +114,12 @@ class CommitmentCurveChart(QWidget):
             frac = (clamped - y_min) / max(y_max - y_min, 1e-6)
             return plot.bottom() - frac * plot.height()
 
-        n_picks = len(self._curve) if self._curve else 3 * self._ppp
-        n_picks = max(n_picks, 2)
+        first = int(self._curve[0].get("pick") or 1) if self._curve else 1          # 2 when the files lack the first pick
+        n_picks = int(self._curve[-1].get("pick") or len(self._curve)) if self._curve else 3 * self._ppp       # the last pick's number
+        n_picks = max(n_picks, first + 1)
 
         def map_x(pick: int) -> float:
-            frac = (float(pick) - 1.0) / float(n_picks - 1)
+            frac = float(pick - first) / float(n_picks - first)
             return plot.left() + frac * plot.width()
 
         # Horizontal grid lines & Y labels
@@ -151,7 +152,7 @@ class CommitmentCurveChart(QWidget):
 
         p.setPen(QPen(text_col, 1.0))
         for pack_idx in range(3):
-            p_start = pack_idx * self._ppp + 1
+            p_start = max(pack_idx * self._ppp + 1, first)
             p_end = min((pack_idx + 1) * self._ppp, n_picks)
             if p_start <= n_picks:
                 cx = 0.5 * (map_x(p_start) + map_x(p_end))
@@ -162,8 +163,8 @@ class CommitmentCurveChart(QWidget):
                 )
 
         # X-axis ticks (picks)
-        x_ticks = sorted({1, 8, self._ppp, self._ppp + self._ppp // 2, 2 * self._ppp, n_picks})
-        x_ticks = [t for t in x_ticks if 1 <= t <= n_picks]
+        x_ticks = sorted({first, 8, self._ppp, self._ppp + self._ppp // 2, 2 * self._ppp, n_picks})
+        x_ticks = [t for t in x_ticks if first <= t <= n_picks]
         for xt in x_ticks:
             xx = map_x(xt)
             p.setPen(QPen(mid_col, 1.0))
@@ -267,6 +268,7 @@ class ColorCommitmentPanel(QWidget):
 
         lead = QLabel(
             f"Based on {n_drafts:,} complete PremierDraft drafts ({n_picks} picks per draft).  "
+            + ("17Lands' files for this set lack the first pick of every draft, so the curve starts at pick 2.  " if int(data.get("first_pick") or 1) > 1 else "") +
             "Top-2 concentration C(t) is the share of colored mana pips picked so far that sit in the draft's "
             "two main colors (40% = spread evenly across five colors; 100% = two colors or fewer)."
         )

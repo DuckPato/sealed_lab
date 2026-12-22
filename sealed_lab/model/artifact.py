@@ -118,6 +118,7 @@ class SetModel:
         self.archetypes = ex.get("archetypes")        # Archetypes or None
         self.opp = ex.get("opp")                      # opponent.OppModel or None
         self.playdraw = ex.get("playdraw")            # playdraw.PlayDrawModel or None
+        self.theme = ex.get("themes")                 # decktheme.Links or None (the draft formats' deck-theme term)
         if self.playdraw is None and (self.meta.get("playdraw") or {}).get("applied"):
             self.load_warnings.append("the play/draw layer is deployed but playdraw.npz is missing or damaged: play/draw advice is "
                                       "unavailable; recalculate the set")
@@ -188,6 +189,29 @@ class SetModel:
                 at = coef @ v
         return pt, at
 
+    # ----------------------------------------------------------------- deck themes
+    def has_theme(self, fmt: str) -> bool:
+        """Cards of this format count on the deck's other cards (model/decktheme.py; draft formats only)."""
+        return self.theme is not None and "theme" in self._draws.get(fmt, {})
+
+    def theme_slopes(self, fmt: str, draws: bool = False) -> np.ndarray:
+        """Slope of every link of `theme` (logit per `decktheme.UNIT` more cards of its kind): (B, K), or (K,) for draw 0."""
+        g = np.asarray(self._draws[fmt]["theme"], dtype=float)
+        return g if draws else g[0]
+
+    def theme_term(self, deck: dict[int, int], fmt: str, draws: bool = False) -> np.ndarray:
+        """Logit of the deck-theme term of a deck, (B,) or (1,); zeros without the layer."""
+        dr = self._draws[fmt]
+        B = dr["beta"].shape[0] if draws else 1
+        if not self.has_theme(fmt):
+            return np.zeros(B)
+        cf = np.zeros(len(self._names))
+        for c, v in deck.items():
+            if v > 0 and 0 <= c < len(cf):
+                cf[c] = v
+        g = self.theme_slopes(fmt, True)
+        return (g if draws else g[:1]) @ self.theme.values(cf)
+
     # ----------------------------------------------------------------- mulligans
     def has_mull(self, fmt: str) -> bool:
         """The model carries the mulligan coefficients (artifacts written before this term existed do not)."""
@@ -238,7 +262,7 @@ class SetModel:
         z = np.load(d / "draws.npz", allow_pickle=False)
         draws = {f: dict(beta=z[f"{f}__beta"], theta=z[f"{f}__theta"], ref=z[f"{f}__ref"]) for f in meta["formats"]}
         for f in meta["formats"]:
-            for k in ("pair", "arch", "mull"):
+            for k in ("pair", "arch", "mull", "theme"):
                 if f"{f}__{k}" in z.files:
                     draws[f][k] = z[f"{f}__{k}"].astype(float)
         r = np.load(d / "reference.npz", allow_pickle=False)
@@ -254,6 +278,9 @@ class SetModel:
         if has_arch and not ("archcols" in extras and "archetypes" in extras):
             raise ValueError(f"{set_code}: the model's draws carry archetype-conditional coefficients but archcols.npz / the "
                              f"archetype files are missing or damaged ({extras.get('_errors') or 'file not found'}); recalculate the set")
+        if any("theme" in draws[f] for f in draws) and "themes" not in extras:
+            raise ValueError(f"{set_code}: the model's draws carry deck-theme coefficients but themes.npz is missing or damaged "
+                             f"({extras.get('_errors') or 'file not found'}); recalculate the set")
         try:                       # the corpus rebuilt after the model (interrupted / later calculation): its card ids may differ
             man = json.loads((config.corpus_dir(set_code) / "manifest.json").read_text(encoding="utf-8"))
             built = meta.get("built_corpus_at") or meta.get("corpus_built_at")
@@ -402,6 +429,8 @@ class SetModel:
         if fmt in self._extra_fmts:
             pt, at = self._extra_terms(deck, fmt, draws)
             L = L + pt + at
+        if self.has_theme(fmt):
+            L = L + self.theme_term(deck, fmt, draws)
         L = L + self.mull_cost(deck, fmt, draws)
         return L if draws else float(L[0])
 
@@ -445,6 +474,14 @@ class SetModel:
         if has_x:
             pt, at = self._extra_terms(deck, fmt, True)
             L = L + pt + at
+        theme = self.theme_term(deck, fmt, True) if self.has_theme(fmt) else None
+        copy_theme = None
+        if theme is not None:
+            L = L + theme
+            cf = np.zeros(len(self._names))
+            cf[ids] = cnt
+            Q, b_ = self.theme.quadratic(self.theme_slopes(fmt))
+            copy_theme = Q @ cf - b_                     # what one copy of each card adds to the deck-theme term of this deck
         mull = self.mull_cost(deck, fmt, True)
         L = L + mull
         q = expit(L)
@@ -489,6 +526,8 @@ class SetModel:
                 continue
             # the copy's own contribution under the deployed model (castability-weighted beta + the dead-cards term)
             ct = self.copy_contribution(cid, fmt, cast_p.get(cid, 1.0) if not bool(self._ca.is_land[cid]) else 1.0)
+            if copy_theme is not None:
+                ct += float(copy_theme[cid])
             pp = 100.0 * float(expit(L0) - expit(L0 - ct))
             low = bool(exposure[cid] < LOW_DATA_EXPOSURE)
             lines.append(CardLine(card_id=cid, name=self._names[cid], count=n, value_pp=pp, low_data=low,
@@ -517,6 +556,8 @@ class SetModel:
                 breakdown["synergy"] = float(pt[0])
             if "arch" in self._draws[fmt]:
                 breakdown["archetype"] = float(at[0])
+        if theme is not None:
+            breakdown["themes"] = float(theme[0])
         support, sup_err = self._support(deck, fmt)
         if sup_err:
             warnings.append(sup_err)
@@ -540,7 +581,7 @@ class SetModel:
 # ---------------------------------------------------------------------------------------------
 
 def load_extras(d: Path, meta: dict) -> dict:
-    """pairs.npz / archcols.npz / archetypes.* / opp.npz of a model directory (each only if present)."""
+    """pairs.npz / archcols.npz / archetypes.* / opp.npz / playdraw.npz / themes.npz of a model directory (each only if present)."""
     out: dict = {}
     errors: list[str] = []
     formats = meta.get("formats", [])
@@ -559,6 +600,12 @@ def load_extras(d: Path, meta: dict) -> dict:
 
             z = np.load(d / "playdraw.npz", allow_pickle=False)
             out["playdraw"] = PlayDrawModel(gamma=z["gamma"].astype(float), sigma=float(z["sigma"]))
+
+        if (d / "themes.npz").exists():
+            from sealed_lab.model import decktheme
+
+            with np.load(d / "themes.npz", allow_pickle=False) as z:
+                out["themes"] = decktheme.from_arrays(z)
 
         arch = Archetypes.load(d)
         if arch is not None:
@@ -586,7 +633,7 @@ def _invalidate_meta(d: Path) -> None:
         pass
 
 
-def save_extras(d: Path, pairs: dict | None, archcols: dict | None, archetypes, opp, formats: list[str], playdraw=None) -> None:
+def save_extras(d: Path, pairs: dict | None, archcols: dict | None, archetypes, opp, formats: list[str], playdraw=None, themes=None) -> None:
     """Write (or remove, for None) the optional layers. Call before `save_artifact` (whose meta.json is written last).
     The old meta.json is removed first (see `_invalidate_meta`)."""
     d.mkdir(parents=True, exist_ok=True)
@@ -625,6 +672,12 @@ def save_extras(d: Path, pairs: dict | None, archcols: dict | None, archetypes, 
         put("playdraw", gamma=playdraw.gamma.astype(np.float32), sigma=np.array(playdraw.sigma))
     else:
         drop("playdraw.npz")
+    if themes is not None:
+        from sealed_lab.model import decktheme
+
+        put("themes", **decktheme.arrays(themes))
+    else:
+        drop("themes.npz")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -652,7 +705,7 @@ def save_artifact(set_code: str, meta: dict, cards: pl.DataFrame, draws: dict[st
         flat[f"{f}__beta"] = v["beta"].astype(np.float32)
         flat[f"{f}__theta"] = v["theta"].astype(np.float32)
         flat[f"{f}__ref"] = v["ref"].astype(np.float64)
-        for k in ("pair", "arch", "mull"):
+        for k in ("pair", "arch", "mull", "theme"):
             if k in v:
                 flat[f"{f}__{k}"] = np.asarray(v[k], dtype=np.float32)
     tmp = d / "draws.tmp.npz"

@@ -288,6 +288,7 @@ def _read_disk_cache(mdir: Path, stamp: tuple | None) -> pl.DataFrame | None:
             pl.col("played").cast(pl.Int64),
         )
     except Exception:  # noqa: BLE001 - recompute on unreadable cache
+        log.warning("_read_disk_cache: failed, carrying on without it", exc_info=True)
         return None
 
 

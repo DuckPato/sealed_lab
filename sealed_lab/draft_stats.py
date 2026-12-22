@@ -682,6 +682,7 @@ def extract_draw_halves(set_code: str, cards_df: pl.DataFrame | None, fmt: str) 
                 return None
             mat = np.asarray(z[key], dtype=float)
     except Exception:  # noqa: BLE001
+        log.warning("extract_draw_halves: failed, carrying on without it", exc_info=True)
         return None
     if mat.ndim != 2 or mat.shape[0] < 5:
         return None

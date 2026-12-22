@@ -39,7 +39,7 @@ def _windowless_logging() -> None:
             from PySide6.QtWidgets import QApplication, QMessageBox
 
             if QApplication.instance() is not None:
-                box = QMessageBox(QMessageBox.Icon.Critical, "sealed_lab", f"Unexpected error: {exc}")
+                box = QMessageBox(QMessageBox.Icon.Critical, "Limited Lab", f"Unexpected error: {exc}")
                 box.setDetailedText(text + f"\nLog file: {path}")
                 box.exec()
         except Exception:  # noqa: BLE001 - never fail inside the error handler
@@ -49,7 +49,10 @@ def _windowless_logging() -> None:
 
 
 def _record_uncaught() -> None:
-    """Uncaught exceptions (e.g. in Qt slots) also go to logs/errors.log, with or without a console."""
+    """Uncaught exceptions (e.g. in Qt slots) also go to logs/errors.log, with or without a console; so do the failures the app carries on after."""
+    from sealed_lab.gui.workers import install_error_log_handler
+
+    install_error_log_handler()
     previous = sys.excepthook
 
     def hook(exc_type, exc, tb):
@@ -136,8 +139,8 @@ def _warn_interrupted_update() -> str | None:
         path = app_home() / UPDATE_MARKER
         if not path.is_file() or time.time() - path.stat().st_mtime < MARKER_GRACE_SECONDS:
             return None
-        msg = (f"An earlier update of sealed_lab did not finish ({path}). The program files may be a mix of two versions: if the app "
-               f"misbehaves, download sealed_lab again from its release page. Delete {path} to stop this warning.")
+        msg = (f"An earlier update of Limited Lab did not finish ({path}). The program files may be a mix of two versions: if the app "
+               f"misbehaves, download Limited Lab again from its release page. Delete {path} to stop this warning.")
         try:
             print(msg, file=sys.stderr)
         except Exception:  # noqa: BLE001

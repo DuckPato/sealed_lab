@@ -39,8 +39,10 @@ nothing from the tag is executed, and the private key is unlocked only after the
 
 ## What the app sends and stores
 
-- To GitHub: anonymous requests for the latest release and its files. To 17Lands: downloads of its public dataset files (only from
-  `data.17landscapes.com`). To Scryfall: card data and images (only https addresses on `api.scryfall.com` and `scryfall.io`, with a size limit per download). No account, password or token is used anywhere.
+- To GitHub: anonymous requests for the latest release and its files. To 17Lands: a request for its public list of dataset files (when the
+  app opens and every 6 hours while it is open: `www.17lands.com/api/public_datasets`, or the same list on `17lands.cdn.prismic.io` when that
+  does not answer), and downloads of those files (only from `data.17landscapes.com`). To Scryfall: card data and images (only https addresses on `api.scryfall.com` and `scryfall.io`, with a size limit per download). No account, password or token is used anywhere.
+- **Ask** (Format Discovery) works on your computer: questions are read by the app itself and sent nowhere.
 - **Read on your computer only:** to follow drafts and list your events, the app reads Arena's log files and card database and, if the
   17Lands client is installed, that client's log (event records only; it does not keep or use the 17Lands token in it). Your events,
   picks and results are sent nowhere. The app asks Scryfall only for card names and pictures it does not have yet.

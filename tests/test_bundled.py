@@ -234,6 +234,68 @@ def test_the_same_version_is_left_alone(tmp_path, home):
     assert res["current"] == ["AAA"] and (home / "sets" / "AAA" / "extra.txt").exists() and not (tmp_path / "app2" / "bundled_sets").exists()
 
 
+def test_the_same_model_with_new_pages_brings_the_new_pages(tmp_path, home):
+    """A release that keeps a set's model and adds or changes files around it: friends who update get them (they did not before 1.1.0)."""
+    at = "2026-11-01T00:00:00+00:00"
+    b = build_bundle(tmp_path, "b", {"AAA": at})
+    bundled.install_bundled(put_in_app(b, tmp_path / "app1"))
+    sd = home / "sets" / "AAA"
+    (sd / "cache" / "mine.json").write_text("{}", encoding="utf-8")                        # worked out on the friend's computer: stays
+    app2 = put_in_app(b, tmp_path / "app2")
+    new = app2 / "bundled_sets" / "AAA"
+    (new / "cache" / "discovery_bo3.json").write_text('{"new": 1}', encoding="utf-8")        # a page the release added
+    (new / "model" / "draft_stats.json").write_text('{"version": 3}', encoding="utf-8")
+    (new / "cache" / "report_bo3.json").write_text('{"changed": 1}', encoding="utf-8")       # one it changed
+    (new / "written" / "AAA.md").write_text("A better sentence.\n", encoding="utf-8")
+    bj = json.loads((app2 / "bundled_sets" / "bundle.json").read_text(encoding="utf-8"))
+    (app2 / "bundled_sets" / "bundle.json").write_text(json.dumps(dict(bj, bundle_version="9.9.9")), encoding="utf-8")
+    res = bundled.install_bundled(app2)
+    assert res["installed"] == ["AAA"] and not res["errors"] and not (app2 / "bundled_sets").exists()
+    assert (sd / "cache" / "discovery_bo3.json").read_text(encoding="utf-8") == '{"new": 1}' and (sd / "model" / "draft_stats.json").is_file()
+    assert (sd / "cache" / "report_bo3.json").read_text(encoding="utf-8") == '{"changed": 1}' and (sd / "cache" / "mine.json").is_file()
+    assert (home / "written_reports" / "AAA.md").read_text(encoding="utf-8") == "A better sentence.\n"
+    assert not list(sd.rglob("*.new")) and "9.9.9" in bundled.set_note("AAA") and not api.set_status("AAA").stale
+    # a report the friend wrote is theirs
+    w = home / "written_reports" / "AAA.md"
+    mk = json.loads(bundled.marker_path("AAA").read_text(encoding="utf-8"))
+    bundled.marker_path("AAA").write_text(json.dumps(dict(mk, written=False)), encoding="utf-8")
+    w.write_text("mine\n", encoding="utf-8")
+    bundled.install_bundled(put_in_app(b, tmp_path / "app3"))
+    assert w.read_text(encoding="utf-8") == "mine\n"
+
+
+def test_the_bundle_records_the_size_of_every_17lands_file(tmp_path, home):
+    b = build_bundle(tmp_path, "b", {"AAA": "2026-11-01T00:00:00+00:00"})
+    man = json.loads((b / "AAA" / "corpus" / "manifest.json").read_text(encoding="utf-8"))
+    assert man["files"][0]["size"] == 1                                                     # (the size in the registry of `make_set`)
+    bundled.install_bundled(put_in_app(b, tmp_path / "app"))
+    assert bundled.sources("AAA") == {"g.csv.gz": 1}
+
+
+def _register(home: Path, code: str, *files: tuple[str, str, int]) -> None:
+    (home / "sets" / code / "registry.json").write_text(json.dumps(dict(version=1, files=[
+        dict(path=str(home / "downloads" / code / n), kind="game", set_code=code, event=ev, fmt="bo3", size=size, fingerprint=f"dl-{n}", mtime=1.0)
+        for n, ev, size in files])), encoding="utf-8")
+
+
+def test_copies_of_the_files_a_ready_made_set_was_made_from_change_nothing(tmp_path, home):
+    """Someone pressed Update when nothing was newer and stopped it before the calculation: the downloads are registered."""
+    b = build_bundle(tmp_path, "b", {"AAA": "2026-11-01T00:00:00+00:00"})
+    bundled.install_bundled(put_in_app(b, tmp_path / "app"))
+    _register(home, "AAA", ("g.csv.gz", "TradSealed", 1))
+    st = api.set_status("AAA")
+    assert bundled.is_ready_made("AAA") and not st.stale and not st.pending
+    # ... and the next release still brings its newer version
+    b2 = build_bundle(tmp_path, "b2", {"AAA": "2026-11-20T00:00:00+00:00"})
+    assert bundled.install_bundled(put_in_app(b2, tmp_path / "app2"))["installed"] == ["AAA"]
+    assert "2026-11-20" in bundled.set_note("AAA")
+    # another size, or another file: the user's own data
+    for f in (("g.csv.gz", "TradSealed", 2), ("h.csv.gz", "Sealed", 1)):
+        _register(home, "AAA", f)
+        assert not bundled.is_ready_made("AAA") and api.set_status("AAA").stale
+        assert bundled.install_bundled(put_in_app(b, tmp_path / f"app_{f[0]}_{f[2]}"))["own"] == ["AAA"]
+
+
 def test_a_dropped_set_the_user_registered_files_for_is_kept(tmp_path, home):
     b1 = build_bundle(tmp_path, "b1", {"AAA": "2026-11-01T00:00:00+00:00", "OLD": "2026-11-01T00:00:00+00:00"})
     bundled.install_bundled(put_in_app(b1, tmp_path / "app1"))

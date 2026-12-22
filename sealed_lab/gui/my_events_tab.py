@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 import logging
-import weakref
 from datetime import datetime
 from typing import Any
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QMouseEvent, QPalette
+from PySide6.QtGui import QCursor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -31,19 +30,7 @@ from sealed_lab import deck_help
 from sealed_lab.types import SetBusy
 
 from .deckbuilder import ImageStore, ReadOnlyPile, unknown_info
-from .pick_review_table import (
-    MISS_PP,
-    PICK_COLUMNS,
-    PICK_TIPS,
-    best_text,
-    fill_pick_table,
-    make_pick_table,
-    missed,
-    pick_label,
-    rank_text,
-    recolor_pick_table,
-    value_text,
-)
+from .pick_review_table import PICK_COLUMNS, fill_pick_table, make_pick_table, recolor_pick_table
 from .widgets import (
     BASIC_NAMES,
     COLOR_NAMES,
@@ -60,6 +47,7 @@ from .widgets import (
     SetInfoStore,
     Splitter,
     TabHeader,
+    WarningBox,
     apply_page_layout,
     bulk_fill,
     empty_state,
@@ -315,58 +303,6 @@ def summarize_events(events: list[dict], info_by_set: dict[str, dict[int, dict]]
     }
 
 
-def group_event_cards(cards: list[dict], card_info: dict[int, dict] | None = None) -> list[tuple[str, list[dict]]]:
-    """Group `[{name, n}]` by mana value (0..6+, then Lands); gracefully falls back when card_info is missing."""
-    if not cards:
-        return []
-    by_name = {str(d.get("name") or "").casefold(): d for d in (card_info or {}).values() if d.get("name")}
-    buckets: dict[tuple[int, str], list[dict]] = {}
-    any_spell_info = False
-
-    for c in cards:
-        name = str(c.get("name") or "").strip()
-        if not name:
-            continue
-        n = int(c.get("n") or 1)
-        meta = by_name.get(name.casefold())
-        is_land = bool(meta.get("is_land")) if meta is not None else (name in BASIC_NAMES)
-        is_basic = bool(meta.get("is_basic")) if meta is not None else (name in BASIC_NAMES)
-        colors = str(meta.get("colors") or "") if meta is not None else _BASIC_COLOR.get(name.casefold(), "")
-        is_creature = bool(meta.get("is_creature")) if meta is not None else False
-        mv = float(meta.get("mana_value") or 0.0) if meta is not None else 0.0
-        item = {
-            "name": name,
-            "n": n,
-            "colors": colors,
-            "mana_value": mv,
-            "is_land": is_land,
-            "is_basic": is_basic,
-            "is_creature": is_creature,
-        }
-        if is_land:
-            key = (99, "Lands")
-        elif meta is not None:
-            any_spell_info = True
-            imv = max(0, int(round(mv)))
-            key = (6, "6+ mana") if imv >= 6 else (imv, f"{imv} mana")
-        else:
-            key = (98, "Other spells")
-        buckets.setdefault(key, []).append(item)
-
-    if not any_spell_info and (98, "Other spells") in buckets:
-        buckets[(98, "Spells")] = buckets.pop((98, "Other spells"))
-
-    out: list[tuple[str, list[dict]]] = []
-    for key in sorted(buckets):
-        items = buckets[key]
-        if key[0] == 99:
-            items.sort(key=lambda d: (d["is_basic"], d["name"].casefold()))
-        else:
-            items.sort(key=lambda d: (not d["is_creature"], d["name"].casefold()))
-        out.append((key[1], items))
-    return out
-
-
 # ------------------------------------------------------------------ widgets
 
 
@@ -481,8 +417,8 @@ class _EventPileView(QScrollArea):
         self.pile.hovered.connect(self._on_hover)
         lay.addWidget(self.basics_label)
         lay.addWidget(self._empty)
-        lay.addWidget(self.pile, 0, Qt.AlignmentFlag.AlignLeft)
-        lay.addStretch(1)
+        lay.addWidget(self.pile, 1)                          # its ground fills the panel, however few columns the deck has
+        lay.addStretch(0)
         self.setWidget(host)
 
     def set_cards(self, set_code: str, cards: list[dict], card_info: dict[int, dict] | None = None, *,
@@ -509,6 +445,7 @@ class _EventPileView(QScrollArea):
         self.basics_label.setVisible(bool(basics))
         self._empty.setText(empty_text if not cards else "")
         self._empty.setVisible(bool(empty_text) and not cards)
+        self.pile.setVisible(bool(info))
         if self.set_code and info:
             self.pile.store.prefetch(self.set_code, [d["name"] for d in info.values()])
         w = int(new_settings().value("builder/card_w", 130) or 130)
@@ -610,6 +547,7 @@ class MyEventsTab(QWidget):
         self.info_label = self.header.status                  # the header's muted status line
 
         # ---- Top summary strip (updates for the events shown)
+        self.journal_box = WarningBox("Your event journal")     # it could not be read, or was restored from a backup
         self.summary_bar = QWidget()
         sum_lay = QHBoxLayout(self.summary_bar)
         sum_lay.setContentsMargins(0, 0, 0, 0)
@@ -635,6 +573,7 @@ class MyEventsTab(QWidget):
         self.table.verticalHeader().setDefaultSectionSize(row_height(self.table.font(), 28))
         self.table.setIconSize(QSize(SET_ICON_W, SET_ICON_H))
         self.table.setItemDelegate(ResultBadgeDelegate(self.table))
+        self.table.setShowGrid(False)
         self.table.setMinimumWidth(LIST_MIN_W)
         resizable_columns(self.table, "my_events_list", flex=1, pad={0: 8, 3: ResultBadgeDelegate.PAD_H})
         self.table.itemSelectionChanged.connect(self._show_details)
@@ -795,6 +734,7 @@ class MyEventsTab(QWidget):
 
         lay = apply_page_layout(QVBoxLayout(self))
         lay.addWidget(self.header)
+        lay.addWidget(self.journal_box)
         lay.addWidget(self.summary_bar)
         lay.addWidget(self.empty_label, 1)
         lay.addWidget(self.split, 1)
@@ -885,6 +825,7 @@ class MyEventsTab(QWidget):
         for w in self._info.get("warnings") or []:
             self.logMessage.emit(f"My events: {w}")
         i = self._info
+        self.journal_box.set_lines([str(i.get("journal_note") or "")])
         if i.get("added") or i.get("updated"):
             self.statusMessage.emit(f"My events: {i.get('added', 0)} new, {i.get('updated', 0)} updated")
         self._rebuild_set_filter()
@@ -938,7 +879,7 @@ class MyEventsTab(QWidget):
                         self._card_info_cache[sc] = got
                         return got
                 except Exception:  # noqa: BLE001
-                    pass
+                    log.warning("_info_for_set: failed, carrying on without it", exc_info=True)
         return {}
 
     # ------------------------------------------------------------------ table & summary

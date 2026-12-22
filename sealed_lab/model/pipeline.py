@@ -827,7 +827,7 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
               manasim: str = "auto", castability: str = "auto", sigma_cv: str = "time", stack: str = "auto",
               confirm: bool = True, recency_scope: str = "format", leak_free: bool = False, extra_draft: str = "auto",
               theta_sigma: str = "rule", playdraw: str = "auto", oppflags: str = "off", pickprior: str = "auto",
-              quick: bool = False, draft_formats: bool = False, draft_boot: int = 16) -> dict:
+              quick: bool = False, draft_formats: bool = False, draft_boot: int = 16, themes: str = "auto") -> dict:
     """Run the whole model for a set (the corpus must exist; it is built incrementally if missing). Returns meta.
 
     `quick`: only records that the caller switched off the four tests that never changed a model (`QUICK_OPTIONS`; `api.calculate_set`
@@ -863,6 +863,10 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
     `playdraw`: card x play/draw interactions on top of the chain (model MP, model/playdraw.py; only feeds the games-2-3 advice, never the
     deck score). Modes "auto" (default: applied only if it passes the usual hold-out test with confirmation, `decide_component`), "on", "off".
     TODO: no "pooled" route (evidence pooled across sets, as `matchups`) yet; scripts/pooled_retest.py can run it from the stored reports.
+
+    `themes`: the deck-theme term of the draft formats (model MT, model/decktheme.py; docs/deck_themes): cards whose text counts on a kind of
+    card are worth more the more of that kind the deck has.  "auto" (default) applies it only if it passes the usual hold-out test with
+    confirmation on the draft formats, "on" forces it, "off" skips it.  The Sealed formats never use it (they failed the test's rule).
 
     `manasim`: the calibrated mana simulator (v2: queue-specific hands and draws, real keep rule, card flow; see
     model/manasim.py). "auto" fits the chain with the v2 structure features as model "MM" next to the v1 chain "M" on the
@@ -907,6 +911,8 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
         raise ValueError(f"castability must be one of {COMPONENT_MODES}, got {castability!r}")
     if playdraw not in COMPONENT_MODES:
         raise ValueError(f"playdraw must be one of {COMPONENT_MODES}, got {playdraw!r}")
+    if themes not in COMPONENT_MODES:
+        raise ValueError(f"themes must be one of {COMPONENT_MODES}, got {themes!r}")
     if oppflags not in COMPONENT_MODES:
         raise ValueError(f"oppflags must be one of {COMPONENT_MODES}, got {oppflags!r}")
     if matchups not in MATCHUPS_MODES:
@@ -1123,6 +1129,21 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
                                                        min_games=max(100.0, 0.003 * float(wts.sum())))   # 0.3% of all games
             if len(ca_cols):
                 space_c = design.with_archetype_columns(space, deck_arch, ca_cols)
+    # the deck-theme columns of the draft formats: links read from the card texts and the deck lists (no results)
+    from sealed_lab.model import decktheme
+
+    links = space_t = None
+    if dformats and themes != "off":
+        try:
+            links = decktheme.find_links(csort, design.card_copies(space), space.nb_ids,
+                                         np.bincount(space.rows(games_d["deck_key"].to_numpy().astype(np.int64)), minlength=len(space.keys)))
+            if links is not None:
+                space_t = design.with_themes(space, links)
+                log.info("deck themes: %d cards count on a kind of card", len(links))
+        except Exception:  # noqa: BLE001 - never lose the model over the optional layer
+            log.exception("deck themes unavailable")
+            degrade("the cards that count on other cards of the deck could not be worked out; the draft formats have no deck-theme term")
+            links = space_t = None
     opp_modes = opp_mod.MODES if matchups != "off" else None
     tmp = cardvalue.make_tmpdir(config.cache_dir(set_code))
     from sealed_lab.model import glm, memory, parallel, vcache
@@ -1223,7 +1244,7 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
                 mux_vd = parallel.ProgressMux(prog, 0.18, 0.30, len(dformats))
                 fut_val_d = {f: rn.spawn(validate.run_validation, draftfmt.SLOT[f], games_d, space, cards, inp.lazy["hands"], tmp_d, n_jobs,
                                          seed=seed + 20 + i, n_rep=n_rep or validate.N_REP, cancel=cx, progress=mux_vd.slot(i), cache=vc_d,
-                                         runner=rn, keep=keep_d, opts=opts)
+                                         runner=rn, keep=keep_d, opts=opts, space_t=space_t)
                              for i, f in enumerate(dformats)}
             val: dict[str, dict] = {}
             for f in formats:
@@ -1440,18 +1461,26 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
             fut_final_d = None
             fut_dep_d: dict[str, object] = {}
             comps_d: list[str] = []
+            thm = dict(mode=themes, applied=False, formats=[], reason=off_reason() if themes == "off" else "the draft formats were not calculated")
+            base_d, ex_d = base, None
             if dformats:
                 for f in dformats:
                     val_d[f] = draftfmt.rename_validation(rn.result(fut_val_d[f]), f)
                     if val_d[f].get("status") != "ok":
                         warnings.append(f"{f}: {val_d[f].get('reason')}")
+                thm = decide_component(themes, "themes", val_d, space_t is not None, "no card of the set counts on a kind of card" if themes != "off" else "",
+                                       "the deck-theme term", confirm)
+                log.info("deck themes (draft formats): %s (%s)", "applied" if thm["applied"] else "not applied", thm["reason"])
+                if thm["applied"]:
+                    base_d, ex_d = design.with_themes(base, links), decktheme.extras(links)
                 comps_d = [k_ for k_ in ("manasim", "castability") if decisions[k_]["applied"]]
-                fut_final_d = rn.spawn(draftfmt.fit_final, set_code, games_d, dformats, base, tmp_d, n_jobs, seed, int(draft_boot), cx, opts,
-                                       lambda fr, m: prog(0.52 + 0.20 * fr, m), rn, memory, validate.MIN_PRIOR_GAMES)
+                fut_final_d = rn.spawn(draftfmt.fit_final, set_code, games_d, dformats, base_d, tmp_d, n_jobs, seed, int(draft_boot), cx, opts,
+                                       lambda fr, m: prog(0.52 + 0.20 * fr, m), rn, memory, validate.MIN_PRIOR_GAMES, ex_d)
                 if comps_d:
                     mux_dd = parallel.ProgressMux(prog, 0.30, 0.318, len(dformats))
                     fut_dep_d = {f: rn.spawn(gated, memory.estimate_opp_bytes(n_games_d.get("draft", 0) + n_games_d.get("bo1", 0) + n_games_d[draftfmt.SLOT[f]]),
-                                             validate.validate_deployed, draftfmt.SLOT[f], games_d, space, base, cards, tmp_d, n_jobs, comps_d,
+                                             validate.validate_deployed, draftfmt.SLOT[f], games_d, space, base_d, cards, tmp_d, n_jobs,
+                                             comps_d + (["themes"] if thm["applied"] else []), extras=ex_d,
                                              seed=seed + 20 + i, n_rep=n_rep or validate.N_REP, cancel=cx, progress=mux_dd.slot(i),
                                              m_ref=keep_d.get(draftfmt.SLOT[f]), cache=vc_d, opts=opts)
                                  for i, f in enumerate(dformats)}
@@ -1471,6 +1500,14 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
             rep_html, replay_failed = rn.result(fut_replay)
             dres = rn.result(fut_final_d) if fut_final_d is not None else None
             dep_d: dict[str, dict] = {f: draftfmt.rename_validation(rn.result(fu_), f) for f, fu_ in fut_dep_d.items()}
+            if thm["applied"] and any(o_.get("status") == "ok" and o_["hi"] < 0 and o_["gain"] <= -MIN_GAIN for o_ in dep_d.values()):
+                # together with the mana components it is worse than the plain chain: keep those (shared with Sealed), drop the themes
+                thm.update(applied=False, reason="dropped: together with the mana components it is materially worse than the plain chain on the draft hold-out")
+                base_d, ex_d = base, None
+                tmp_f = os.path.join(tmp_d, "no_themes")
+                os.makedirs(tmp_f, exist_ok=True)
+                dres = draftfmt.fit_final(set_code, games_d, dformats, base_d, tmp_f, n_jobs, seed, int(draft_boot), cx, opts,
+                                          lambda fr, m: prog(0.72, m), rn, memory, validate.MIN_PRIOR_GAMES)
             for f, o_ in dep_d.items():
                 if o_.get("status") == "ok" and o_["hi"] < 0 and o_["gain"] <= -MIN_GAIN:
                     warnings.append(f"{f}: the deployed mana components ({', '.join(comps_d)}) are materially worse than the plain chain on the "
@@ -1536,8 +1573,10 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
         st, ft = dres["stages"][slot], dres["fits"][slot]
         k = ft.k
         enc_ix = {nm: i_ for i_, nm in enumerate(st.enc.names)}
-        draws[f] = _draws(dres["coefs"][slot], k, base, st.ref_row, (enc_ix["mull1"], enc_ix["mull2p"]))
-        draws[f].pop("extra")
+        draws[f] = _draws(dres["coefs"][slot], k, base_d, st.ref_row, (enc_ix["mull1"], enc_ix["mull2p"]))
+        ex_f = draws[f].pop("extra")
+        if thm["applied"]:
+            draws[f]["theme"] = decktheme.slopes(ex_f)
         se_c = ft.card_se
         hc_d = handcheck.kappa_and_flags(ft.beta_total, se_c, psi, psi_se, st.exposure)
         extra_cols[f"beta_{f}"] = _full(space, ft.beta_total)
@@ -1551,7 +1590,8 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
         keep_f = sim_regimes.get(config.format_regime(f)) or config.format_regime(f)
         mull_p = reference.mull_inputs(inp.decks, bkeys, lambda nl_, nc_, r_=keep_f: manasim_mod.mull_split(nl_, nc_, r_))
         deck_coefs = np.hstack([draws[f]["beta"][:, space.nb_ids], draws[f]["theta"]])
-        reference_q[f] = reference.reference_q(base, rows, deck_coefs, draws[f]["ref"], extra=None,
+        reference_q[f] = reference.reference_q(base, rows, deck_coefs, draws[f]["ref"],
+                                               extra=(base_d.D[:, base_d.extra_start:], ex_f) if ex_f.shape[1] else None,
                                                regime=config.format_regime(f) if base.regime_phi else None,
                                                mull=(mull_p, draws[f]["mull"]))
         d_stage_info[f] = draftfmt.stage_summary_named(validate.stage_summary(ft, st))
@@ -1593,11 +1633,13 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
         mo["final"] = opp_final
     if pd_final is not None:
         pdw["final"] = pd_final
+    if thm["applied"]:
+        thm["final"] = {f: decktheme.summary(links, draws[f]["theme"][0], names) for f in dformats}
     audit = _audit(inp)
     R = dict(set_code=set_code, built_at=built_at, code_version=CODE_VERSION, n_games=n_games, n_boot=n_boot, quick=bool(quick),
              seconds=time.time() - t_start, formats=formats, validation=val, warnings=warnings, stages=stage_info,
              cards=card_sections, theta=theta_info, feature_names=fnames, simulator=sim_rows, audit=audit,
-             psi_games=hc_res["n_games"], oppflags=of, recency=rec, attributes=att, crossset=xs, synergy=syn, archcond=acd, matchups=mo, playdraw=pdw,
+             psi_games=hc_res["n_games"], oppflags=of, recency=rec, attributes=att, crossset=xs, synergy=syn, archcond=acd, matchups=mo, playdraw=pdw, themes=thm, validation_draft=val_d,
              archetypes=arch_rep, manasim=mm, sim_version=2 if mm["applied"] else 1, realism=realism, deployed=deployed,
              extra_draft=xd, pickprior=pp_dec, castability=dict(ck, stats=cast_stats, support=support_ref, revision=cast_mod.CAST_REVISION, slack=cast_mod.SLACK,
                               categories={k_: v_ for k_, v_ in cast_mod.category_summary(cards).items()}))
@@ -1654,6 +1696,7 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
                                     source=dict(mo["source"]) if mo["applied"] else {}, pooled=mo.get("pooled") or {},
                                     per_set_reason=mo.get("per_set_reason")),
                 playdraw=_comp_meta(pdw, val, "playdraw", formats, sigma=None if pd_model is None else pd_model.sigma),
+                themes=_comp_meta(thm, val_d, "themes", dformats, n_links=0 if links is None else len(links)),
                 manasim=_comp_meta(mm, val, "manasim", formats, version=2 if mm["applied"] else 1, revision=manasim_mod.SIM2_REVISION,
                                    regimes={f: config.format_regime(f) for f in all_formats},
                                    keep={r: (None if sr.keep is None else [[list(row) for row in m_] for m_ in sr.keep])
@@ -1683,7 +1726,7 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
             prior_stage_used="draft" in dres["stages"],
             prior_stage=(draftfmt.stage_summary_named(validate.stage_summary(dres["fits"]["draft"], dres["stages"]["draft"]))
                          if "draft" in dres["stages"] else None),
-            deployed_components=comps_d, deployed=dep_d)
+            deployed_components=comps_d + (["themes"] if thm["applied"] else []), deployed=dep_d)
     pairs_art = archcols_art = None
     if n_pair_f:
         ca_, cb_ = space.col_of_card[pair_ab[:, 0]], space.col_of_card[pair_ab[:, 1]]
@@ -1691,7 +1734,8 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
                          se={f: fits[f].extra_se[:n_pair_f] for f in formats})
     if n_arch_f:
         archcols_art = dict(ca=ca_cols, se={f: fits[f].extra_se[n_pair_f:n_pair_f + n_arch_f] for f in formats})
-    artifact.save_extras(config.model_dir(set_code), pairs_art, archcols_art, arch, opp_model, formats, playdraw=pd_model)
+    artifact.save_extras(config.model_dir(set_code), pairs_art, archcols_art, arch, opp_model, formats, playdraw=pd_model,
+                         themes=links if thm["applied"] else None)
     artifact.save_artifact(set_code, meta, cards_art, draws, reference_q, html_, R)
     prog(1.0, "Model ready")
     return meta

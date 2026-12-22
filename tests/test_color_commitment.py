@@ -124,6 +124,39 @@ def test_pip_parsing_mana_cost_and_fallbacks():
 # 2. Exact C(1..42) and L(1..42) reconstruction on synthetic drafts
 # ---------------------------------------------------------------------------------------------
 
+def test_files_without_the_first_pick_use_the_picks_from_p1p2_on():
+    """17Lands' TLA, TMT and ECL files: pick 1 of pack 1 is missing from every draft (ECL: from all but one)."""
+    cards = _make_cards_df(with_mana_cost=True, with_betas=True)
+    decks = [["Filler_R", "Filler_G"] * 21, ["Filler_W", "Filler_U"] * 21, ["Filler_B"] * 7 + ["Filler_W"] * 35]
+    rows = [r for i in range(90) for r in _draft_rows(f"d{i}", decks[i % 3], wins=i % 8, losses=3)]
+    whole = CC.compute_from_picks(pl.DataFrame(rows), cards)
+    lacking = [r for r in rows if r["pack_number"] or r["pick_number"]]
+    for extra in ([], _draft_rows("whole", decks[0], wins=3, losses=3)):
+        res = CC.compute_from_picks(pl.DataFrame(lacking + extra), cards)
+        assert res["available"] and res["n_drafts"] == 90 + bool(extra) and res["n_picks"] == 41 and res["first_pick"] == 2
+        assert [(c["pick"], c["label"]) for c in res["curve"]][:: 40] == [(2, "P1p2"), (42, "P3p14")]
+        assert [c["label"] for c in res["checkpoints"]] == [c["label"] for c in whole["checkpoints"]]
+        assert res["curve"][12]["label"] == "P1p14" and res["curve"][13]["label"] == "P2p1"
+        assert set(res["contrasts"]) == {"P1p8", "P1p14"}
+    assert whole["first_pick"] == 1 and whole["n_picks"] == 42
+    # one draft without its first pick among whole ones: that one is left out, as before
+    some = CC.compute_from_picks(pl.DataFrame(rows[1:]), cards)
+    assert some["first_pick"] == 1 and some["n_drafts"] == 89
+
+
+def test_a_saved_summary_from_a_handful_of_drafts_is_made_again(tmp_path):
+    import json
+
+    p = tmp_path / "c.json"
+    d = dict(version=CC.COMMITMENT_VERSION, signature="s", available=True, n_drafts=1, n_total_drafts=99_290)
+    p.write_text(json.dumps(d), encoding="utf-8")
+    assert CC._read_cache(p, "s") is None and CC._read_cache(p, None) is not None        # (a ready-made set has no files to make it from)
+    p.write_text(json.dumps(d | dict(layout=1)), encoding="utf-8")
+    assert CC._read_cache(p, "s") is not None
+    p.write_text(json.dumps(d | dict(n_drafts=99_000)), encoding="utf-8")
+    assert CC._read_cache(p, "s") is not None
+
+
 def test_commitment_curve_exact_values_on_synthetic_drafts():
     cards = _make_cards_df(with_mana_cost=True, with_betas=True)
 
@@ -540,7 +573,7 @@ def test_gui_report_tab_embeds_color_commitment_and_preserves_nav(qapp, tmp_path
             t0 = time.monotonic()
             while time.monotonic() - t0 < 30.0:
                 QApplication.processEvents()
-                if tab._loaded_key == (sc, fmt) and not tab.task.running:
+                if tab._loaded_key == (sc, fmt) and tab.settled():
                     return
                 time.sleep(0.01)
             raise AssertionError(f"timed out loading {sc} {fmt}; errors={errors[-1:]}")
@@ -550,6 +583,7 @@ def test_gui_report_tab_embeds_color_commitment_and_preserves_nav(qapp, tmp_path
         nav_labels = [tab.nav.item(i).text() for i in range(tab.nav.count())]
         assert nav_labels[:4] == ["Set at a glance", "Summary", "Color pairs", "Cards"]
         tab.set_mode("draft")                       # (Limited Lab: the Drafting sections show in Draft mode; Sealed nav checked above)
+        wait_loaded("TST", "bo3")
         assert "commitment" in tab._secs
 
         csec = tab._secs["commitment"]

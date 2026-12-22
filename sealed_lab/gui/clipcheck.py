@@ -24,11 +24,10 @@ Each :class:`Finding` carries the widget class, a path of objectNames / classes,
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from PySide6 import QtGui
-from PySide6.QtCore import QModelIndex, QPoint, QRect, Qt
+from PySide6.QtCore import QModelIndex, QPoint, Qt
 from PySide6.QtGui import QFontMetrics, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractButton,

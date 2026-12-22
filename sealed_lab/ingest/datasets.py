@@ -21,6 +21,10 @@ how a local copy is judged:
 * UNREGISTERED  the local file is current, but the app still uses another (older) file for that set/kind/event: only
             registering is needed, nothing to download.
 
+A ready-made set (`sealed_lab/bundled.py`: it came with the app, calculated, without the 17Lands files) is not judged by what is on the
+disk but by what it was made from: while 17Lands has nothing newer, none of its files is reported.  When something is newer, all its files
+are: calculating the set on this computer needs every one of them (NEEDED: not newer, but not on this computer either).
+
 Only what matters to the app is reported: game_data and replay_data of Sealed / TradSealed / PremierDraft / TradDraft (any other
 event only when a local copy exists), draft_data as optional.  To stay quick only the files of "priority" sets are HEAD-ed (sets
 known to the app plus the newest few sets); other sets of the data folder only when 17lands' own "last updated" date is newer
@@ -115,7 +119,7 @@ class DatasetItem:
     kind: str
     set_code: str
     event: str
-    status: str                       # new | updated | unregistered
+    status: str                       # new | updated | needed | unregistered
     size: int | None = None           # server size in bytes (None if the HEAD failed)
     last_modified: str = ""           # server Last-Modified, ISO 8601 UTC
     etag: str = ""
@@ -253,14 +257,14 @@ def _normalise_state(d: dict) -> dict:
 
 
 def load_state() -> dict:
+    from sealed_lab.ingest import registry
+
     try:
-        d = json.loads(state_path().read_text(encoding="utf-8"))
+        d = json.loads(registry.read_text_patient(state_path()))
         return _normalise_state(d) if isinstance(d, dict) else {}
     except OSError:
         return {}
     except ValueError:
-        from sealed_lab.ingest import registry
-
         registry.quarantine(state_path())
         return {}
 
@@ -365,7 +369,7 @@ def parse_api_listing(rows) -> RemoteListing:
     that are not objects, rows without `urls`, unknown keys under `urls`, non-string links, links to other hosts and file names that
     are not plain dataset names are skipped; each link goes through `_remote_file` like the Prismic ones."""
     if not isinstance(rows, list):
-        raise ValueError("unexpected 17lands API response")
+        raise ValueError("unexpected 17Lands API response")
     seen: dict[str, RemoteFile] = {}
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("urls"), dict):
@@ -394,7 +398,7 @@ def _check_download_redirect(r) -> None:
     """Reject a response whose final URL (after redirects) left DOWNLOAD_HOST."""
     final = getattr(r, "url", None)
     if isinstance(final, str) and final and not canonical_url(final).startswith(DOWNLOAD_HOST):
-        raise ValueError(f"Refusing redirect outside 17lands' file host: {final}")
+        raise ValueError(f"Refusing redirect outside 17Lands' file host: {final}")
 
 
 def list_remote(session=None, timeout: float = 10.0) -> RemoteListing:
@@ -412,9 +416,9 @@ def list_remote(session=None, timeout: float = 10.0) -> RemoteListing:
                 close()
         if listing.files:
             return listing
-        log.warning("17lands API listed no valid dataset file; trying Prismic")
+        log.warning("17Lands API listed no valid dataset file; trying Prismic")
     except Exception as e:  # noqa: BLE001 - any failure of the API means: use the older source
-        log.warning("17lands API listing failed (%s: %s); trying Prismic", type(e).__name__, e)
+        log.warning("17Lands API listing failed (%s: %s); trying Prismic", type(e).__name__, e)
     return list_remote_prismic(s, timeout)
 
 
@@ -530,6 +534,7 @@ def _registry_view() -> tuple[set[str], dict[str, dict[tuple[str, str], dict]]]:
         try:
             reg[s] = {(d.get("kind"), d.get("event")): d for d in registry.entries(s)}
         except Exception:  # noqa: BLE001
+            log.warning("_registry_view: failed, carrying on without it", exc_info=True)
             reg[s] = {}
     return sets, reg
 
@@ -660,6 +665,62 @@ def _norm(p: str) -> str:
     return os.path.normcase(os.path.abspath(p))
 
 
+NEEDED_REASON = "not newer, but calculating this set on your computer needs it"
+
+
+def _made_at(set_code: str) -> float | None:
+    """When the model of a set was calculated (time stamp)."""
+    try:
+        meta = json.loads((config.model_dir(set_code) / "meta.json").read_text(encoding="utf-8"))
+        return _iso_to_ts(meta.get("built_at"))
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _newer_than_ready_made(it: DatasetItem, src: dict[str, int | None], made: float | None, provisional: bool) -> bool:
+    """Does 17Lands' file hold something a ready-made set was not made from?  `src`: the files it was made from with their sizes; a file it
+    was made without, or whose size was not recorded, counts when 17Lands published it after the set was calculated."""
+    if it.optional and not (provisional and config.canonical_event(it.event) == "PremierDraft"):
+        return False                                     # (pick files are no reason to calculate, except for a set made from them)
+    size = src.get(it.name.lower())
+    if size is not None and it.size is not None:
+        return size != it.size
+    lm = _iso_to_ts(it.last_modified)
+    return lm is not None and made is not None and lm > made
+
+
+def _ready_made_items(items: list[DatasetItem], unread: set[str]) -> list[DatasetItem]:
+    """`items` without the files of ready-made sets that already hold everything 17Lands has (see the module text).  `unread`: sets with a
+    file the server did not answer for; an update of such a set would calculate it from a part of its files, so it waits for the next check."""
+    from sealed_lab import bundled, provisional
+
+    out: list[DatasetItem] = []
+    by_set: dict[str, list[DatasetItem]] = {}
+    for it in items:
+        by_set.setdefault(it.set_code, []).append(it)
+    for code, its in by_set.items():
+        try:
+            ready = config.valid_set_code(code) == code and bundled.is_ready_made(code)
+        except (OSError, ValueError):
+            ready = False
+        if not ready:
+            out += its
+            continue
+        src, made, prov = bundled.sources(code), _made_at(code), provisional.is_provisional(code)
+        newer = [it for it in its if _newer_than_ready_made(it, src, made, prov)]
+        if not newer or code in unread:
+            continue
+        for it in its:
+            if it in newer:
+                it.status = "updated" if it.name.lower() in src else "new"
+                it.reason = "newer than the data of the ready-made set"
+            elif not it.optional and it.status == "new":
+                it.status = "needed"
+                it.reason = NEEDED_REASON
+        out += its
+    return out
+
+
 def check(data_dir: str | None = None, force: bool = False, session=None, budget: float = HEAD_BUDGET_S) -> DatasetCheck:
     """New / updated / unregistered 17lands files compared with the local data folder.  Never raises."""
     t0 = time.monotonic()
@@ -690,7 +751,7 @@ def _check(res: DatasetCheck, data_dir: str, force: bool, session, budget: float
         try:
             listing = list_remote(sess)
         except Exception as e:  # noqa: BLE001
-            res.error = f"offline or 17lands unreachable ({type(e).__name__})"
+            res.error = f"offline or 17Lands unreachable ({type(e).__name__})"
             res.notes.append(res.error)
             return
         files, res.published = listing.files, listing.published
@@ -734,9 +795,12 @@ def _check(res: DatasetCheck, data_dir: str, force: bool, session, budget: float
                 stored[rf.url] = {**prev, **h, "seen_at": now}
 
     items: list[DatasetItem] = []
+    unread: set[str] = set()
     for rf in cands:
         h = heads.get(rf.url)
         if h is None:
+            if rf.kind not in OPTIONAL_KINDS:
+                unread.add(rf.set_code)
             continue
         stem = _stem(rf.name) or ""
         locals_ = local.get(stem)
@@ -759,6 +823,7 @@ def _check(res: DatasetCheck, data_dir: str, force: bool, session, budget: float
                 if why:
                     items.append(DatasetItem(status="unregistered", reason=f"current copy on disk, not loaded: {why}",
                                              local_path=lf.path, local_size=lf.size, **base))
+    items = _ready_made_items(items, unread)
 
     dismissed: dict[str, str] = state.get("dismissed") or {}
     if not force:
@@ -791,7 +856,9 @@ def registry_sets() -> set[str]:
 def items_for_set(set_code: str, data_dir: str | None = None) -> list[DatasetItem]:
     """The files 17lands lists for a set (stored listing, no network) that are not in the data folder yet, as `DatasetItem`s ready for
     `download`: game / replay data of Sealed, TradSealed, PremierDraft, TradDraft (draft data optional, not pre-selected).  Empty when
-    the set is not in the stored listing."""
+    the set is not in the stored listing.  For a ready-made set they are what a calculation on this computer needs (NEEDED)."""
+    from sealed_lab import bundled
+
     sc = set_code.upper()
     state = load_state()
     remote = [RemoteFile(**d) for d in (state.get("remote") or []) if str(d.get("set_code", "")).upper() == sc]
@@ -799,15 +866,18 @@ def items_for_set(set_code: str, data_dir: str | None = None) -> list[DatasetIte
     stored = state.get("files") or {}
     has_model = bool(config.valid_set_code(sc) and (config.model_dir(sc) / "meta.json").exists())
     in_app = sc in registry_sets()
+    ready = bool(config.valid_set_code(sc)) and bundled.read_marker(sc) is not None
     combined = {(rf.kind, config.canonical_event(rf.event)) for rf in remote if config.is_combined_event(rf.event)}
     out: list[DatasetItem] = []
     for rf in remote:
         if not _wanted(rf, False) or local.get(_stem(rf.name) or "") or (rf.kind, rf.event) in combined:
             continue
         h = stored.get(rf.url) or {}
-        out.append(DatasetItem(url=rf.url, name=rf.name, kind=rf.kind, set_code=sc, event=rf.event, status="new", size=h.get("size"),
-                               last_modified=h.get("last_modified", ""), etag=h.get("etag", ""), optional=rf.kind in OPTIONAL_KINDS,
-                               set_has_model=has_model, set_in_app=in_app, reason="not in your data folder", row_date=rf.row_date))
+        needed = ready and rf.kind not in OPTIONAL_KINDS
+        out.append(DatasetItem(url=rf.url, name=rf.name, kind=rf.kind, set_code=sc, event=rf.event, status="needed" if needed else "new",
+                               size=h.get("size"), last_modified=h.get("last_modified", ""), etag=h.get("etag", ""),
+                               optional=rf.kind in OPTIONAL_KINDS, set_has_model=has_model, set_in_app=in_app,
+                               reason=NEEDED_REASON if needed else "not in your data folder", row_date=rf.row_date))
     out.sort(key=lambda i: (KIND_ORDER.get(i.kind, 9), i.event))
     return out
 
@@ -851,7 +921,7 @@ def download_one(item: DatasetItem, dest: Path, on_bytes: Callable[[int], None] 
     """Stream `item.url` to `<dest>.part`, check the size, rename.  Returns bytes written; raises Cancelled / OSError / requests errors."""
     url = canonical_url(item.url)
     if not url.startswith(DOWNLOAD_HOST):
-        raise ValueError(f"Refusing to download from outside 17lands' file host: {item.url}")
+        raise ValueError(f"Refusing to download from outside 17Lands' file host: {item.url}")
     s = session or _session()
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
