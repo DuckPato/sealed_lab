@@ -73,9 +73,10 @@ _LOCK = threading.RLock()
 _CACHE: dict[str, tuple[tuple, "_SetIndex"]] = {}
 _CACHE_KEEP = 3
 _MS_CACHE: dict[str, tuple[tuple, pl.DataFrame]] = {}
+_MS_SCALED: dict[str, tuple[tuple, pl.DataFrame, pl.DataFrame]] = {}        # the same on the score's scale (`_on_score_scale`)
 _MS_FILE, _MS_STAMP = "deck_scores.parquet", "deck_scores.json"
 _MS_BUSY: dict[str, threading.Lock] = {}     # one model-score computation per set at a time
-_MS_VERSION = 2
+_MS_VERSION = 3
 
 
 def _wilson_ci(wins: int, games: int, z: float = 1.96) -> tuple[float, float] | None:
@@ -351,6 +352,7 @@ def clear_cache() -> None:
     with _LOCK:
         _CACHE.clear()
         _MS_CACHE.clear()
+        _MS_SCALED.clear()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -491,7 +493,7 @@ def search(set_code: str, card: str | int | None = None, events: list[str] | Non
     `min_skill`: minimum pilot `skill` (17Lands user_game_win_rate_bucket, e.g. 0.55 or 0.60).
     `min_rank`: minimum Arena rank tier ("Platinum", "Diamond", "Mythic", ...).
     `ranks`: keep only these Arena rank tiers (["Diamond", "Mythic"], ...); runs without a rank are left out when it is given.
-    `sort="model"`: by the set model's score of the deck (the deck scorer's percentile among real builds), Sealed runs only; the
+    `sort="model"`: by the set model's score of the deck (the deck scorer's own), Sealed runs only; the
     first such search of a set scores every Sealed build once (`model_scores`), later ones read the cached scores.
     `trophy_only`: keep only trophy runs (reached the event's max wins).
     `min_lands` / `max_lands`: filter by build land count (`decks.parquet`).
@@ -561,9 +563,41 @@ def _write_model_scores(dest: Path, stamp: tuple, df: pl.DataFrame) -> None:
     tmp_j.replace(dest / _MS_STAMP)
 
 
+def _on_score_scale(sc: str, df: pl.DataFrame) -> pl.DataFrame:
+    """The table with `model_score` on the deck scorer's scale.  The file keeps each deck's strength (`model_safe`) and
+    the share of players' decks with a lower win rate; the score itself is worked out here when the set has `best_decks`."""
+    from sealed_lab import best_decks
+
+    try:
+        stamp = (id(df), (model_dir(sc) / best_decks.FILE).stat().st_mtime_ns)
+    except OSError:
+        stamp = (id(df), 0)
+    hit = _MS_SCALED.get(sc)
+    if hit is not None and hit[0] == stamp:
+        return hit[2]
+    out, field = df, best_decks.read(model_dir(sc), sc) if stamp[1] else {}
+    if field:
+        s, f = df["model_score"].to_numpy().astype(float).copy(), df["fmt"].to_numpy()
+        for fmt, v in field.items():
+            m = f == fmt
+            if m.any():
+                x = df["model_safe"].to_numpy()[m]
+                s[m] = (100.0 * np.interp(x, v["players"], np.linspace(0.0, 1.0, len(v["players"]))) + best_decks.rank_many(v["best"], x)) / 2.0
+        out = df.with_columns(pl.Series("model_score", s, dtype=pl.Float32))
+    out = out.drop("model_safe", strict=False)
+    _MS_SCALED[sc] = (stamp, df, out)                  # (`df` is kept so that its id stays its own)
+    return out
+
+
 def cached_model_scores(set_code: str) -> pl.DataFrame | None:
     """The model scores of the set's Sealed decks if they were already computed for this model and corpus (memory, then the file
     next to the model), else None.  Never computes: cheap enough to call on every search."""
+    df = _cached_shares(set_code)
+    return None if df is None else _on_score_scale(set_code.upper(), df)
+
+
+def _cached_shares(set_code: str) -> pl.DataFrame | None:
+    """The file's own table: `model_score` = share of players' decks beaten."""
     sc = set_code.upper()
     stamp = _model_stamp(sc)
     if stamp is None:
@@ -598,11 +632,11 @@ def model_scores(set_code: str, progress=None, cancel: threading.Event | None = 
     sc = set_code.upper()
     with _LOCK:                                # the search lock (re-entrant): searches already hold it when they call this
         stamp = _model_stamp(sc)
-        hit = cached_model_scores(sc)
+        hit = _cached_shares(sc)
         if hit is not None:
             if write_dir is not None and stamp is not None:
                 _write_model_scores(Path(write_dir), stamp, hit)
-            return hit
+            return _on_score_scale(sc, hit)
         if stamp is None:
             raise ValueError(f"{sc} has no model yet: calculate the set to sort decks by model score")
         busy = _MS_BUSY.setdefault(sc, threading.Lock())
@@ -610,11 +644,11 @@ def model_scores(set_code: str, progress=None, cancel: threading.Event | None = 
     # the Deck Search tab keep answering meanwhile (it held the lock for the whole loop: every search waited minutes).
     with busy:
         with _LOCK:
-            hit = cached_model_scores(sc)      # another thread finished it while this one waited
+            hit = _cached_shares(sc)           # another thread finished it while this one waited
             if hit is not None:
                 if write_dir is not None:
                     _write_model_scores(Path(write_dir), stamp, hit)
-                return hit
+                return _on_score_scale(sc, hit)
             from sealed_lab.deck import builder
 
             model = builder.load_model(sc)
@@ -637,7 +671,7 @@ def model_scores(set_code: str, progress=None, cancel: threading.Event | None = 
         for k, c, n in dc.iter_rows():
             if n and n > 0:
                 decks.setdefault(int(k), {})[int(c)] = int(n)
-        rows_k, rows_f, rows_q, rows_s = [], [], [], []
+        rows_k, rows_f, rows_q, rows_s, rows_l = [], [], [], [], []
         todo = b.rows()
         n_all = max(len(todo), 1)
         for i, (k, f) in enumerate(todo):
@@ -652,7 +686,7 @@ def model_scores(set_code: str, progress=None, cancel: threading.Event | None = 
             try:
                 mf = score_fmt.get(f, f)
                 q = float(model.q(deck, mf))
-                pct = float(model.percentile(q, mf))
+                pct, low = float(model.percentile(q, mf)), float(model.safe_logit(deck, mf))
             except Exception:  # noqa: BLE001 - one odd deck must not stop the others
                 log.debug("model score of deck %s (%s) failed", k, f, exc_info=True)
                 continue
@@ -660,8 +694,9 @@ def model_scores(set_code: str, progress=None, cancel: threading.Event | None = 
             rows_f.append(f)
             rows_q.append(q)
             rows_s.append(pct)
+            rows_l.append(low)
         df = pl.DataFrame(dict(deck_key=pl.Series(rows_k, dtype=pl.Int64), fmt=pl.Series(rows_f, dtype=pl.String),
-                               model_q=pl.Series(rows_q, dtype=pl.Float32), model_score=pl.Series(rows_s, dtype=pl.Float32)))
+                               model_q=pl.Series(rows_q, dtype=pl.Float32), model_score=pl.Series(rows_s, dtype=pl.Float32), model_safe=pl.Series(rows_l, dtype=pl.Float32)))
         if progress is not None:
             progress(1.0, f"Scored {df.height:,} real decks")
         with _LOCK:
@@ -673,7 +708,7 @@ def model_scores(set_code: str, progress=None, cancel: threading.Event | None = 
                 _write_model_scores(dest, stamp, df)
             except OSError:
                 log.warning("could not save the model scores of %s", sc, exc_info=True)
-        return df
+        return _on_score_scale(sc, df)
 
 
 def _parse_includes(idx: _SetIndex, card: str | int | None,

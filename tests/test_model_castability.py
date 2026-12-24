@@ -458,8 +458,8 @@ def test_ctx_logit_equals_setmodel(calc, model, force, monkeypatch):
         ctx = Ctx(model, fmt)
         for deck in _synth_decks(model):
             a = model.logit(deck, fmt)
-            assert ctx.logit(deck) == pytest.approx(a, abs=1e-9)
-            assert np.allclose(ctx.logit_draws(deck), model.logit(deck, fmt, draws=True), atol=1e-9)
+            assert ctx.logit(deck) == pytest.approx(model.safe_logit(deck, fmt), abs=1e-9)
+            assert np.allclose(ctx.logit_draws(deck), model.safe_logit(deck, fmt, draws=True), atol=1e-9)
             ev = model.evaluate(deck, fmt)
             assert ev.game_wr == pytest.approx(float(1 / (1 + np.exp(-a))), abs=1e-9)
 

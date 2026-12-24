@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
-from scipy.special import expit
+from scipy.special import expit, logit
 
 from sealed_lab import CODE_VERSION, config
 from sealed_lab.model import castability, structure
@@ -67,6 +67,11 @@ def _atomic_write(path: Path, data: bytes) -> None:
 # SetModel
 # ---------------------------------------------------------------------------------------------
 
+# How sure a card's value is (docs/builder_confidence, passed 2026-12-24 for Sealed decks): wherever decks are compared, a spell counts at the low
+# end of its 95% range.  Values and win rates that are shown never change.  0 = compare by the plain estimates, as before 1.2.
+CAUTION = 1.96
+
+
 class SetModel:
     set_code: str
     formats: list[str]
@@ -84,6 +89,8 @@ class SetModel:
         self.sd = np.asarray(meta["phi_sd"], dtype=float)
         self._draws = draws
         self._ref = reference
+        self.field: dict[str, dict[str, np.ndarray]] = {}    # the best decks of other pools (`sealed_lab.best_decks`); {} = not computed
+        self.speed: dict = {}                                # game length per card (`sealed_lab.deck_speed`), information only; {} = not computed
         self._ca = CardArrays.from_df(cards)
         self._names = cards.sort("card_id")["name"].to_list()
         self._is_basic = cards.sort("card_id")["is_basic"].to_numpy()
@@ -288,7 +295,20 @@ class SetModel:
                 log.warning("%s: the corpus was rebuilt after the model (%s vs %s); recalculate the set", set_code, man["built_at"], built)
         except (OSError, ValueError, AttributeError):
             pass
-        return cls(set_code, meta, cards, draws, reference, extras=extras)
+        m = cls(set_code, meta, cards, draws, reference, extras=extras)
+        try:
+            from sealed_lab import best_decks
+
+            m.field = best_decks.read(d, set_code)
+        except Exception:  # noqa: BLE001 - the score then compares with players' decks alone
+            log.warning("%s: the best decks of other pools could not be read", set_code, exc_info=True)
+        try:
+            from sealed_lab import deck_speed
+
+            m.speed = deck_speed.read(d, set_code)
+        except Exception:  # noqa: BLE001 - the panel then says nothing about it
+            log.warning("%s: the deck speed could not be read", set_code, exc_info=True)
+        return m
 
     # ----------------------------------------------------------------- features
     @property
@@ -434,6 +454,22 @@ class SetModel:
         L = L + self.mull_cost(deck, fmt, draws)
         return L if draws else float(L[0])
 
+    def caution(self, fmt: str) -> np.ndarray | None:
+        """What each card loses (logit per copy) when decks are compared: `CAUTION` standard errors of a spell's value, nothing for lands.
+        None for drafted decks and for a model made from draft pick files: the rule was tested on Sealed decks with game data only."""
+        if not CAUTION or config.is_draft_format(fmt) or self.meta.get("provisional"):
+            return None
+        se = np.nan_to_num(np.asarray(self.card_se(fmt), dtype=float), nan=0.0)
+        return np.where(np.asarray(self._ca.is_land, dtype=bool), 0.0, CAUTION * se)
+
+    def safe_logit(self, deck: dict[int, int], fmt: str, draws: bool = False):
+        """`logit` with every spell at the low end of its range: what decks are ranked by (only differences between decks mean something)."""
+        L, c = self.logit(deck, fmt, draws), self.caution(fmt)
+        if c is None:
+            return L
+        ids, _, w = self.deck_weights(deck, fmt)
+        return L - float(c[ids] @ w)
+
     def q(self, deck: dict[int, int], fmt: str, draws: bool = False):
         L = self.logit(deck, fmt, draws)
         return expit(L)
@@ -454,6 +490,48 @@ class SetModel:
             r = ref[min(b, ref.shape[0] - 1)]
             out[b] = 100.0 * (np.searchsorted(r, q[b], side="left") + np.searchsorted(r, q[b], side="right")) / (2.0 * len(r))
         return out
+
+    def shares(self, safe: float, fmt: str, draw: int = 0) -> tuple[float, float | None]:
+        """(share of players' decks beaten, share of the best decks of other pools beaten), 0..100, for a deck's `safe_logit`.
+
+        The second is None without the set's `best_decks` file; the first is then read off the plain win rates' reference by the caller.
+        Both groups are known under the full-data fit only: a bootstrap draw moves the level of every deck, so its value is first put
+        back on the full fit's level (the middle of the players' decks under both)."""
+        from sealed_lab.best_decks import rank
+
+        f = self.field[fmt]
+        if draw:
+            ref = self._ref[fmt]
+            safe = float(safe - logit(np.median(ref[min(draw, ref.shape[0] - 1)])) + logit(np.median(ref[0])))
+        return 100.0 * float(np.interp(safe, f["players"], np.linspace(0.0, 1.0, len(f["players"])))), rank(f["best"], safe)
+
+    def score_parts(self, safe: float, q: float, fmt: str, draw: int = 0) -> tuple[float, float, float | None]:
+        """(score 0-100, players' decks beaten, best decks of other pools beaten or None).
+
+        The score is the mean of the two shares, with every spell at the low end of its range.  A set without `best_decks` keeps the
+        share of players' decks with a lower plain win rate."""
+        if fmt not in self.field:
+            a = self.percentile(q, fmt, min(draw, self._ref[fmt].shape[0] - 1))
+            return a, a, None
+        a, b = self.shares(safe, fmt, draw)
+        return (a + b) / 2.0, a, b
+
+    def deck_speed(self, deck: dict[int, int], fmt: str) -> dict | None:
+        """How long this deck's games last and what playing first is worth to it (`deck_speed.of_deck`), None when the set has no numbers."""
+        from sealed_lab.deck_speed import of_deck
+
+        return of_deck(self.speed, deck, fmt) if self.speed else None
+
+    def quality(self, deck: dict[int, int], fmt: str) -> tuple[float, float | None]:
+        """(average value of the deck's nonland cards in points of win rate, its rank 0..100 counted as in `shares`, or None)."""
+        from sealed_lab.best_decks import card_quality, rank
+
+        ids = [c for c, n in deck.items() if n > 0 and 0 <= c < self._ca.n]
+        v = card_quality(ids, [deck[c] for c in ids], self._draws[fmt]["beta"][0], self._ca.is_land)
+        f = self.field.get(fmt)
+        if f is None:
+            return v, None
+        return v, (100.0 * float(np.interp(v, f["players_quality"], np.linspace(0.0, 1.0, len(f["players_quality"])))) + rank(f["quality"], v)) / 2.0
 
     def card_beta(self, fmt: str) -> np.ndarray:
         self._check_fmt(fmt)
@@ -486,15 +564,17 @@ class SetModel:
         L = L + mull
         q = expit(L)
         q0 = float(q[0])
+        kappa = self.caution(fmt)
+        safe = L if kappa is None else L - float(kappa[ids] @ self.deck_weights(deck, fmt)[2])
         lo_p, hi_p = INTERVAL
         if len(q) >= 3:
             rep = q[1:]
             lo, hi = float(np.percentile(rep, lo_p)), float(np.percentile(rep, hi_p))
-            pct = self.percentiles(q, fmt)
+            pct = np.array([self.score_parts(float(s), float(x), fmt, b)[0] for b, (s, x) in enumerate(zip(safe, q))])
             s_lo, s_hi = float(np.percentile(pct[1:], lo_p)), float(np.percentile(pct[1:], hi_p))
         else:
             lo = hi = q0
-            pct = self.percentiles(q, fmt)
+            pct = np.array([self.score_parts(float(safe[0]), q0, fmt)[0]])
             s_lo = s_hi = float(pct[0])
         lo, hi = min(lo, q0), max(hi, q0)
         score = float(pct[0])
@@ -558,6 +638,8 @@ class SetModel:
                 breakdown["archetype"] = float(at[0])
         if theme is not None:
             breakdown["themes"] = float(theme[0])
+        quality, q_rank = self.quality(deck, fmt)
+        shares = self.score_parts(float(safe[0]), q0, fmt)
         support, sup_err = self._support(deck, fmt)
         if sup_err:
             warnings.append(sup_err)
@@ -565,7 +647,8 @@ class SetModel:
         return DeckEval(cards=lines, colors=colors, splash=splash, game_wr=q0, game_wr_lo=lo, game_wr_hi=hi,
                         match_wr=match_win_prob(q0) if config.is_bo3_format(fmt) else None, score=score, score_lo=s_lo, score_hi=s_hi,
                         exp_wins=exp_w, p_max_wins=p_max, breakdown=breakdown, mana=mana_stats, warnings=warnings,
-                        support=support)
+                        support=support, safe=float(safe[0]), vs_players=shares[1], vs_best=shares[2], quality_pp=quality, quality_rank=q_rank,
+                        speed=self.deck_speed(deck, fmt))
 
     def _support(self, deck: dict[int, int], fmt: str) -> tuple[list[str], str]:
         """(outside-the-data flags, error message): a failure is reported to the user, never silently an empty list."""

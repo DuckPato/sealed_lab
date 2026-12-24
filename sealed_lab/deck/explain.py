@@ -579,7 +579,7 @@ def _ctx_for(model, fmt: str):
 
 def _reduce(base_wr: float, pairs: dict[tuple[int, int], tuple], locked: dict[int, int],
             excluded: set[int], n_suggest: int, complete: bool, n_eval: int, t0: float,
-            is_basic: np.ndarray | None = None) -> SwapAnalysis:
+            is_basic: np.ndarray | None = None, unsafe: set[tuple[int, int]] = frozenset()) -> SwapAnalysis:
     out = SwapAnalysis(base_wr=base_wr, complete=complete, n_eval=n_eval, seconds=time.monotonic() - t0)
     for (o, i), (g, p, *rest) in pairs.items():
         s = Swap(o, i, g, p, rest[0] if rest else None)
@@ -595,7 +595,7 @@ def _reduce(base_wr: float, pairs: dict[tuple[int, int], tuple], locked: dict[in
     for (o, i), (g, p, *rest) in sorted(pairs.items(), key=lambda kv: -kv[1][0]):
         if g <= 1e-4 or len(out.suggestions) >= n_suggest:
             break
-        if o in used_o or i in used_i or i in excluded or (o in locked and locked[o] >= 1):
+        if (o, i) in unsafe or o in used_o or i in used_i or i in excluded or (o in locked and locked[o] >= 1):
             continue
         used_o.add(o)
         used_i.add(i)
@@ -631,7 +631,7 @@ def swap_analysis(model, deck: dict[int, int], pool: dict[int, int], fmt: str, l
         mu, sd = ctx.mu, ctx.sd
         phi0 = ctx.phi(deck)
         z0 = (phi0 - mu) / sd
-        L0 = ctx.logit(deck)
+        L0 = model.logit(deck, fmt)
         cast_on = ctx.cast_applied
         w0i, w0 = ctx.weights(deck)                                # effective copies (copies x castability with castability)
         E0 = None
@@ -716,6 +716,7 @@ def swap_analysis(model, deck: dict[int, int], pool: dict[int, int], fmt: str, l
             pairs_todo += [(int(lo_ids[a]), int(li_ids[b])) for a, b in sel]
 
         results: dict[tuple[int, int], tuple[float, float | None]] = {}
+        unsafe: set[tuple[int, int]] = set()                       # swaps that are no better at the low end: never suggested
         n_eval = 0
         last_emit = time.monotonic()
         has_boot = Bb.shape[0] > 1
@@ -750,8 +751,13 @@ def swap_analysis(model, deck: dict[int, int], pool: dict[int, int], fmt: str, l
                 dL = dL + model.mull_cost(nd, fmt, True) - m0          # a land <-> spell swap changes the mulligan rate
             gain = 100.0 * float(expit(L0 + dL[0]) - base)
             p = float(np.mean(dL[1:] > 0)) if has_boot else None
+            if ctx.caution is not None:                            # the same swap with every spell at the low end of its range
+                kap = ctx.caution
+                less = float(kap[w1i] @ w1 - kap[w0i] @ w0) if cast_on else float(kap[i] - kap[o])
+                if dL[0] - less <= 0:
+                    unsafe.add((o, i))
             if E0 is not None:
-                L_avg = float(ctx.logit(deck))
+                L_avg = float(model.logit(deck, fmt))
                 dE = float(E0[w1i] @ w1 - E0[w0i] @ w0) if cast_on else float(E0[i] - E0[o])
                 gavg = 100.0 * float(expit(L_avg + dL[0] - dE) - expit(L_avg))
                 results[(o, i)] = (gain, p, gavg)
@@ -761,5 +767,5 @@ def swap_analysis(model, deck: dict[int, int], pool: dict[int, int], fmt: str, l
             now = time.monotonic()
             if on_partial is not None and now - last_emit >= partial_every:
                 last_emit = now
-                on_partial(_reduce(base, results, locked, excluded, n_suggest, False, n_eval, t0, ca.is_basic))
-        return _reduce(base, results, locked, excluded, n_suggest, True, n_eval, t0, ca.is_basic)
+                on_partial(_reduce(base, results, locked, excluded, n_suggest, False, n_eval, t0, ca.is_basic, unsafe))
+        return _reduce(base, results, locked, excluded, n_suggest, True, n_eval, t0, ca.is_basic, unsafe)

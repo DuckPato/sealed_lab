@@ -14,6 +14,7 @@ from sealed_lab.types import ScoreResult
 log = logging.getLogger(__name__)
 
 Progress = Callable[[float, str], None]
+PP = 24.75                       # logit -> points of win rate
 
 
 def score(model: SetModel, main: dict[int, int], side: dict[int, int] | None, fmt: str,
@@ -22,7 +23,8 @@ def score(model: SetModel, main: dict[int, int], side: dict[int, int] | None, fm
 
     Decks that are not 40 cards are still scored (the evaluation carries a warning).  With a sideboard, the builder
     is run on main + side (the user's deck is always one of its starting points, so the result is never worse than
-    the deck) and `efficiency_pp = (game WR of the deck - game WR of the best build) in pp`, which is <= 0 (None for a list
+    the deck) and `efficiency_pp` = strength of the deck minus that of the best build, in points of win rate with every spell at the low
+    end of its range (`SetModel.safe_logit`), which is <= 0 (None for a list
     that is not 40 cards: the two win rates cannot be compared).
     """
     if fmt not in model.formats:
@@ -43,7 +45,7 @@ def score(model: SetModel, main: dict[int, int], side: dict[int, int] | None, fm
         # the best build = representative of the top deck family (best under the full-data fit over the candidates of all draws)
         res = builder.build(model, pool, fmt, n_decks=1, progress=progress, cancel=cancel, start_decks=start, families=True)
         best = res.decks[0]
-        eff = 100.0 * (deck.game_wr - best.game_wr)
+        eff = PP * (deck.safe - best.safe)            # as the builder compares them: every spell at the low end of its range
         if eff > 0:      # cannot happen when the deck was a start point; guards against rounding
             eff = 0.0
         n = sum(main.values())
@@ -53,7 +55,7 @@ def score(model: SetModel, main: dict[int, int], side: dict[int, int] | None, fm
                             + ("Use Build to find the best deck from these cards." if n > builder.DECK_SIZE else "Add cards, or use Build to fill it."))
         elif eff < -1e-9:
             alt = best
-            tip = _tip(model, main, builder_deck(res, model), deck.game_wr, best.game_wr)
+            tip = _tip(model, main, builder_deck(res, model), -eff)
             if tip:
                 warnings.append(tip)
         else:
@@ -67,7 +69,7 @@ def builder_deck(res, model: SetModel) -> dict[int, int]:
     return {c.card_id: c.count for c in res.decks[0].cards if c.card_id is not None}
 
 
-def _tip(model: SetModel, main: dict[int, int], best: dict[int, int], q_user: float, q_best: float) -> str:
+def _tip(model: SetModel, main: dict[int, int], best: dict[int, int], gain_pp: float) -> str:
     names = model.cards.sort("card_id")["name"].to_list()
     is_basic = model.cards.sort("card_id")["is_basic"].to_list()
     add: dict[str, int] = {}
@@ -84,7 +86,7 @@ def _tip(model: SetModel, main: dict[int, int], best: dict[int, int], q_user: fl
         items = [f"{n}x {k}" if n > 1 else k for k, n in sorted(d.items(), key=lambda kv: -kv[1])]
         return ", ".join(items[:6]) + (f" and {len(items) - 6} more" if len(items) > 6 else "") if items else "nothing"
 
-    return (f"Tip: the best build from your pool (+{100 * (q_best - q_user):.1f}pp game win rate) plays {fmt(add)} "
+    return (f"Tip: the best build from your pool (+{gain_pp:.1f} points, little-known cards counted low) plays {fmt(add)} "
             f"instead of {fmt(cut)}.")
 
 

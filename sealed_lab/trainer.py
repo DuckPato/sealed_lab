@@ -280,8 +280,8 @@ def sample_trainer_pool(set_code: str, fmt: str = "bo3", min_skill: float = DEFA
                         rejected_cache.add(row["draft_id"])
                         dirty = True
                         continue
-                    cmp = draw_subset_comparison(model.logit(best_counts, fmt, draws=True),
-                                                 model.logit(pdeck, fmt, draws=True), odd_draws)
+                    cmp = draw_subset_comparison(model.safe_logit(best_counts, fmt, draws=True),
+                                                 model.safe_logit(pdeck, fmt, draws=True), odd_draws)
                     n_dr = cmp["n_draws"]
                     need = math.ceil(TRICKY_DRAW_SHARE * n_dr) if n_dr > 0 else 1
                     if n_dr > 0 and cmp["a_beats_b"] >= need:
@@ -468,7 +468,7 @@ def _deck_logit_draws(api_mod, set_code: str, deck: dict[int, int], fmt: str) ->
         from sealed_lab.deck import builder
 
         model = builder.load_model(set_code)
-        return np.asarray(model.logit(deck, fmt, draws=True), dtype=float)
+        return np.asarray(model.safe_logit(deck, fmt, draws=True), dtype=float)
     except Exception:  # noqa: BLE001
         log.warning("_deck_logit_draws: failed, carrying on without it", exc_info=True)
         return None

@@ -415,7 +415,7 @@ def test_model_score_sort_colour_include_and_rank_list(calc):
     for line in top["main"]:
         deck[int(line["card_id"])] = int(line["n"])
     assert top["model_q"] == pytest.approx(model.q(deck, top["fmt"]), abs=1e-5)
-    assert top["model_score"] == pytest.approx(model.percentile(model.q(deck, top["fmt"]), top["fmt"]), abs=1e-3)
+    assert top["model_score"] == pytest.approx(model.evaluate(deck, top["fmt"]).score, abs=1e-2)
     assert any(c.get("model_median") is not None for c in res["analytics"]["by_color"])
     assert all(r["model_score"] is None for r in res["results"] if r["fmt"] not in ("bo1", "bo3"))
 

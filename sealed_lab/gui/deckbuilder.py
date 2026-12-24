@@ -1755,10 +1755,11 @@ class DeckBuilder(QWidget):
         self.m_game = MetricCard("Game win rate (avg pilot)")
         self.m_match = MetricCard("Match win rate")
         self.m_score = MetricCard("Score (0–100)")
+        self.m_quality = MetricCard("Card quality")
         self.m_wins = MetricCard("Expected run wins")
         self.m_pmax = MetricCard("P(max wins)")
         self.m_delta = MetricCard("vs generated build")
-        for m in (self.m_game, self.m_match, self.m_score, self.m_wins, self.m_pmax, self.m_delta):
+        for m in (self.m_game, self.m_match, self.m_score, self.m_quality, self.m_wins, self.m_pmax, self.m_delta):
             m.value.setFont(sized_font(self.font(), 3, bold=True))
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
@@ -1767,6 +1768,7 @@ class DeckBuilder(QWidget):
         self.m_game.set_tip(H.game_wr_tip(self.fmt))
         self.m_match.set_tip(H.match_wr_tip(self.fmt))
         self.m_score.set_tip(H.score_tip(self.fmt))
+        self.m_quality.set_tip(H.quality_tip(self.fmt))
         self.m_delta.set_tip(H.delta_tip())
         self.m_wins.set_tip(H.exp_wins_tip(self.fmt))
         self.m_pmax.set_tip(H.p_max_tip(self.fmt))
@@ -1787,6 +1789,11 @@ class DeckBuilder(QWidget):
         self.eff_label.setTextFormat(Qt.TextFormat.RichText)
         self.eff_label.setVisible(False)
         lay.addWidget(self.eff_label)
+        self.speed_label = QLabel("")                             # information only: how long this deck's games last, what playing first is worth
+        self.speed_label.setWordWrap(True)
+        self.speed_label.setTextFormat(Qt.TextFormat.RichText)
+        self.speed_label.setVisible(False)
+        lay.addWidget(self.speed_label)
         self.support_box = WarningBox("Estimate less reliable: this deck is outside what real decks look like")
         self.support_box.setToolTip(H.support_tip())
         lay.addWidget(self.support_box)
@@ -2028,7 +2035,7 @@ class DeckBuilder(QWidget):
         lines.append(tipped(f"<b>P(best) {f['p_best'] * 100:.0f}%</b> <span style='color:gray'>= share of {nb} model refits in which "
                             f"the best deck of this family beats every other candidate (steps of {step})</span>", "pbest"))
         if int(f.get("rank", 0)) == 0:
-            lines.append(tipped("Top family: best win rate under the full-data fit.", "gap"))
+            lines.append(tipped("Top family: the best deck under the full-data fit.", "gap"))
         else:
             g = f["gap_pp"]
             col = bad if f["gap_lo_pp"] > 0 else "gray"
@@ -2072,11 +2079,12 @@ class DeckBuilder(QWidget):
     def _set_blind_ui(self, blind: bool) -> None:
         """Toggle visibility/availability of model-leaking widgets for Sealed Pool Trainer blind mode."""
         self.blind = bool(blind)
-        for m in (self.m_game, self.m_match, self.m_score, self.m_wins, self.m_pmax, self.m_delta):
+        for m in (self.m_game, self.m_match, self.m_score, self.m_quality, self.m_wins, self.m_pmax, self.m_delta):
             m.setVisible(not blind)
         self.rule_label.setVisible(not blind)
         if blind:
             self.eff_label.setVisible(False)
+            self.speed_label.setVisible(False)
             self.support_box.set_lines([])
             self.arch_label.setVisible(False)
         for k in ("why", "swaps", "mana", "breakdown", "synergies", "plan", "compare", "family"):
@@ -2508,6 +2516,15 @@ class DeckBuilder(QWidget):
             self.status.setText("")
             self._request_swaps()
         self.evaluated.emit(res)
+
+    def rescore(self) -> None:
+        """Evaluate the deck again: what its score is compared with has changed, the deck has not."""
+        self._request_explain()
+
+    def score_note(self, text: str) -> None:
+        """What the background work on the score is doing, beside the run's rule."""
+        if not self.status.text() or self.status.text().startswith("Score:"):
+            self.status.setText(text)
 
     def _on_eval_failed(self, seq: int, msg: str) -> None:
         if seq == self._seq:
@@ -2985,7 +3002,7 @@ class DeckBuilder(QWidget):
         """The headline tiles two by two; the match win rate only where matches are played (Bo3), so Bo1 shows no empty tile."""
         if match != self.m_match.isHidden() and self._tiles.count():
             return
-        tiles = [self.m_game, self.m_score, self.m_wins, self.m_pmax, self.m_delta]
+        tiles = [self.m_game, self.m_score, self.m_quality, self.m_wins, self.m_pmax, self.m_delta]
         if match:
             tiles.insert(1, self.m_match)
         for m in (self.m_match, *tiles):
@@ -3010,22 +3027,27 @@ class DeckBuilder(QWidget):
             self.m_match.set("—", "Bo1: no match", tip=H.match_wr_tip(self.fmt))
         else:
             self.m_match.set(pct(d.match_wr), "Bo3: p²(3−2p)", tip=H.match_wr_tip(self.fmt))
-        self.m_score.set(f"{d.score:.0f}", f"percentile among real {H.fmt_tag(self.fmt)} decks · 80% interval {d.score_lo:.0f}–{d.score_hi:.0f}",
-                         "good" if d.score >= 75 else ("bad" if d.score < 25 else None), tip=H.score_tip(self.fmt))
+        self.m_score.set(f"{d.score:.0f}", H.score_sub(d, self.fmt), H.score_role(d.score), tip=H.score_tip(self.fmt, d.vs_best is not None))
+        self.m_quality.set(H.quality_text(d), H.quality_sub(d), tip=H.quality_tip(self.fmt))
         wins, _losses = RUN_RULES.get(self.fmt, (7, 3))
         self.m_wins.set(f"{d.exp_wins:.2f}", "wins per run", tip=H.exp_wins_tip(self.fmt))
         self.m_pmax.set(pct(d.p_max_wins), f"P({wins} wins)", tip=H.p_max_tip(self.fmt))
         if self.best_ref is not None:
-            e = 100.0 * (d.game_wr - self.best_ref.game_wr)
+            e = round(H.efficiency(d, self.best_ref), 2) + 0.0        # (+ 0.0: never "-0.00")
             col = (semantic()["good"] if e >= -0.5 else semantic()["warn"] if e >= -2.0 else semantic()["bad"]).name()
             self.eff_label.setText(f"<b>Efficiency vs {self.best_label}:</b> <span style='color:{col}; font-weight:600'>{e:+.2f} pp</span> "
-                                   "game win rate" + (" (this is the best build)" if e >= -0.05 else ""))
+                                   "win rate, little-known cards counted low" + (" (this is the best build)" if e >= -0.05 else ""))
             self.eff_label.setToolTip(H.tip("Efficiency", "How far the deck being edited is from the best build of the pool "
-                                            f"({self.best_label}), in percentage points of game win rate.  0 or positive: nothing "
+                                            f"({self.best_label}), in percentage points of game win rate, with every spell at the low end of its range, as the "
+                                            "builder compares decks.  It can differ from the difference of the two win rates.  0 or positive: nothing "
                                             "better was found; −2 or less: a clearly better build exists (see Suggested swaps)."))
             self.eff_label.setVisible(True)
         else:
             self.eff_label.setVisible(False)
+        line = H.speed_line(d)
+        self.speed_label.setText(line)
+        self.speed_label.setToolTip(H.speed_tip(d) if line else "")
+        self.speed_label.setVisible(bool(line))
         if self.orig_eval is not None:
             delta = 100 * (d.game_wr - self.orig_eval.game_wr)
             role = "good" if delta > 0.05 else ("bad" if delta < -0.05 else None)

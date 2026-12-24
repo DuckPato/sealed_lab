@@ -420,7 +420,9 @@ def test_bundle_carries_and_replaces_deck_help_without_touching_owner_home(tmp_p
     written_report.install("BND", rep_md, rep_facts)
 
     # Stub unrelated bundle precomputations that require full deck_search / pools schemas; deck_help runs for real!
-    from sealed_lab import archetype_wins, deck_search, mulligan_summary, play_rates, splash_economics
+    from sealed_lab import archetype_wins, best_decks, deck_search, deck_speed, mulligan_summary, play_rates, splash_economics
+    monkeypatch.setattr(best_decks, "ensure", lambda *a, **k: False)
+    monkeypatch.setattr(deck_speed, "ensure", lambda *a, **k: False)
     monkeypatch.setattr(deck_search, "model_scores", lambda *a, **k: None)
     monkeypatch.setattr(play_rates, "play_rates_df", lambda *a, **k: None)
     monkeypatch.setattr(mulligan_summary, "mulligan_summary", lambda *a, **k: {"available": False})

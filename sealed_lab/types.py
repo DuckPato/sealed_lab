@@ -78,6 +78,12 @@ class DeckEval:
                                                        # look like (estimate less reliable); empty = within the data
     # builder.ARCH_WINDOW only: the creature range the deck was held to ({group, label, lo, hi, own}); None otherwise
     creature_window: dict | None = None
+    safe: float | None = None                # logit with every spell at the low end of its range (`SetModel.safe_logit`): what decks are ranked by
+    vs_players: float | None = None          # share (0-100) of the decks players registered that this deck beats
+    vs_best: float | None = None             # share (0-100) of the best decks of other pools it beats; None: not computed for this set
+    quality_pp: float | None = None          # average value of its nonland cards (points of win rate per card) ...
+    quality_rank: float | None = None        # ... and where that stands, 0-100 like the score
+    speed: dict | None = None                # how long its games last and what playing first is worth (`deck_speed.of_deck`); information only
 
 
 @dataclass

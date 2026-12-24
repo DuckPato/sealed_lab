@@ -44,7 +44,7 @@ def test_ctx_draws_equal_model_draws(model, name2id, held):
         assert B > 1
         for h in held[:3]:
             d = {name2id[n]: c for n, c in h["player_deck"].items()}
-            ref = np.asarray(model.logit(d, fmt, draws=True))
+            ref = np.asarray(model.safe_logit(d, fmt, draws=True))
             assert base.logit_draws(d) == pytest.approx(ref, abs=1e-9)
             for b in (0, 1, B - 1):
                 assert base.for_draw(b).logit(d) == pytest.approx(ref[b], abs=1e-9)

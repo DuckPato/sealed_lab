@@ -407,7 +407,7 @@ def test_gui_pool_trainer_blind_then_reveal_and_grade(qapp, tmp_path, monkeypatc
         assert not tb.values_cb.isEnabled()
         assert tb._opts()["show_values"] is False
         assert tb._values("side") == {}
-        assert not tb.m_game.isVisibleTo(tb)
+        assert not tb.m_game.isVisibleTo(tb) and not tb.speed_label.isVisibleTo(tb)
         assert pt.trainer_banner.isVisibleTo(pt)
         assert not pt.trainer_reveal_btn.isEnabled()
 

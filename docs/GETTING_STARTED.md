@@ -37,7 +37,9 @@ The five newest sets come ready-made, for Sealed and Draft, and show **Ready** r
 
 Click **Open my latest pool from Arena**, or export your pool from MTG Arena and paste it into the box. Limited Lab detects the set automatically. Choose **Bo1** or **Bo3** at the top right and click **Build best decks**.
 
-You get one tab for each top deck family the data cannot clearly separate. Drag or double-click any card to move it between your deck and sideboard, and watch the win-rate estimate, curve, and mana warnings update right away. Each pile has its own **Sort** button. Use **−** and **+** beside **Basics** to adjust lands, **Sample hand…** (`Ctrl+H`) to deal practice opening hands, and **Copy Arena export** when you are ready to play. **Why this deck**, in the panel on the right, shows step by step what makes the deck better or worse than the average one.
+You get one tab for each top deck family the data cannot clearly separate. Drag or double-click any card to move it between your deck and sideboard, and watch the win-rate estimate, curve, and mana warnings update right away. Each pile has its own **Sort** button. Use **−** and **+** beside **Basics** to adjust lands, **Sample hand…** (`Ctrl+H`) to deal practice opening hands, and **Copy Arena export** when you are ready to play. **Why this deck**, in the panel on the right, shows step by step what makes the deck better or worse than the average one, and one line tells you whether it is a fast or a slow deck.
+
+**Reading the score:** 0 to 100, compared with players' decks *and* with the best decks of other pools of the set. About 25 is a typical player's deck, about 70 the best deck of an ordinary pool, and over 90 the best deck of a very strong one. So 60 is a good deck, not a bad mark.
 
 ![Deck Builder showing a built Star Trek (TRK) White-Black Sealed deck, sideboard, basic lands, and live win-rate estimate](showcase/sealed_builder.png)
 

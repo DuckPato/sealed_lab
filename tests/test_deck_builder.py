@@ -116,13 +116,13 @@ def test_fast_logit_equals_model_logit(model, name2id, held):
         ctx = builder.Ctx(model, fmt)
         for h in held[:8]:
             d = to_ids(h["player_deck"], name2id)
-            assert ctx.logit(d) == pytest.approx(model.logit(d, fmt), abs=1e-9)
+            assert ctx.logit(d) == pytest.approx(model.safe_logit(d, fmt), abs=1e-9)
             d2 = dict(d)
             k = next(i for i in d2 if not ctx.is_land[i])
             d2[k] += 1
             d2[name2id["Plains"]] = d2.get(name2id["Plains"], 0) - 1 if d2.get(name2id["Plains"], 0) > 1 else d2.get(name2id["Plains"], 0)
             d2 = {i: n for i, n in d2.items() if n > 0}
-            assert ctx.logit(d2) == pytest.approx(model.logit(d2, fmt), abs=1e-9)
+            assert ctx.logit(d2) == pytest.approx(model.safe_logit(d2, fmt), abs=1e-9)
 
 
 # ------------------------------------------------------------------------------------------ MILP
@@ -642,7 +642,7 @@ def test_wide_configs_and_deficit_both(model, name2id, held, monkeypatch):
         ev = res.decks[0]
         deck = {cl.card_id: cl.count for cl in ev.cards}
         assert sum(deck.values()) == 40
-        assert abs(builder.Ctx(model, "bo3").logit(deck) - float(model.logit(deck, "bo3"))) < 1e-9
+        assert abs(builder.Ctx(model, "bo3").logit(deck) - float(model.safe_logit(deck, "bo3"))) < 1e-9
         ok = False
         for c in cfgs:
             if any(not ctx.is_basic[i] and ((ctx.is_land[i] and not c.land_ok[i]) or (not ctx.is_land[i] and c.cls[i] == 0)) for i in deck):

@@ -104,7 +104,90 @@ def match_wr_tip(fmt: str = "bo3") -> str:
         "Sideboarding and play/draw order are ignored, so treat it as a conversion of the game number, not an independent estimate.")
 
 
-def score_tip(fmt: str = "bo3") -> str:
+def score_sub(deck, fmt: str = "bo3") -> str:
+    """The line under the score: what it is made of."""
+    iv = f"80% interval {deck.score_lo:.0f}–{deck.score_hi:.0f}"
+    best = getattr(deck, "vs_best", None)
+    if best is None:
+        return f"percentile among real {fmt_tag(fmt)} decks · {iv}"
+    return f"beats {deck.vs_players:.0f}% of players' {fmt_tag(fmt)} decks and {best:.0f}% of the best decks of other pools · {iv}"
+
+
+def efficiency(deck, best) -> float:
+    """How far `deck` is from `best` in points of win rate, compared as the builder does (low end of every spell's range)."""
+    a, b = getattr(deck, "safe", None), getattr(best, "safe", None)
+    return 100.0 * (deck.game_wr - best.game_wr) if a is None or b is None else 24.75 * (a - b)
+
+
+def speed_line(deck) -> str:
+    """How long this deck's games last and what playing first is worth to it; "" when the set has no numbers or the list is not 40 cards."""
+    s = getattr(deck, "speed", None)
+    if not s or sum(c.count for c in deck.cards) != 40:
+        return ""
+    line = f"<b>{s['label']} deck:</b> games last about {s['turns']:.1f} turns (average {s['average']:.1f})."
+    if s.get("first"):
+        v = s["first"][0]
+        line += f" Playing first is worth about {v:+.0f} point{'' if round(v) == 1 else 's'}."
+    return line
+
+
+def speed_tip(deck) -> str:
+    s = getattr(deck, "speed", None) or {}
+    first = s.get("first")
+    return tip(
+        "Deck speed",
+        "<b>What:</b> how long games with these cards last, measured on the set's 17Lands games.  Every card has a number (how much longer or "
+        "shorter a game lasts with one more copy of it); the deck's sum says how fast it is.  <b>Fast</b>, <b>medium-speed</b> and <b>slow</b> are the thirds "
+        "of the format's games.  A turn counts once for both players.",
+        "<b>Playing first:</b> the win rate on the play minus on the draw for a deck of this speed, from first games, where the starter is drawn by lot"
+        + (f" (95% range {first[1]:+.1f} to {first[2]:+.1f} points)" if first else "") + ".  It is worth more to a fast deck.",
+        "<b>Read:</b> information only: it changes no score, no card value and no built deck.  A single game can last much longer or shorter: the "
+        "deck list explains only a few percent of it.  Faster is not better, and slower is not better.")
+
+
+def first_deck_note(decks: list) -> str:
+    """Why #1 is first although another shown deck has a higher win rate; "" when it has the highest."""
+    if len(decks) < 2:
+        return ""
+    up = [k + 1 for k, d in enumerate(decks[1:], 1) if d.game_wr > decks[0].game_wr + 0.0005]
+    if not up:
+        return ""
+    many = len(up) > 1
+    who = ", ".join(f"#{k}" for k in up[:-1]) + (" and " if many else "") + f"#{up[-1]}"
+    return (f"{who} {'show' if many else 'shows'} a higher win rate than #1, but {'they lean' if many else 'it leans'} more on cards with few games.  "
+            "Decks are ordered with every card at the low end of its range.")
+
+
+def score_role(score: float) -> str | None:
+    return "good" if score >= 75 else "bad" if score < 25 else None
+
+
+def quality_text(deck) -> str:
+    """Rank 0-100 like the score; the average itself for a set without the best decks of other pools."""
+    r, v = getattr(deck, "quality_rank", None), getattr(deck, "quality_pp", None)
+    return f"{r:.0f}" if r is not None else "—" if v is None else f"{v:+.2f}"
+
+
+def quality_sub(deck) -> str:
+    v = getattr(deck, "quality_pp", None)
+    if v is None:
+        return ""
+    return f"average spell {v:+.2f} points" if getattr(deck, "quality_rank", None) is not None else "points of win rate, average spell"
+
+
+def score_tip(fmt: str = "bo3", vs_best: bool = False) -> str:
+    if vs_best:
+        return tip(
+            "Score (0–100)",
+            f"<b>What:</b> the average of two shares: how many of the real 17Lands {fmt_name(fmt)} decks this deck beats, and how many of "
+            "the <b>best decks of other pools</b> it beats.",
+            "<b>Little-known cards count for less:</b> in a Sealed deck every spell counts at the low end of its range, so a deck that leans on "
+            "cards with few games scores lower than another deck with the same win rate.",
+            "<b>Why two:</b> the best deck of an ordinary pool already beats about 95% of players' decks, so that share alone cannot tell a "
+            "good deck from a great one.  The second share compares it with the best decks the app builds from real pools of this set.",
+            "<b>Read:</b> about 25 = the middle one of players' decks, about 70 = the best deck of an ordinary pool, 90 and more = the best "
+            "deck of a very strong pool.  It is a ranking, not a win chance.",
+            "<b>Interval (80%):</b> the score you would get if the model were refitted on resampled events.")
     return tip(
         "Score (0–100)",
         f"<b>What:</b> where this deck ranks among the real 17Lands {fmt_name(fmt)} decks: the percentage of real decks whose "
@@ -114,6 +197,15 @@ def score_tip(fmt: str = "bo3") -> str:
         "<b>Interval (80%):</b> the score you would get if the model were refitted on resampled events.",
         "<b>Read:</b> it is a ranking, not a win chance, and it only compares estimates of the same model.  Scores near "
         "the extremes (below 5, above 95) compare the deck with very few real decks, so they are the least certain.")
+
+
+def quality_tip(fmt: str = "bo3") -> str:
+    return tip(
+        "Card quality",
+        "<b>What:</b> the average value of the deck's nonland cards, in points of game win rate per card, and where that average stands "
+        "among players' decks and the best decks of other pools (0–100, counted like the Score).",
+        "<b>Read:</b> the Score already contains it, together with the mana, the curve and the lands.  High quality with a lower score: good "
+        "cards that do not work together smoothly.  Low quality with a higher score: ordinary cards in a smooth deck.")
 
 
 def delta_tip(support: list[str] | None = None, base_label: str = "the generated build") -> str:
@@ -420,7 +512,7 @@ FAMILY_HELP = {
                 "or the gap interval reaches 0 (at most 5 families)."),
     "pbest": pbest_tip(),
     "gap": tip("Gap vs #1",
-               "<b>What:</b> win rate of this family's best deck minus that of #1, under the full-data fit, with an 80% "
+               "<b>What:</b> win rate of this family's best deck minus that of #1, under the full-data fit (Sealed: with little-known cards counted low), with an 80% "
                "interval over the bootstrap refits and the share of refits in which this family beats #1.",
                "<b>Read:</b> if the interval includes 0 the model cannot say which is better.  Red = this family is behind "
                "#1 in essentially all refits."),

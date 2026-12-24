@@ -2517,6 +2517,19 @@ def _support(deck: dict[int, int], fmt: str) -> list[str]:
 _COLOR_WORD = {"W": "white", "U": "blue", "B": "black", "R": "red", "G": "green"}
 
 
+def _with_field(d: DeckEval) -> DeckEval:
+    """The two halves of the made-up score, and a made-up card quality."""
+    d.vs_players = round(min(100.0, d.score + (100.0 - d.score) * 0.6), 1)
+    d.vs_best = round(max(0.0, 2 * d.score - d.vs_players), 1)
+    vals = [(c.value_pp, c.count) for c in d.cards if c.value_pp is not None]
+    d.quality_pp = round(sum(v * n for v, n in vals) / max(1, sum(n for _, n in vals)), 2)
+    d.quality_rank = round(min(98.0, max(2.0, 50.0 + 40.0 * d.quality_pp)), 1)
+    slow = max(-1.0, min(1.0, 0.1 * (sum(c.count for c in d.cards if _CARDS.get(c.card_id, {}).get("is_land")) - 17)))
+    d.speed = dict(label=("Fast" if slow < 0 else "Slow" if slow > 0 else "Medium-speed"), turns=9.0 + slow, average=9.0,
+                   first=(8.0 - 4 * slow, 6.5 - 4 * slow, 9.5 - 4 * slow))
+    return d
+
+
 def evaluate_deck(set_code: str, deck: dict[int, int], fmt: str = "bo3") -> DeckEval:
     """Deterministic toy evaluation: logit = _INTERCEPT + sum of card betas - 0.08 * |lands - 17|."""
     import math
@@ -2533,7 +2546,7 @@ def evaluate_deck(set_code: str, deck: dict[int, int], fmt: str = "bo3") -> Deck
     n = sum(deck.values())
     se = 0.021
     sc = 100 * min(0.98, max(0.02, (wr - 0.44) / 0.2))
-    return DeckEval(cards=cards, colors="WU", splash="", game_wr=wr, game_wr_lo=wr - 1.28 * se, game_wr_hi=wr + 1.28 * se,
+    return _with_field(DeckEval(cards=cards, colors="WU", splash="", game_wr=wr, game_wr_lo=wr - 1.28 * se, game_wr_hi=wr + 1.28 * se,
                     match_wr=wr * wr * (3 - 2 * wr) if fmt in ("bo3", "dbo3") else None,
                     score=round(sc, 1), score_lo=max(0.0, round(sc - 9, 1)), score_hi=min(100.0, round(sc + 8, 1)),
                     exp_wins=2.0, p_max_wins=0.1,
@@ -2541,7 +2554,7 @@ def evaluate_deck(set_code: str, deck: dict[int, int], fmt: str = "bo3") -> Deck
                                "structure": -0.08 * abs(lands - 17), "mana": 0.0},
                     mana={"p_screw": 0.08, "p_flood": 0.07, "p_color_screw": 0.05, "mana_spent": 0.72, "mull_rate": 0.09},
                     warnings=[] if n == 40 else [f"deck has {n} cards (the model is fitted on 40-card decks)"],
-                    support=_support(deck, fmt))
+                    support=_support(deck, fmt)))
 
 
 # --------------------------------------------------------------------------- registry state
@@ -2968,7 +2981,7 @@ def _fake_deck(seed: int, colors: str, splash: str, base_wr: float, names: dict[
     wr = base_wr
     se = 0.021
     mw = wr * wr * (3 - 2 * wr) if fmt in ("bo3", "dbo3") else None
-    return DeckEval(
+    return _with_field(DeckEval(
         cards=cards, colors=colors, splash=splash, game_wr=wr, game_wr_lo=wr - 1.28 * se, game_wr_hi=wr + 1.28 * se,
         match_wr=mw, score=round(100 * min(0.98, max(0.02, (wr - 0.44) / 0.2)), 1),
         score_lo=max(0.0, round(100 * (wr - 0.44) / 0.2 - 9, 1)), score_hi=min(100.0, round(100 * (wr - 0.44) / 0.2 + 8, 1)),
@@ -2980,7 +2993,7 @@ def _fake_deck(seed: int, colors: str, splash: str, base_wr: float, names: dict[
               "mull_rate": 0.087 + rng.random() * 0.01},
         warnings=["3 cards have little data (low_data); their values lean on the prior"] if names is None else [],
         support=_support(counts, fmt) if names is not None else [],
-    )
+    ))
 
 
 def _check(cancel) -> None:
@@ -3058,7 +3071,7 @@ def _fake_family(deck: DeckEval, rank: int, p_best: float, top_wr: float, pool: 
     gap = 100 * (top_wr - deck.game_wr)
     return dict(rank=rank, colors=deck.colors, splash=deck.splash, archetype="" if rank else "Fake Fliers", p_best=p_best, wr=deck.game_wr,
                 gap_pp=gap, gap_lo_pp=gap - 1.4 if rank else 0.0, gap_hi_pp=gap + 1.9 if rank else 0.0, p_beats_top=0.0 if not rank else 0.19,
-                n_members=40 - 9 * rank, why="best representative under the full-data fit" if rank == 0 else f"best deck in {p_best:.0%} of the model refits",
+                n_members=40 - 9 * rank, why="best deck under the full-data fit" if rank == 0 else f"best deck in {p_best:.0%} of the model refits",
                 diff_to_top=[0, 12, 15][rank], core=core, flex=flex,
                 extra=[dict(card_id=i, name=_CARDS[i]["name"], freq=0.25) for i in outside[:2]], n_decks=16)
 

@@ -229,7 +229,7 @@ def test_builder_and_model_logit_agree_with_pair_and_archetype_terms(xmodel, xde
         ctx = builder.Ctx(xmodel, fmt)
         assert ctx.P is not None and ctx.has_arch
         for d, _ in xdecks:
-            assert ctx.logit(d) == pytest.approx(xmodel.logit(d, fmt), abs=1e-9)
+            assert ctx.logit(d) == pytest.approx(xmodel.safe_logit(d, fmt), abs=1e-9)
             ev = xmodel.evaluate(d, fmt)
             assert "synergy" in ev.breakdown and "archetype" in ev.breakdown
             assert sum(ev.breakdown.values()) == pytest.approx(xmodel.logit(d, fmt), abs=1e-9)

@@ -1,4 +1,4 @@
 """sealed_lab: 17lands-based Sealed deck strength model, builder and scorer."""
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"
 CODE_VERSION = "0.1.0"

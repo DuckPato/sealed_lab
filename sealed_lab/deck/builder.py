@@ -11,7 +11,7 @@ Pipeline (see SPEC "Deck tools"):
      a distance constraint fill the remaining slots;
   5. p_best from the bootstrap draws, DeckEval per deck.
 
-`Ctx.logit` is an exact re-implementation of `SetModel.logit(draws=False)` that caches the mana simulation by card
+`Ctx.logit` is an exact re-implementation of `SetModel.safe_logit(draws=False)` that caches the mana simulation by card
 *class* (cards with identical cost / colors / mana production share one simulation), which makes swaps between
 equivalent cards free.  A test checks the two agree.
 """
@@ -94,6 +94,9 @@ class Ctx:
         self.ca = model.card_arrays
         self.n_cards = self.ca.n
         self.beta = np.asarray(dr["beta"][draw], dtype=float)
+        self.caution = model.caution(fmt)                # what a spell loses for being little known: decks are compared at the low end
+        if self.caution is not None:
+            self.beta = self.beta - self.caution
         self.theta = np.asarray(dr["theta"][draw], dtype=float)
         self.ref = float(dr["ref"][draw])
         self.mu = np.asarray(model.mu, dtype=float)
@@ -228,12 +231,14 @@ class Ctx:
         return out
 
     def logit_draws(self, deck: dict[int, int]) -> np.ndarray:
-        """Logit of `deck` under every draw (shape (B + 1,)); equals `SetModel.logit(deck, fmt, draws=True)` (tested) but
-        reuses the cached mana simulation."""
+        """Logit of `deck` under every draw (shape (B + 1,)), spells at the low end of their range; equals
+        `SetModel.safe_logit(deck, fmt, draws=True)` (tested) but reuses the cached mana simulation."""
         dr = self.model._draws[self.fmt]
         wi, ww = self.weights(deck)
         z = (self.phi(deck) - self.mu) / self.sd
         out = np.asarray(dr["ref"], dtype=float) + np.asarray(dr["beta"][:, wi], dtype=float) @ ww + np.asarray(dr["theta"], dtype=float) @ z
+        if self.caution is not None:
+            out = out - float(self.caution[wi] @ ww)
         if self.pair_c is not None:
             ids = np.fromiter((k for k, v in deck.items() if v > 0), dtype=np.int64)
             cf = np.zeros(self.n_cards)
@@ -1507,7 +1512,7 @@ def p_best_from_draws(model: SetModel, decks: list[dict[int, int]], fmt: str) ->
     """P(deck i has the highest win probability among `decks`) over the bootstrap draws (draw 0 only if no bootstrap)."""
     if len(decks) == 1:
         return [1.0]
-    L = np.stack([np.asarray(model.logit(d, fmt, draws=True), dtype=float) for d in decks])   # (n_decks, B)
+    L = np.stack([np.asarray(model.safe_logit(d, fmt, draws=True), dtype=float) for d in decks])   # (n_decks, B)
     if L.shape[1] > 1:
         L = L[:, 1:]
     win = L.argmax(0)
@@ -1530,6 +1535,17 @@ def model_stamp(set_code: str) -> int | None:
         return None
 
 
+def _field_stamp(set_code: str) -> tuple[int, ...]:
+    """Modification times of the files worked out after the model (`sealed_lab.best_decks`, `sealed_lab.deck_speed`), 0 for a missing one."""
+    out = []
+    for name in ("best_decks.json", "deck_speed.json"):
+        try:
+            out.append((config.model_dir(set_code) / name).stat().st_mtime_ns)
+        except OSError:
+            out.append(0)
+    return tuple(out)
+
+
 def load_model(set_code: str) -> SetModel:
     """`SetModel.load` cached until the model files change."""
     set_code = set_code.upper()
@@ -1537,13 +1553,14 @@ def load_model(set_code: str) -> SetModel:
     if stamp is None:
         raise FileNotFoundError(f"no model for set {set_code}: run Calculate on the Sets tab first")
     with _MODELS_LOCK:
+        key = (stamp, _field_stamp(set_code))
         hit = _MODELS.get(set_code)
-        if hit is not None and hit[0] == stamp:
+        if hit is not None and hit[0] == key:
             return hit[1]
         m = SetModel.load(set_code)
         m._source_stamp = stamp                     # type: ignore[attr-defined]  # lets worker processes load the same model
         _MODELS.clear()
-        _MODELS[set_code] = (stamp, m)
+        _MODELS[set_code] = (key, m)
         return m
 
 

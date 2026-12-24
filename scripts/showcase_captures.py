@@ -369,12 +369,12 @@ def main() -> None:
         raise SystemExit(f"TRK model not found in {real_home}")
 
     pick_csv = _find_pick_csv_from_registry(real_home, "TRK")
-    if pick_csv is None:
+    if pick_csv is None and want("draft"):
         raise SystemExit("TRK PremierDraft pick CSV not found via sets/TRK/registry.json")
 
     print("Snapshotting real app home (read-only verification)...")
     before_snap = _snapshot_tree(real_home)
-    public_draft = _extract_public_draft(pick_csv, LIVE_DRAFT_ID)
+    public_draft = _extract_public_draft(pick_csv, LIVE_DRAFT_ID) if want("draft") else []
 
     scratch_root = Path(tempfile.mkdtemp(prefix="sealed_lab_showcase_"))
     scratch_home = scratch_root / "home"

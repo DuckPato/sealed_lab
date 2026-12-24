@@ -56,7 +56,7 @@ OPEN_FIRST = 2                      # sections open when a report is shown: the 
 OPEN_ALWAYS = ("pool",)             # ... and "For your pool" when a pool is loaded
 NAV_MIN_W, NAV_MAX_W = 120, 400     # the range the splitter handle allows
 NAV_LINE = 28                       # px below the top of the page: the section whose top is above this line is "in view"
-SETTLE_MS = 120                     # a jump is made once more after this long (the text above it may change its height when laid out)
+SETTLE_MS = (120, 400, 1000)        # a jump is made once more after each of these (the text above it may change its height when laid out, late on a busy computer)
 FOLD_TOP = 3                        # rows kept visible when every row of a table is Weak
 # What the report job adds to the report: (api function, progress text, progress).  Quick, and prepared by Calculate.
 REPORT_PIECES = (("mulligan_summary", "Loading opening hands…", 0.72), ("pool_luck", "Loading pool luck…", 0.79),
@@ -473,6 +473,7 @@ class ReportTab(QWidget):
         self._open_state: dict[str, bool] = {}                   # section key -> open, as the user left it (this session only)
         self._fold_open: set[str] = set()                        # tables whose Weak rows the user unfolded (this session only)
         self._programmatic = False                               # the scroll bar is being moved by a jump (the list keeps what was clicked)
+        self._jumps = 0                                          # jumps made (a later one ends the corrections of the one before)
         self._user_scrolls = 0                                   # how often the user scrolled (a jump is not corrected after that)
         self.summary: SummaryPanel | None = None                 # the written summary on screen (its section is the first one)
         self._pool: tuple[str, dict[int, int]] = ("", {})        # the Deck Builder's pool: set code, {card_id: copies}
@@ -879,9 +880,18 @@ class ReportTab(QWidget):
                 self._scroll_to(target)
                 self._select_nav(sec.key)
                 sec.flash(self.FLASH_MS)
-                gen = self._user_scrolls
-                QTimer.singleShot(SETTLE_MS, lambda: gen == self._user_scrolls and self._scroll_to(target))     # (the page may still be re-laid out)
+                self._jumps += 1
+                gen = (self._user_scrolls, self._jumps)
+                for ms in SETTLE_MS:
+                    QTimer.singleShot(ms, lambda: settle(gen))
             except RuntimeError:                                     # (the report was drawn again in between)
+                pass
+
+        def settle(gen: tuple[int, int]) -> None:                    # the page may still be re-laid out; not after the user scrolled or jumped elsewhere
+            try:
+                if gen == (self._user_scrolls, self._jumps):
+                    self._scroll_to(target)
+            except RuntimeError:
                 pass
 
         QTimer.singleShot(0, go)
@@ -947,6 +957,7 @@ class ReportTab(QWidget):
         key = str(item.data(Qt.ItemDataRole.UserRole))
         sec = self._secs.get(key)
         if sec is not None:
+            self._jumps += 1                                         # (a sentence's jump just before is not corrected any more)
             was_open = sec.is_open()
             self._open_section(sec)
             self._scroll_to(sec)

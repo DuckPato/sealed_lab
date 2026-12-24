@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from sealed_lab.types import BuildResult, ScoreResult
+from sealed_lab.types import BuildResult, ScoreResult, SetBusy
 
 from . import helptext as H
 from .archetype_line import ArchetypeLine
@@ -201,6 +201,11 @@ class PoolTab(QWidget):
         self.check_task.ended.connect(self._on_check_ended)
         self._recheck = False
         self._check_snapshot: tuple = (None, "")
+        self.field_task = TaskController(self)               # the best decks of other pools the score compares with, once per set and model
+        self.field_task.progress.connect(lambda f, m: self._say_field(f"Score: comparing with the best decks of other pools… {f:.0%}"))
+        self.field_task.result.connect(self._on_field)
+        self.field_task.ended.connect(lambda: self._say_field(""))
+        self._field_asked: set[tuple[str, str]] = set()
         self.task = TaskController(self)
         self.task.started.connect(lambda: self._set_busy(True))
         self.task.ended.connect(lambda: self._set_busy(False))
@@ -1627,6 +1632,47 @@ class PoolTab(QWidget):
         self._announce_best(res)
         self._auto_hide_input()
         self._check_stale()
+        self._want_field(key[0])
+
+    def _want_field(self, set_code: str) -> None:
+        """A set calculated by an older version has no best decks of other pools and no deck speed: work them out once, in the background."""
+        fn, need = getattr(self.api, "ensure_best_decks", None), getattr(self.api, "needs_best_decks", None)
+        asked = (set_code, str(self.result_built))
+        if fn is None or need is None or asked in self._field_asked or self.field_task.running:
+            return
+        if any(b.current is not None and b.current.vs_best is not None and b.current.speed is not None for b in self.builders):
+            return
+        self._field_asked.add(asked)
+
+        def job(progress=None, cancel=None):
+            try:
+                return set_code, need(set_code) and fn(set_code, progress=progress, cancel=cancel)
+            except SetBusy:
+                self._field_asked.discard(asked)
+                return set_code, False
+
+        self.field_task.run(job, label=f"best decks of other pools {set_code}")
+
+    def _say_field(self, text: str) -> None:
+        for b in self.builders:
+            try:
+                b.score_note(text)
+            except RuntimeError:                              # its page is being discarded
+                pass
+
+    def _on_field(self, payload: object) -> None:
+        set_code, ready = payload  # type: ignore[misc]
+        if not ready or self.result is None or self.result_key is None or self.result_key[0] != set_code:
+            return
+        try:
+            evals = [d for v in self.views if (d := v.deck()) is not None]
+            self.api.refresh_scores(set_code, self.result.fmt, evals)
+            for v in self.views:
+                v.refresh_score()
+            for b in self.builders:
+                b.rescore()
+        except Exception:  # noqa: BLE001 - the next build shows the new score
+            log.warning("the shown decks could not be scored again", exc_info=True)
 
     def _on_error(self, tb: str) -> None:
         self.strip.end("Failed")
@@ -1720,6 +1766,8 @@ class PoolTab(QWidget):
         if res.user_unmatched:
             notes.append("Not recognised in your deck: " + ", ".join(res.user_unmatched))
         notes += list(res.warnings)
+        if (why := H.first_deck_note(res.decks)):
+            notes.append(why)
         self.top_warn.set_lines(notes)
         exporter = lambda deck: self.api.export_arena(deck, None, set_code=res.set_code)  # noqa: E731
         offset = 0

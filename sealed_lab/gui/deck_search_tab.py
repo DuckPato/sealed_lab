@@ -66,7 +66,7 @@ log = logging.getLogger(__name__)
 
 SORTS = [("Best result", "result"), ("Win rate", "win_rate"), ("Newest", "newest"), ("Oldest", "oldest"), ("Model score", "model")]
 MODEL_SORT_TIP = ("Model score: the set model's score of each real Sealed deck, the same number the deck scorer gives a pasted deck "
-                  "(its percentile among the real builds of the format; the model's game win rate in brackets).  Draft runs have no "
+                  "(how it compares with players' decks and with the best decks of other pools; the model's game win rate in brackets).  Draft runs have no "
                   "score and are listed last.  The first time for a set (and after a recalculation) every Sealed deck is scored "
                   "once, which takes a minute or two; after that it is instant.")
 MODES = [
@@ -113,7 +113,8 @@ _ASC_FIRST_COLS = {
     "sideboard": {1, 2, 3},
 }
 _HEADER_TIPS = {
-    "Model score": ("Model score: the set model's 0–100 percentile rating for Sealed decks (50 = average real build, 90 = top 10%). "
+    "Model score": ("Model score: the set model's 0–100 score of Sealed decks, the same as in the Deck Builder (about 25 = the middle one of "
+                    "players' decks, about 70 = the best deck of an ordinary pool). "
                     "In Rebuilds, shows Before → After (change): positive (+N) means the rebuilt deck is stronger by the model. "
                     "Click any column header to sort."),
     "Before → After": "Game record with the first build → game record after rebuilding. ★ marks a 0–2 rescue. Click to sort.",
@@ -2260,8 +2261,8 @@ class DeckSearchTab(QWidget):
                 lab.setWordWrap(True)
                 self.insights_lay.addWidget(lab)
                 sub = muted(QLabel(
-                    "Grades each Sealed run's first build vs its final rebuilt deck on the model's 0–100 deck-strength scale "
-                    "(50 = average real build) to measure deck quality without post-0–2 win-rate luck. Draft runs are not scored "
+                    "Grades each Sealed run's first build vs its final rebuilt deck on the model's deck-strength scale "
+                    "(0–100, as in the Deck Builder) to measure deck quality without post-0–2 win-rate luck. Draft runs are not scored "
                     "because the model is Sealed-only."
                 ))
                 sub.setWordWrap(True)

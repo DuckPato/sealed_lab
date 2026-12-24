@@ -856,8 +856,8 @@ def test_score_information_lives_in_the_builder_panel(win):
     ub.wait_idle()
     d = ub.current
     # the old Deck score tab's numbers, live for whatever deck is being edited, with their tooltips
-    assert ub.m_score.value.text() == f"{d.score:.0f}" and "percentile among real BO3 decks" in ub.m_score.sub.text()
-    assert f"{d.score_lo:.0f}–{d.score_hi:.0f}" in ub.m_score.sub.text() and "median real deck" in ub.m_score.toolTip()
+    assert ub.m_score.value.text() == f"{d.score:.0f}" and "% of players' BO3 decks and " in ub.m_score.sub.text()
+    assert f"{d.score_lo:.0f}–{d.score_hi:.0f}" in ub.m_score.sub.text() and "best decks of other pools" in ub.m_score.toolTip()
     assert ub.m_game.value.text() == f"{d.game_wr * 100:.1f}%" and "average 17Lands pilot" in ub.m_game.toolTip()
     assert ub.m_match.value.text() != "—" and "p²" in ub.m_match.toolTip()
     assert ub.m_wins.value.text() == f"{d.exp_wins:.2f}" and "wins" in ub.m_wins.toolTip()
@@ -2374,8 +2374,10 @@ def test_number_tooltips_in_the_builder(win):
     assert "avg real deck" in b.m_game.sub.text() and "avg pilot" in b.m_game.caption.text()
     assert b.expl is not None and f"{b.expl.start_wr * 100:.1f}%" in b.m_game.sub.text()
     assert "p² (3 − 2p)" in b.m_match.toolTip() and "p²" in b.m_match.sub.text()
+    assert "Playing first is worth about" in b.speed_label.text() and "turns (average" in b.speed_label.text() and b.speed_label.isVisibleTo(b)
+    assert "information only" in b.speed_label.toolTip()
     st = b.m_score.toolTip()
-    assert "median real deck" in st and "percentile" in b.m_score.sub.text() and "ranking" in st
+    assert "low end of its range" in st and "best decks of other pools" in b.m_score.sub.text() and "ranking" in st
     dt = b.m_delta.toolTip()
     assert "generated build" in dt and "percentage points" in dt and "Caution" not in dt
     assert not b.support_box.isVisibleTo(b)
@@ -2457,7 +2459,7 @@ def test_details_tab_explains_its_numbers(win):
     build(win)
     v = win.pool_tab.views[0]
     assert "average 17Lands pilot" in v.m_game.toolTip() and "avg real deck" in v.m_game.sub.text()
-    assert "median real deck" in v.m_score.toolTip() and "P(best)" in v.m_pbest.toolTip()
+    assert "best decks of other pools" in v.m_score.toolTip() and "P(best)" in v.m_pbest.toolTip()
     assert "Read:" in v._mana_labels["p_screw"].toolTip() and "pp" in v.bars_note.text()
     heads = [v.table.horizontalHeaderItem(k).text() for k in range(v.table.columnCount())]
     assert heads == ["Count", "Name", "Value (pp)", "Castable", "Notes"]
@@ -2654,6 +2656,20 @@ def test_click_on_a_tagged_sentence_jumps_to_its_section(win, sentence, fmt, sec
         assert rt._details["shape"].toggle.isChecked()
     assert bar.value() > 0 or section == "glance"
     wait_until(lambda: not sec.is_flashing(), timeout=3, what="highlight gone")      # a short highlight only
+
+
+def test_a_jump_is_not_corrected_after_the_reader_went_elsewhere(win):
+    rt = report_ready(win)
+    rt.focus_section("shape", rt.fmt())
+    wait_until(lambda: rt._pending_focus is None and rt._secs["shape"].is_flashing(), what="jump")
+    first = rt.nav.item(0)
+    rt._on_nav_clicked(first)                                              # within the second in which the jump is still being corrected
+    here = rt.scroll.verticalScrollBar().value()
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 1.3:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert rt.scroll.verticalScrollBar().value() == here < section_top(rt, "shape") - 40
 
 
 def test_click_on_a_sentence_and_hover_shows_a_hand(win):

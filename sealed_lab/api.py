@@ -525,6 +525,18 @@ def _precompute_analysis(set_code: str, *, progress: Progress | None = None, can
         _dh.ensure_deck_help(set_code, refresh=True, n_jobs=n_jobs, progress=progress, cancel=cancel)
     except Exception:  # noqa: BLE001 - computed lazily on first Live pick / My Events open instead
         logging.getLogger(__name__).warning("could not precompute deck help of %s", set_code, exc_info=True)
+    try:
+        from sealed_lab import best_decks as _bd
+
+        _bd.ensure(set_code, refresh=True, n_jobs=n_jobs, progress=progress, cancel=cancel)
+    except Exception:  # noqa: BLE001 - computed when the Deck Builder first shows a deck of the set instead
+        logging.getLogger(__name__).warning("could not precompute the best decks of other pools of %s", set_code, exc_info=True)
+    try:
+        from sealed_lab import deck_speed as _ds
+
+        _ds.ensure(set_code, refresh=True, cancel=cancel)
+    except Exception:  # noqa: BLE001 - as above
+        logging.getLogger(__name__).warning("could not precompute the deck speed of %s", set_code, exc_info=True)
 
 
 class CalculationError(RuntimeError):
@@ -866,7 +878,7 @@ def build_pool(set_code: str, text: str, fmt: str = "bo3", n_decks: int = 3, min
 
 def score_deck(set_code: str, text: str, fmt: str = "bo3", name_overrides: dict[str, str] | None = None,
                search: bool = True) -> ScoreResult:
-    """Score a pasted deck (Deck section of the Arena export): percentile among real builds, win rates, expected wins.
+    """Score a pasted deck (Deck section of the Arena export): 0-100 score, win rates, expected wins.
 
     `search=False` is the fast path: the sideboard is not searched for a better build (no efficiency / alternative), but
     `ScoreResult.pool` still holds deck + sideboard for the visual builder.  `name_overrides` as in `build_pool`."""
@@ -1453,7 +1465,7 @@ def refresh_my_events(log_dir: str | None = None, http=None, sleep=None) -> dict
 
 def my_events() -> list[dict]:
     """The journal's events, newest first (see `my_events.list_events`), each with `model_score`: the set model's score of the event's
-    deck as the deck scorer gives it (0-100 percentile of real builds), None when the set has no model, the deck is unknown or the
+    deck as the deck scorer gives it (0-100, `SetModel.score_parts`), None when the set has no model, the deck is unknown or the
     model has no such format."""
     from sealed_lab import my_events as _me
     from sealed_lab.deck import builder
@@ -1526,6 +1538,42 @@ def ensure_deck_help(set_code: str, progress: Progress | None = None, cancel: th
     jobs = n_jobs if n_jobs is not None else max(1, min(os.cpu_count() or 1, 6))
     df = deck_help.ensure_deck_help(sc, refresh=False, n_jobs=jobs, progress=progress, cancel=cancel, use_calc_lock=True)
     return df is not None
+
+
+def refresh_scores(set_code: str, fmt: str, evals: list) -> None:
+    """Put the score of already evaluated decks (`DeckEval`, changed in place) on the scale of the set's current files."""
+    from sealed_lab.deck import builder
+
+    model = builder.load_model(set_code.upper())
+    for d in evals:
+        new = model.evaluate({int(c.card_id): int(c.count) for c in d.cards if c.card_id is not None}, fmt)
+        for k in ("score", "score_lo", "score_hi", "vs_players", "vs_best", "quality_pp", "quality_rank", "speed"):
+            setattr(d, k, getattr(new, k))
+
+
+def needs_best_decks(set_code: str) -> bool:
+    """True when the score of the set's decks still lacks its second half (`best_decks`), or the panel the deck's speed, and it can be computed."""
+    from sealed_lab import best_decks, deck_speed
+
+    return best_decks.needs_compute(set_code) or deck_speed.needs_compute(set_code)
+
+
+def ensure_best_decks(set_code: str, progress: Progress | None = None, cancel: threading.Event | None = None, n_jobs: int | None = None) -> bool:
+    """Build the best decks of other pools of the set, which the 0-100 score compares with, when they are missing (off the GUI thread, a
+    minute or two, once per model), and the numbers behind the deck's speed (seconds).  True when one of them is there afterwards.  Raises
+    `SetBusy` while the set is being calculated."""
+    from sealed_lab import best_decks, deck_speed
+
+    _guard(set_code)
+    speed = False
+    if set_code.upper() not in calculating_sets():
+        try:
+            speed = deck_speed.ensure(set_code, cancel=cancel)
+        except (OSError, ValueError, ArithmeticError, pl.exceptions.PolarsError):
+            logging.getLogger(__name__).warning("could not work out the deck speed of %s", set_code, exc_info=True)
+    if not best_decks.needs_compute(set_code):
+        return speed or best_decks.available(set_code)
+    return best_decks.ensure(set_code, n_jobs=n_jobs if n_jobs is not None else max(1, min((os.cpu_count() or 2) - 1, 6)), progress=progress, cancel=cancel)
 
 
 def live_draft_state(log_path: str | None = None) -> dict:
@@ -1938,12 +1986,13 @@ def folder_set_codes(path: str) -> dict[str, int]:
 # ---------------------------------------------------------------------------------------------
 
 def deck_logit_draws(set_code: str, deck: dict[int, int], fmt: str = "bo3") -> list[float]:
-    """Model logit of `deck` across all draws `[draw0, draw1..drawB]` (used by Pool trainer draw-based grading)."""
+    """Model logit of `deck` across all draws `[draw0, draw1..drawB]`, as decks are compared (`SetModel.safe_logit`; used by Pool trainer
+    draw-based grading)."""
     from sealed_lab.deck import builder
 
     _guard(set_code)
     model = builder.load_model(set_code.upper())
-    return [float(x) for x in model.logit({int(k): int(v) for k, v in deck.items() if int(v) > 0}, fmt, draws=True)]
+    return [float(x) for x in model.safe_logit({int(k): int(v) for k, v in deck.items() if int(v) > 0}, fmt, draws=True)]
 
 
 def sample_trainer_pool(set_code: str, fmt: str = "bo3", min_skill: float = 0.62,

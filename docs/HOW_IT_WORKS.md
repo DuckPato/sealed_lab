@@ -107,11 +107,33 @@ The simulator measures five deck-wide metrics (mana screw, flood, color screw, m
 
 **Worked example (SOS):** **Colorstorm Stallion** is a 3-mana Blue-Red rare worth about **+3.5 percentage points** in SOS Bo1 when castable on curve. In a Blue-Red deck with plenty of sources, it is castable nearly every game and earns its full value. Try to splash it in a White-Black deck with only two Blue and two Red sources, and its castability drops sharply — the Deck builder flags cards under 80% castability with a warning chip, and the model's value for it shrinks with that castability, so without real fixing a splash like this rarely pays off.
 
+### Little-known cards count for less (Sealed)
+
+A card with few games has a wide range around its value. Looking for the best of thousands of builds means looking for the highest values, and among little-known cards the highest ones are often just lucky. So in Sealed the builder compares decks with every **nonland card at the low end of its 95% range** (value minus `1.96 × SE`), the same idea as Live pick's order in a close call. A card known from many games loses almost nothing; a common that has been out for weeks and still has few games has to be clearly better than its replacement to get in. Lands are not touched.
+
+**Only the comparison changes.** The value on each card and the win rates stay the plain estimates. So deck #2 can show a slightly higher win rate than deck #1; a line above the tabs then says that it leans more on cards with few games. The order of the tabs, `P(best)`, the gap to #1, suggested swaps (a swap that is no better at the low end is not suggested), the efficiency line, the score and Pool trainer all follow the same comparison.
+
+**How it was tested.** The rule was written before any result. For 600 real Sealed pools of the five newest sets, the builder made its decks from half of the games, and the other half judged the cards that changed. Counting low won by **+0.89 points of game win rate per deck** (95%: +0.48 to +1.29), and was better in all five sets. Two milder versions (half that caution; leaving little-known commons and uncommons out) won too, by less. Little-known commons and uncommons went from 1.0 per deck to 0.4. With all of a set's games the values are better known, so the gain in the app is probably smaller. Players' own decks agree: at the same estimate, decks with more uncertain cards win less. Drafted decks have not been tested and are compared by the plain estimates, as are sets built from draft pick files.
+
 ### Deck families: several good decks, not one
 
 Showing one "best" list hides how often two different color pairs are nearly tied. The builder searches under the full-data model *and* all 16 bootstrap draws, polishes top alternative color pairs under every draw, and groups similar builds into **deck families** (builds sharing main colors and differing by only a few spells merge together).
 
 The app shows up to **5 families** the data cannot cleanly separate — #1, plus any family winning at least one draw, sitting within 1 percentage point of #1, or having an 80% gap interval reaching zero. If one build dominates, you get one tab. Cards appearing in 90%+ of a family's refits are **core**; the rest are marked **flex** with the alternatives the refits chose instead.
+
+### What the score compares with
+
+The game win rate is the estimate; the **score** (0–100) only says where it stands. It is the average of two shares:
+
+1. **Players' decks:** how many of the decks 17Lands players registered in this set and format it beats (measured on 1,200 of them).
+2. **The best decks of other pools:** how many of the best decks the app builds from 60 real pools of the set it beats.
+
+The first share alone said too little. The builder looks for the best of thousands of builds, so the best deck of an ordinary pool already beats about 95% of players' decks, and good and great decks all
+showed 90 or more. The second share compares like with like. In Sealed both shares count every nonland card at the low end of its range, as the builder does: of two decks with the same win rate, the one that leans less on little-known cards has the better score, and deck #1 always has the best score of its pool. In Draft the plain win rates are compared.
+
+**Card quality** ranks the average value of the deck's nonland cards the same way. It is a part of the win rate already, so it is shown beside the score and not added to it a second time.
+
+The best decks of other pools are worked out once per model, when a set is calculated; ready-made sets bring them along. For a set calculated before version 1.2.0 it happens in the background when you open the set in the Deck Builder (about 3 minutes).
 
 ---
 
@@ -119,6 +141,7 @@ The app shows up to **5 families** the data cannot cleanly separate — #1, plus
 
 Several panels show **observed player behavior**, not estimates of what wins games.
 
+- **Fast or slow deck (Deck Builder):** every card gets a number for how much longer or shorter a game lasts with one more copy of it, from all Sealed and Draft games of the set, with the queue and who started taken out; a deck's sum says how fast it is. *Fast*, *medium-speed* and *slow* are the thirds of the format's games. What playing first is worth is measured on first games, where the starter is drawn by lot, as a straight line of the deck's speed; it is shown only when it is known to within about 6 points. Both are checked on events that did not make the card numbers. In the five newest sets, the slowest third of decks played about 1 turn longer than the fastest third, and playing first was worth 3 to 5 points more to the fast ones in Draft. The deck list explains only 2 to 6% of the length of a single game, and no score, value or built deck uses it. The idea comes from [MTG-Win-Pred](https://github.com/Pyroraptor/MTG-Win-Pred).
 - **Theme cards (Format Discovery):** the same measure as the deck themes above, from all Draft and Sealed games of the set, for reading. The bold ones are more than luck for that card alone; the others lean on the common average.
 - **Ask (Format Discovery):** the question is read by a fixed grammar on your computer (`ask.py`) and counted from the set's games (`ask_data.py`).
   Win rates are plain shares of games won. The 95% range counts the games of one event as belonging together, so it is wider than games alone would give. Shares and
@@ -152,6 +175,8 @@ Recent tests and what they mean for players:
 | **Platinum+ Draft stage** | **Worse** (worse in Bo1, neither in Bo3) | Dropping lower-rank Draft games loses roughly half the data and hurts accuracy more than filtering helps. |
 | **Rank-corrected Draft stage** | **Inconclusive, then failed on new sets** | Adjusting Draft for Arena rank looked promising on five sets, failed to repeat on five fresh sets, and was not shipped. |
 | **Deck themes** (cards whose text counts on a kind of card) | **Draft: pass on every line. Sealed: not confirmed** | +0.7 points of win rate per 5 more cards of the kind on average, in 1.8 million games of five sets. Used for drafted decks where the set's own hold-out agrees; shown as information (**Theme cards**) for all. |
+| **Close call: safest score first** (Live pick) | **Passed** (better in all five sets) | When the first cards are too close to separate, the one with the highest low end of its range comes first (section 8). |
+| **Little-known cards at the low end** (Deck Builder, Sealed) | **Passed** (better in all five sets) | +0.89 points of win rate per deck; commons and uncommons with few games rarely get in on luck (section 4). |
 
 Other tested ideas left out include per-archetype creature windows (failed on held-out decks), pre-game Bo3 opponent-color adjustments (no reliable pre-game gain), and pilot-skill shrinkage (worse in every set).
 

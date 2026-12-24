@@ -260,7 +260,7 @@ def test_forced_v2_model_uses_regime_features(calc_v2, monkeypatch):
     for fmt in model.formats:                                       # the builder's own cached logit agrees with the model
         ctx = builder.Ctx(model, fmt)
         assert ctx.sim_version == 2 and manasim.regime_name(ctx.regime) == config.format_regime(fmt)
-        assert ctx.logit(deck) == pytest.approx(model.logit(deck, fmt), abs=1e-9)
+        assert ctx.logit(deck) == pytest.approx(model.safe_logit(deck, fmt), abs=1e-9)
     assert (calc_v2["home"] / "sets" / "TST" / "cache" / "phi_cache_v2_random.npz").exists()
     assert "Calibrated mana simulator (v2)" in (calc_v2["home"] / "sets" / "TST" / "model" / "report.html").read_text(encoding="utf-8")
 

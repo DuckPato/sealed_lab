@@ -209,6 +209,9 @@ The builder returns the **deck families** the model cannot tell apart: 1 to 5, o
 - Each tab shows the family's best deck, **P(best)**, the gap to #1 with an 80% interval, its core cards and its flex slots
   (marked "flex" on the card, with the alternatives and how often they were chosen).
 - A pool with one clear best deck shows one tab.
+- **Little-known cards count for less (Sealed):** decks are compared with every nonland card at the low end of its 95% range, so a card with few
+  games gets in only when it is clearly better. The values and win rates you see are still the plain estimates, so #2 can show a slightly
+  higher win rate than #1; a line above the tabs then says why. [How it was tested](HOW_IT_WORKS.md#little-known-cards-count-for-less-sealed).
 
 ### The visual deck builder
 
@@ -231,7 +234,7 @@ Every tab opens in the visual deck builder (MTGO style): card images in columns,
 
 ### Live scoring
 
-Every change is re-scored at once: game and match win rate, score, change against the generated build, curve, color pips against
+Every change is re-scored at once: game and match win rate, score, card quality, change against the generated build, curve, color pips against
 sources, and the mana simulation.
 
 - **Sample hand…** (in the mana simulation section) opens a window that deals 7-card hands from the deck as edited: Bo1 with
@@ -258,7 +261,7 @@ The window remembers its size and position.
 
 ### The side panel
 
-The side panel scores whatever deck is being edited: score 0–100 with its interval,
+The side panel scores whatever deck is being edited: score 0–100 with its interval, card quality 0–100,
 game and match win rate, expected run wins, P(max wins), the run rule, efficiency against the best build, and warnings.
 
 - The headline numbers are on top; the rest is in collapsible sections (open / closed is remembered; closed ones show a one-line
@@ -267,6 +270,13 @@ game and match win rate, expected run wins, P(max wins), the run rule, efficienc
 - **Why this deck** goes step by step from the average real deck of the format to yours: the biggest cards, lands, curve, colors and mana, each
   as points of win rate. The steps add up exactly to the gap. A drafted deck is compared with the average deck of its own queue, and shows a
   **Deck themes** step when its cards support each other more (or less) than usual.
+- **Fast or slow deck:** one line says how long games with these cards last and what playing first is worth, for example *"Slow deck: games last about 9.6 turns
+  (average 9.1). Playing first is worth about +6 points."* It follows your changes, and it is information only: it changes no score and no built deck.
+  Playing first is worth more to a fast deck, but in the five newest sets even the slowest decks gained from it.
+  [How it is measured](HOW_IT_WORKS.md#5-what-the-app-does-not-claim).
+- **Once per set you calculated before version 1.2.0:** when you open it here, the app works out the score's comparison decks and the deck speed
+  in the background, about 3 minutes. Until then the score compares with players' decks only (its line says so) and the speed line is missing.
+  Ready-made sets bring both along.
 - A list that is not 40 cards is not compared with the best build; the panel says how many cards it has.
 - A card whose mana struggles to cast it (castable on time < 80%) carries a "⚠ 62%" chip.
 - A deck unlike real decks (odd land count, …) gets a "less reliable" caution next to the win rate.
@@ -640,7 +650,8 @@ Your own Sealed and Draft events, read from Arena's log and kept in a local jour
 |---|---|
 | **Game win rate** | Estimated chance of winning a game with this deck, for an average 17lands pilot, 50/50 play/draw, against the format's typical opponents. The 80% interval comes from the bootstrap refits of the model (model uncertainty, not luck). The scale is not centred on 50%: the average real deck of the format is shown next to it ("avg real deck"). |
 | **Match win rate** (Bo3) | p²(3−2p), from the game win rate p. |
-| **Score 0–100** | Percentile of the win rate among all decks 17lands users registered for this set and format. 50 = the median 17lands deck (17lands users are stronger than average). Scores compare within one set only. |
+| **Score 0–100** | The average of two shares: how many of the decks 17lands users registered for this set and format it beats, and how many of the **best decks of other pools** it beats (the decks the app builds from 60 real pools of the set). The best deck of an ordinary pool beats nearly all players' decks, so the first share alone gave almost every built deck 90 or more. About 25 = the median 17lands deck, about 70 = the best deck of an ordinary pool, over 90 = the best deck of a very strong one. The line under the score shows both shares. In Sealed every nonland card counts at the low end of its range, so a deck that leans on little-known cards scores lower than another with the same win rate. Scores compare within one set only. A set without the best decks of other pools (built from draft pick files, or not worked out yet) shows the first share alone, and the line says so. |
+| **Card quality 0–100** | The average value of the deck's nonland cards, ranked among the same two groups of decks. The number under it is the average itself, in points of game win rate per card. The score already contains it, together with mana, curve and lands. |
 | **Value (pp)** | Change in game win rate from taking one copy of the card out (deck) or adding one (sideboard), holding the rest. "Above replacement" compares with the best sideboard replacement instead. The model has one value per card and format, not one per color pair; what changes with your deck is how well its mana casts the card. |
 | **P(better) / P(best)** | The share of the model's bootstrap refits (16 by default; the tooltip says "15/16 refits") in which a swap helps, or a family's deck is the best. They step in 1/16 and are coarse, not probabilities of being right. |
 | **Win-rate breakdown** | Percentage points of game win rate, applied from 50% one bar after the other. The model's log-odds are in the tooltips. |

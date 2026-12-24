@@ -3,6 +3,26 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 1.2.0 (2026-12-24)
+
+The Deck Builder trusts well-known cards more, scores tell good decks from great ones, and each deck says how fast it is.
+
+- **Scores look lower after this update, and that is intended:** the best deck of an ordinary pool now shows about 70 instead of 90 or more.
+- **Deck Builder (Sealed): little-known cards count for less.** The builder looks for the best of thousands of decks, so it kept finding commons
+  and uncommons that look good only because few games are known. It now compares decks with every nonland card at the low end of its 95% range,
+  as Live pick does in a close call. Tested with a rule written first on 600 real pools of five sets, each judged by games the builder had not
+  seen: +0.89 points of win rate per deck, better in all five sets, and 0.4 little-known commons and uncommons per deck instead of 1.0. Card
+  values and win rates do not change, so deck #2 can show a slightly higher win rate than #1; a line then says why. Drafted decks are compared as before.
+- **A score that tells good decks from great ones.** Nearly every built deck scored 90 or more, because the score only counted players' decks. It is
+  now the average of two shares: players' decks beaten, and **best decks of 60 other real pools** beaten. The line under it shows both. In Sealed a
+  deck that leans on little-known cards scores lower than another with the same win rate. Scores in **Deck Search** and **My Events** follow.
+- **Card quality** (new number beside the score): the average value of the deck's nonland cards, ranked the same way.
+- **Fast or slow deck:** the Deck Builder's side panel says how long games with your cards last and how much playing first is worth to such a deck.
+  Fast decks gain more from it, but in the five newest sets even the slowest decks gained. Information only: no score or built deck uses it.
+- **Report:** clicking a sentence of the summary could stop at the wrong spot on a busy computer. It now follows the page until it is laid out.
+- **Ready-made sets bring the new numbers along.** 17Lands has published nothing newer for the five sets, so their models are the same as in 1.1.1.
+  A set you calculated yourself works them out once in the background, about 3 minutes, when you open it in the Deck Builder.
+
 ## 1.1.1 (2026-12-24)
 
 Live pick puts the safest card first when the top cards are too close to separate.

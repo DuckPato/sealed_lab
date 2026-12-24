@@ -99,9 +99,9 @@ def test_model_carries_mulligan_cost(calc, model):
     assert ev.breakdown["mulligans"] == pytest.approx(m[0] * p1 + m[1] * p2, abs=1e-12)
     # the builder's context and the per-draw logits agree (including the mulligan term)
     ctx = builder.Ctx(model, fmt)
-    assert ctx.logit(deck) == pytest.approx(model.logit(deck, fmt), abs=1e-9)
-    assert np.allclose(ctx.logit_draws(deck), model.logit(deck, fmt, draws=True), atol=1e-9)
-    assert np.allclose(ctx.for_draw(2).logit(deck), model.logit(deck, fmt, draws=True)[2], atol=1e-9)
+    assert ctx.logit(deck) == pytest.approx(model.safe_logit(deck, fmt), abs=1e-9)
+    assert np.allclose(ctx.logit_draws(deck), model.safe_logit(deck, fmt, draws=True), atol=1e-9)
+    assert np.allclose(ctx.for_draw(2).logit(deck), model.safe_logit(deck, fmt, draws=True)[2], atol=1e-9)
 
 
 def test_reference_distribution_includes_mulligan_cost():

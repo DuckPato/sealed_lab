@@ -379,7 +379,7 @@ def test_builder_logit_matches_model_with_attributes(attr_calc):
             deck = {int(i): 1 for i in spells}
             for j in range(17):
                 deck[int(lands[j % len(lands)])] = deck.get(int(lands[j % len(lands)]), 0) + 1
-            assert ctx.logit(deck) == pytest.approx(model.logit(deck, fmt), abs=1e-9)
+            assert ctx.logit(deck) == pytest.approx(model.safe_logit(deck, fmt), abs=1e-9)
 
 
 def test_crossset_prior_in_calculation(attr_calc):

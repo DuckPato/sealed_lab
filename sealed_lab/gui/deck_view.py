@@ -272,8 +272,9 @@ class DeckView(QWidget):
         self.m_game = MetricCard("Game win rate (avg pilot)")
         self.m_match = MetricCard("Match win rate")
         self.m_score = MetricCard("Score (0–100)")
+        self.m_quality = MetricCard("Card quality")
         self.m_pbest = MetricCard("P(best)")
-        for m in (self.m_game, self.m_match, self.m_score, self.m_pbest):
+        for m in (self.m_game, self.m_match, self.m_score, self.m_quality, self.m_pbest):
             cards_row.addWidget(m, 1)
         self.m_pbest.set_tip(H.pbest_tip())
         hl.addWidget(self.metrics)
@@ -402,7 +403,7 @@ class DeckView(QWidget):
             self.m_match.set("—", "Bo1: no match", tip=H.match_wr_tip(fmt))
         else:
             self.m_match.set(pct(deck.match_wr), "Bo3: p²(3−2p)", tip=H.match_wr_tip(fmt))
-        self.m_score.set(f"{deck.score:.0f}", f"percentile · 80%: {deck.score_lo:.0f}–{deck.score_hi:.0f}", tip=H.score_tip(fmt))
+        self.refresh_score()
         self.support_box.set_lines(sup)
         self.m_pbest.setVisible(p_best is not None)
         if p_best is not None:
@@ -417,6 +418,12 @@ class DeckView(QWidget):
             self._mana_labels[key].setText("—" if v is None else f"{v * 100:.1f}%")
         self.bars.set_items(deck.breakdown, deck.game_wr)
         self.warnings.set_lines(list(deck.warnings))
+
+    def refresh_score(self) -> None:
+        """The score and card-quality tiles from the deck as it is now."""
+        deck, fmt = self._deck, self._last_args[2]
+        self.m_score.set(f"{deck.score:.0f}", H.score_sub(deck, fmt), tip=H.score_tip(fmt, deck.vs_best is not None))
+        self.m_quality.set(H.quality_text(deck), H.quality_sub(deck), tip=H.quality_tip(fmt))
 
     def deck(self) -> DeckEval | None:
         return self._deck

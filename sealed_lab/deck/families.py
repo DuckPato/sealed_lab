@@ -13,6 +13,7 @@ much of it is estimation noise: another refit would pick another deck.  This mod
    9-15, the continuum of near-identical decks below), and 7 is where "members share >= 16 of ~23 spells" still describes one deck
    with some flex cards; the old 10-card rule is the upper end of that valley.  The color term makes WU and WB decks that share
    their white cards two families (without it 2-color decks that share a color merged in 8 of 12 pools);
+   (Sealed: "best" and "win rate" in all of this mean with every spell at the low end of its range, `SetModel.safe_logit`)
 4. summarises each family: representative = its best member under draw 0; P(best) = share of the bootstrap draws in which the
    family's best member is the best candidate overall; win-rate gap of the representative to #1 with an 80% interval over the
    paired draws; core cards (in >= `CORE_FREQ` of the family's per-draw best decks) and flex cards (the rest, with the cards that
@@ -458,7 +459,7 @@ def select_shown(fams: list[Family], max_families: int = MAX_FAMILIES) -> list[i
     shown: list[int] = []
     for k, f in enumerate(fams):
         if k == 0:
-            f.why = "best representative under the full-data fit"
+            f.why = "best deck under the full-data fit"
         elif f.p_best >= SHOW_P_BEST:
             f.why = f"best deck in {f.p_best * 100:.0f}% of the model refits"
         elif f.gap_pp <= SHOW_GAP_PP:
@@ -589,7 +590,7 @@ def build_families(model: SetModel, pool: dict[int, int], fmt: str, max_families
         diffs.append(0 if rank == 0 else builder.deck_diff(ctx, top_deck, rep))
         cf_ = core_flex(rep, [decks[i] for i in f.best_decks], names, ctx.is_basic)
         arch = _archetype(work_model, rep, fmt)
-        fam_out.append(dict(rank=rank, colors=ev.colors, splash=ev.splash, archetype=arch, p_best=f.p_best, wr=f.wr,
+        fam_out.append(dict(rank=rank, colors=ev.colors, splash=ev.splash, archetype=arch, p_best=f.p_best, wr=ev.game_wr,
                             gap_pp=f.gap_pp, gap_lo_pp=f.gap_lo_pp, gap_hi_pp=f.gap_hi_pp, p_beats_top=f.p_rep_beats_top,
                             n_members=len(f.members), why=f.why, diff_to_top=diffs[-1], **cf_))
     warnings = list(st.prep.warnings)

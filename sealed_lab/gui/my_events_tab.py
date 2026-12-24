@@ -76,7 +76,8 @@ EMPTY_NO_EVENTS = "No Sealed or Draft events yet. Play or open one in Arena, the
 PICKS_LOADING = "Loading the pick-by-pick review..."
 CLOSED_TIP = ("This event is over: Arena no longer lists it. Its last matches are in no log on this computer, so the final result is "
               "not known.")
-MODEL_TIP = "The set model's score of this deck (0-100: 50 is an average real build, 90 the top 10%)."
+MODEL_TIP = ("The set model's score of this deck, 0-100, the same as in the Deck Builder: about 25 is the middle one of players' decks, about 70 the "
+             "best deck of an ordinary pool.")
 
 _WUBRG = "WUBRG"
 _BASIC_COLOR = {"plains": "W", "island": "U", "swamp": "B", "mountain": "R", "forest": "G"}
