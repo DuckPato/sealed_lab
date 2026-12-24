@@ -3,7 +3,7 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
-## 1.2.0 (2026-12-24)
+## 1.2.1 (2026-12-24)
 
 The Deck Builder trusts well-known cards more, scores tell good decks from great ones, and each deck says how fast it is.
 
@@ -20,8 +20,11 @@ The Deck Builder trusts well-known cards more, scores tell good decks from great
 - **Fast or slow deck:** the Deck Builder's side panel says how long games with your cards last and how much playing first is worth to such a deck.
   Fast decks gain more from it, but in the five newest sets even the slowest decks gained. Information only: no score or built deck uses it.
 - **Report:** clicking a sentence of the summary could stop at the wrong spot on a busy computer. It now follows the page until it is laid out.
+- **Deck Search keeps the set you chose.** Each time you came back to the app's window it looked for new files, and that put Deck Search back on the
+  set at the top right and dropped your search.
 - **Ready-made sets bring the new numbers along.** 17Lands has published nothing newer for the five sets, so their models are the same as in 1.1.1.
   A set you calculated yourself works them out once in the background, about 3 minutes, when you open it in the Deck Builder.
+- Version 1.2.0 was never released: the Deck Search error above turned up in its last tests. Everything in it is here.
 
 ## 1.1.1 (2026-12-24)
 

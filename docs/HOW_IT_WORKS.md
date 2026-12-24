@@ -133,7 +133,7 @@ showed 90 or more. The second share compares like with like. In Sealed both shar
 
 **Card quality** ranks the average value of the deck's nonland cards the same way. It is a part of the win rate already, so it is shown beside the score and not added to it a second time.
 
-The best decks of other pools are worked out once per model, when a set is calculated; ready-made sets bring them along. For a set calculated before version 1.2.0 it happens in the background when you open the set in the Deck Builder (about 3 minutes).
+The best decks of other pools are worked out once per model, when a set is calculated; ready-made sets bring them along. For a set calculated before version 1.2.1 it happens in the background when you open the set in the Deck Builder (about 3 minutes).
 
 ---
 

@@ -274,7 +274,7 @@ game and match win rate, expected run wins, P(max wins), the run rule, efficienc
   (average 9.1). Playing first is worth about +6 points."* It follows your changes, and it is information only: it changes no score and no built deck.
   Playing first is worth more to a fast deck, but in the five newest sets even the slowest decks gained from it.
   [How it is measured](HOW_IT_WORKS.md#5-what-the-app-does-not-claim).
-- **Once per set you calculated before version 1.2.0:** when you open it here, the app works out the score's comparison decks and the deck speed
+- **Once per set you calculated before version 1.2.1:** when you open it here, the app works out the score's comparison decks and the deck speed
   in the background, about 3 minutes. Until then the score compares with players' decks only (its line says so) and the speed line is missing.
   Ready-made sets bring both along.
 - A list that is not 40 cards is not compared with the best build; the panel says how many cards it has.

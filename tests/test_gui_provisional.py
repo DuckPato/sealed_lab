@@ -324,6 +324,24 @@ def test_a_normal_set_has_no_banner_and_the_pool_button_keeps_its_wording(make_w
     assert len(dt._format_boxes) == 4
 
 
+def test_a_set_chosen_in_deck_search_stays_when_the_list_of_sets_is_refreshed(make_win):
+    """The window looks for new files each time it is opened again; that refresh used to put Deck Search back on the shared set."""
+    win = make_win(calculated=True)
+    dt = win.deck_search_tab
+    win.show_deck_search_tab()
+    shared = win.set_code()
+    other = next(c for c in dt.statuses if c != shared)
+    dt.set_combo.setCurrentIndex(dt.set_combo.findData(other))
+    dt._apply_set()
+    wait_until(lambda: dt._meta_ok() and not dt.task.running, what="names")
+    dt.card_edit.setText("some words")
+    win.sets_tab.setsChanged.emit(win.sets_tab.statuses)
+    assert dt.set_code() == other and win.set_code() == shared and dt.card_edit.text() == "some words"
+    win.set_set(other)                                                      # a real change of the shared set is still followed
+    win.set_set(shared)
+    assert dt.set_code() == shared
+
+
 
 
 # --------------------------------------------------------------------------- Format Explorer

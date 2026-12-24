@@ -1575,10 +1575,11 @@ class DeckSearchTab(QWidget):
 
     # ------------------------------------------------------------------ sets
     def set_shared_set(self, code: str) -> None:
-        """Follow MainWindow's shared set as Deck Search's starting set whenever the shared set changes."""
+        """Follow MainWindow's shared set as Deck Search's starting set whenever the shared set changes.  MainWindow also calls this after
+        every refresh of the list of sets (each time the window is opened again): a set chosen here stays then, with its search."""
         sc = str(code or "").strip().upper()
-        self._shared_set = sc
-        if not sc:
+        same, self._shared_set = sc == self._shared_set, sc
+        if not sc or (same and self.set_code()):
             return
         ix = self.set_combo.findData(sc)
         if ix >= 0 and self.set_combo.currentIndex() != ix:
