@@ -196,6 +196,7 @@ def check_pack_parity(
                 land_shift_pp=floor * lp.LAND_SHIFT_SCALE,
                 floor_pp=floor,
                 help_pp=help_by_id,
+                safest_first=False,
             )
             got = ranked["cards"][0]["name"] if ranked.get("cards") else ""
             n_checked += 1

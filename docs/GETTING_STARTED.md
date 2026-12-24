@@ -79,7 +79,7 @@ Pick **Draft** in the Report's **Sealed / Draft** dropdown to read the Draft rep
 
 During a draft, open **Draft Assistant**. **Watch Arena** is ticked from the start, so each new pack appears by itself (**Read Arena log** reads it at once). You can also open **Paste pack / test manually** to test any pack without Arena running.
 
-Cards appear as pictures, highest-scored first. Under each card you see its win rate (overall and in your colors), its **Score ±** range, its color fit, and — in picks 1 to 6 of a human draft — **Comes back**, showing how often it wheels 8 picks later. When top cards are too close to separate, a **Close call** banner appears so you can pick for your curve or synergy. From pick 9 on, cards taken by the table are shown too when reading Arena's log.
+Cards appear as pictures, best score first. Under each card you see its win rate (overall and in your colors), its **Score ±** range, its color fit, and — in picks 1 to 6 of a human draft — **Comes back**, showing how often it wheels 8 picks later. When top cards are too close to separate, the safest score (the highest low end of its range) comes first and a **Close call** banner appears, so you can pick for your curve or synergy. From pick 9 on, cards taken by the table are shown too when reading Arena's log.
 
 ![Draft Assistant Live pick showing a Star Trek (TRK) pack ranked as real cards with Score ranges, Comes back, Close call, and card detail chart](showcase/draft_live_pick.png)
 

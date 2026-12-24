@@ -60,6 +60,8 @@ ORDER_TIP = (
     f"Score (recommended): the default. Adds up card value, average mana and curve help, color fit "
     f"(after {live_pick.PENALTY_FULL_PICKS} picks an off-color card loses {live_pick.PENALTY_PP:g} points and a partly matching one "
     f"{live_pick.PENALTY_PP / 2:g}, so a much better off-color card can still come first), and the nonbasic land adjustment.\n"
+    "When the first cards are too close to separate, the safest score comes first: the one with the highest low end of its range. So a "
+    "card with few games does not come first by luck.\n"
     "Plain value: ignores your colors and mana/curve help, except for ties.\n"
     "Win rate when drawn: 17Lands' win rate over all decks. It ignores your colors, and it is higher for cards that better players or "
     "stronger decks play. Cards with few games are pulled toward the average. This order was not tested."
@@ -68,7 +70,7 @@ WINRATE_ORDER = "winrate"
 WINRATE_NOTE = ("Ordered by 17Lands win rate, without your colors.",
                 "This order was not tested. Better players and stronger decks raise a card's win rate too.")
 LOW_DATA = "\u26a0 Low data (< 2,000 card-games): its value is pulled toward average."
-CLOSE_CALL_CARD_NOTE = "Close call: one of the top cards too close to separate by score alone."
+CLOSE_CALL_CARD_NOTE = live_pick.CLOSE_CALL_CARD_NOTE
 PREVIEW_MIN_SIDE = 430                       # a lower details panel leaves the picture out: the chart needs the room, and the pack shows the card
 FIT_TONE = {"On-color": "good", "Colorless / Land": "accent", "Partial / Splash": "warn", "Off-color": "muted"}
 

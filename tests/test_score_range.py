@@ -108,6 +108,70 @@ def test_rank_pack_from_rows_typical_se_and_old_keys_order_unchanged():
     assert res_no_se["typical_se_pp"] is None
 
 
+def _live(names_values_ses, **kw):
+    rows = [_mk_row(i, n, v / LP.PP_SCALE, None if h is None else h / 1.96 / LP.PP_SCALE, colors="") for i, (n, v, h) in enumerate(names_values_ses, 1)]
+    return LP.rank_pack_from_rows("TST", rows, [r["card_id"] for r in rows], [], **{"sort": "color_penalty", **kw})
+
+
+def test_close_call_puts_the_safest_score_first():
+    """In a close call the cards trade places by the low end of their range; the others stay, and so does every other order (docs/close_call_order)."""
+    # score and half-width of the pack behind the rule (TRK, 2026-12-23): Red Alert! was 2nd, above Tenacious Drone
+    pack = [("Tea", -0.49, 0.83), ("Alert", -0.51, 1.17), ("Drone", -0.55, 0.36), ("Surveyor", -0.64, 0.38), ("Specialist", -0.645, 0.39),
+            ("Lore", -0.72, 0.83), ("Tell Me", -2.23, 1.03), ("Automatons", -4.05, 0.33)]
+    res = _live(pack)
+    assert [c["name"] for c in res["cards"]] == ["Drone", "Surveyor", "Specialist", "Tea", "Lore", "Alert", "Tell Me", "Automatons"]
+    assert [c["rank"] for c in res["cards"]] == list(range(1, 9))
+    assert [bool(c.get("order_note")) for c in res["cards"]] == [True] * 6 + [False] * 2
+    assert {c["name"]: c["rank_value_pp"] for c in res["cards"]}["Alert"] == -0.51                      # the scores do not change
+    by_score = [n for n, _v, _h in pack]
+    assert [c["name"] for c in _live(pack, safest_first=False)["cards"]] == by_score
+    for order in ("value", "color_fit"):
+        assert [c["name"] for c in _live(pack, sort=order)["cards"]] == by_score
+
+    # a first card clearly ahead stays first, however wide the ranges behind it; without a range for the first card nothing moves
+    assert [c["name"] for c in _live([("Top", 2.0, 0.3), ("Wide", 0.8, 1.27), ("Known", 0.5, 0.3)])["cards"]] == ["Top", "Wide", "Known"]
+    assert [c["name"] for c in _live([("NoRange", 0.5, None), ("Wide", 0.49, 1.2), ("Known", 0.4, 0.2)])["cards"]] == ["NoRange", "Wide", "Known"]
+    # a card that is close only because of its very wide range does not pass better known ones outside the close call (the guide's pack: TRK)
+    guide = [("Spock", 0.99, 0.66), ("Munitions", 0.80, 0.42), ("Effigy", 0.44, 0.34), ("Jim", 0.34, 0.33), ("Mind-Meld", 0.31, 1.51), ("Xeno", 0.10, 0.37)]
+    res = _live(guide)
+    assert [c["name"] for c in res["cards"]] == ["Munitions", "Spock", "Effigy", "Jim", "Mind-Meld", "Xeno"]
+    assert "Mind-Meld" in [c["name"] for c in LP.close_calls(_live(guide, safest_first=False))]
+    # equal low ends keep the order by score
+    assert [c["name"] for c in _live([("A", 0.5, 0.4), ("B", 0.4, 0.3), ("C", -0.9, 0.1)])["cards"]] == ["A", "B", "C"]
+    res = _live([("Wide", 1.0, 3.0), ("Known", 0.2, 0.3), ("Far", -3.0, 0.1)])
+    assert [c["name"] for c in res["cards"]] == ["Known", "Wide", "Far"]
+    # the marks are the ordered cards, seen from the card now in front. Behind it: a little-known card with a better score (named, and the
+    # reason for the order given), and a well-known one that was close to that card only (marked as neither)
+    res = _live([("Wide", 1.0, 2.6), ("Known", 0.2, 0.3), ("Behind", -0.3, 0.3), ("Far", -3.0, 0.3), ("Far2", -3.2, 0.3)])
+    assert [c["name"] for c in res["cards"]] == ["Known", "Behind", "Wide", "Far", "Far2"]
+    assert [c["name"] for c in LP.close_calls(res)] == ["Known", "Behind", "Wide"]
+    groups = LP.close_call_groups(res)
+    assert (groups["firm"], [c["name"] for c in groups["unsure"]], groups["first_unsure"]) == ([], ["Wide"], False)
+    assert LP.close_call_text(groups, res["cards"]) == "Too few games to judge: Wide (score −1.6 to +3.6). The safest score comes first."
+    # a card close to the first one but not to the best score is not part of the close call (real pack, SOS): the first card is the safest marked one
+    sos = [("Grace", 0.23, 0.82), ("Sculpt", -0.14, 0.52), ("Speechless", -0.141, 0.29), ("Study", -0.15, 0.28), ("Docent", -0.20, 0.21), ("Pest", -0.51, 0.26)]
+    res = _live(sos)
+    marked = LP.close_call_groups(res)["firm"] + LP.close_call_groups(res)["unsure"]
+    assert res["cards"][0]["name"] == max(marked, key=lambda c: c["rank_value_pp"] - LP.RANGE_Z * c["se_exact_pp"])["name"]
+
+    # the banner speaks about the card now in front: the little-known one is named as such, not as "the first card"
+    res = _live([("Wide", 1.0, 3.0), ("Known", 0.2, 0.3), ("Far", -3.0, 0.1)])
+    groups = LP.close_call_groups(res)
+    assert [c["name"] for c in groups["unsure"]] == ["Wide"] and groups["first_unsure"] is False
+
+
+def test_pick_review_and_show_draft_follow_the_close_call_order(qapp):
+    from sealed_lab.gui.deck_draft_dialog import _format_pack_tiles
+
+    rows = [_mk_row(1, "TST Alert", -0.51 / LP.PP_SCALE, 1.17 / 1.96 / LP.PP_SCALE, colors=""), _mk_row(2, "TST Drone", -0.55 / LP.PP_SCALE, 0.36 / 1.96 / LP.PP_SCALE, colors=""),
+            _mk_row(3, "TST Far", -3.0 / LP.PP_SCALE, 0.1 / LP.PP_SCALE, colors="")]
+    r = LP.pick_review_from_rows("TST", "bo1", [dict(pack=1, pick=1, pack_cards=[1, 2, 3], picked=1)], rows, include_pack=True)[0]
+    assert (r["best_card"], r["rank_in_pack"]) == ("TST Drone", 2)
+    tips = {t["card"]["name"]: t["tooltip"] for t in _format_pack_tiles(r)}
+    note = LP.CLOSE_CALL_PLACE_NOTE
+    assert note in tips["TST Drone"] and note in tips["TST Alert"] and note not in tips["TST Far"]
+
+
 def test_close_call_groups_and_text_by_hand_all_cases():
     """Verify firm only, one unsure card, first card unsure (alone & with firm), unsure + firm together,
     4+ unsure names, no typical_se_pp, no SE, other orders, real minus signs, and legacy helpers."""
@@ -118,7 +182,7 @@ def test_close_call_groups_and_text_by_hand_all_cases():
     g_firm = LP.close_call_groups({"sort": "color_penalty", "cards": c_firm, "typical_se_pp": typ})
     assert [c["name"] for c in g_firm["firm"]] == ["TST One", "TST Two"]
     assert g_firm["unsure"] == [] and g_firm["first_unsure"] is False
-    assert LP.close_call_text(g_firm, c_firm) == "Close call: the first 2 cards are too close to separate. Choose what your deck needs."
+    assert LP.close_call_text(g_firm, c_firm) == "Close call: the first 2 cards are too close to separate, so the safest score comes first. Choose what your deck needs."
 
     # 2) One unsure card (first card NOT unsure)
     # diff = 0.62 - 0.12 = 0.50; z = 0.50 / hypot(0.15, 0.70) = 0.70 < 1; z_typ = 0.50 / hypot(0.15, 0.35) = 1.31 >= 1
@@ -161,7 +225,7 @@ def test_close_call_groups_and_text_by_hand_all_cases():
     assert g_ff["first_unsure"] is True
     assert LP.close_call_text(g_ff, c_first_firm) == (
         "The first card, TST Wildcard, has too few games to judge (score \u22120.7 to +2.3): the next cards may be as good. "
-        "Close call: the first 2 cards are too close to separate. Choose what your deck needs."
+        "Close call: the first 2 cards are too close to separate, so the safest score comes first. Choose what your deck needs."
     )
 
     # 5) Unsure and firm together (Dukat-shaped TST pack, first card NOT unsure)
@@ -176,7 +240,7 @@ def test_close_call_groups_and_text_by_hand_all_cases():
     assert [c["name"] for c in g_mix["unsure"]] == ["TST Prefect"]
     assert g_mix["first_unsure"] is False
     assert LP.close_call_text(g_mix, c_mix) == (
-        "Close call: the first 2 cards are too close to separate. Choose what your deck needs. "
+        "Close call: the first 2 cards are too close to separate, so the safest score comes first. Choose what your deck needs. "
         "Too few games to judge: TST Prefect (score \u22121.2 to +1.5)."
     )
 
@@ -223,7 +287,7 @@ def test_close_call_groups_and_text_by_hand_all_cases():
         "TST Cascade", "TST Captain", "TST Prefect"
     ]
     assert LP.close_call_message(LP.close_calls({"sort": "color_penalty", "cards": c_mix}), c_mix) == (
-        "Close call: the first 3 cards are too close to separate. Choose what your deck needs."
+        "Close call: the first 3 cards are too close to separate, so the safest score comes first. Choose what your deck needs."
     )
 
 
@@ -359,7 +423,7 @@ def test_gui_live_pick_score_range_tiles_warn_tone_hover_details_orders_and_deck
     # Banner shows firm close call + unsure card with 1-decimal score range and real minus sign
     assert panel.close_call_label.isVisible()
     assert panel.close_call_label.text() == (
-        "Close call: the first 2 cards are too close to separate. Choose what your deck needs. "
+        "Close call: the first 2 cards are too close to separate, so the safest score comes first. Choose what your deck needs. "
         f"Too few games to judge: {dukat_name} (score \u22121.2 to +1.5)."
     )
 

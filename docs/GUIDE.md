@@ -526,7 +526,7 @@ with its button.
 
 **The pack in pictures**
 
-The cards are shown as pictures, most recommended first; the number on each is its place. **Picture size** makes them larger or
+The cards are shown as pictures, most recommended first; the number on each is its place. In a close call (below) that is the safest score, not always the highest one. **Picture size** makes them larger or
 smaller, and the size is remembered. Click a card to see it full size. Under each card:
 
 | Line | Meaning |
@@ -541,12 +541,14 @@ A ⚠ on a win rate means fewer than 500 draws. For card values, Live pick shows
 
 **Close call**
 
-In **Score (recommended)**, Live pick separates genuinely close top picks from cards whose range is simply wide because of few games:
+When the first cards are too close to separate, **the safest score comes first**: the card with the highest low end of its range (score minus the `±`). For example, −0.55 ±0.36 comes before −0.51 ±1.17: the second card has the better score by a hair, but the app hardly knows it, and little-known cards are on average worse than their score says. In 1.9 million real games of five sets this order put better cards first in all five. Only the cards of the close call trade places, the scores stay the same, and the other two orders do not do this.
 
-- **Close call (thin mark):** cards close enough to the first card that they would still be too close to separate even with typical uncertainty. The line above the pictures says e.g. *"Close call: the first 2 cards are too close to separate. Choose what your deck needs."* and puts a thin mark on those cards.
-- **Too few games to judge (amber score line, no mark):** cards that only sit within range of the first card because of a wide uncertainty range (either that card's range, or the first card's own range). The top line names them with their 95% score range (or warns when the first card itself has too few games to judge), and hovering the card shows the same plain-word range.
+In **Score (recommended)**, Live pick also separates genuinely close top picks from cards whose range is simply wide because of few games:
 
-When the first card is clearly ahead, nothing is shown. Information only — card order stays the same.
+- **Close call (thin mark):** cards close enough to the first card that they would still be too close to separate even with typical uncertainty. The line above the pictures says e.g. *"Close call: the first 2 cards are too close to separate, so the safest score comes first. Choose what your deck needs."* and puts a thin mark on those cards.
+- **Too few games to judge (amber score line, no mark):** cards that only sit within range of the first card because of a wide uncertainty range (either that card's range, or the first card's own range). The top line names them with their 95% score range (or warns when the first card itself has too few games to judge), says so when the first card is not the one with the best score, and hovering the card shows the same plain-word range.
+
+When the first card is clearly ahead, nothing is shown and the cards simply follow their score.
 
 **One card in detail**
 
@@ -580,7 +582,7 @@ for the **Value**, and does not use these win rates.
 
 | Order | How it ranks |
 |---|---|
-| **Score (recommended)** (default) | the **Score**: the value, plus the card's average mana and curve help, plus any land adjustment, less a penalty for cards that do not fit your colors |
+| **Score (recommended)** (default) | the **Score**: the value, plus the card's average mana and curve help, plus any land adjustment, less a penalty for cards that do not fit your colors. In a close call the safest score comes first |
 | **Plain value (color fit tiebreak)** | your colors only break ties |
 | **Win rate when drawn** | the win rate over all decks, without your colors; cards with few games are pulled toward the average. Not tested |
 
@@ -588,7 +590,7 @@ for the **Value**, and does not use these win rates.
 - **The penalty grows with your picks.** It starts at 0 and is full after 14 picks: 4 points for an off-color card, 2 for a partly
   matching one. Early on the best card usually wins; later, an off-color card must be much better to come first.
 - In simulated drafts, adding mana and curve help built better decks than ranking by value and color penalty alone, and real games
-  agreed for decks holding helpful cards. The pick order itself was not tested in real games.
+  agreed for decks holding helpful cards. Which card comes first in a close call was tested on real games (pack 1). The pick order as a whole was not.
 - Your choice is remembered.
 
 **How lands are ranked**

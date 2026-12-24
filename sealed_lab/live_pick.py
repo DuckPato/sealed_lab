@@ -56,11 +56,11 @@ COMPLETE_DRAFT_PICKS = 42
 DISCLAIMER = (
     "The default order adds each card's average mana and curve help and takes off a growing color penalty. "
     "It built better decks in simulated drafts (real games agreed for decks with helpful cards), though the "
-    "pick order itself was not tested in real games and does not see your own curve or synergies."
+    "pick order as a whole was not tested in real games and does not see your own curve or synergies."
 )
 PICK_REVIEW_NOTE = (
-    "Compares each pick with Live pick's default order (value, mana and curve help, color fit, and land adjustment), "
-    "tested in simulated drafts only. A lower-ranked pick may be a deliberate color, curve, or synergy choice."
+    "Compares each pick with Live pick's default order (value, mana and curve help, color fit, and land adjustment; in a close call "
+    "the safest score comes first). The order as a whole was tested in simulated drafts only. A lower-ranked pick may be a deliberate color, curve, or synergy choice."
 )
 UI_SHORT_NOTE = "Ranked by value, mana and curve help, and color fit — a guide, not a rule."
 
@@ -1734,6 +1734,7 @@ def rank_pack_from_rows(
     land_shift_pp: float = 0.0,
     floor_pp: float = 0.0,
     help_pp: dict[int, float] | None = None,
+    safest_first: bool = True,
 ) -> dict[str, Any]:
     """Pure, testable pack ranker over a list of per-card dicts (used by both the real model loader and `fake_api`).
 
@@ -1742,7 +1743,9 @@ def rank_pack_from_rows(
     (color groups first, then value) or "value".
     `land_shift_pp` (<= 0) is added to a nonbasic land's value for sorting only: a land's value is measured against the basic
     it replaces, a spell's against the average played spell (see `land_rank_shift_pp`).
-    `help_pp` ({card_id: points}, optional): average mana and curve help of each card (used only in `"color_penalty"`)."""
+    `help_pp` ({card_id: points}, optional): average mana and curve help of each card (used only in `"color_penalty"`).
+    `safest_first` (used only in `"color_penalty"`): the cards of a close call trade places so that the one with the highest low end of
+    its range comes first (`_close_call_by_low_end`, docs/close_call_order). False = by score alone, the order the older tests used."""
     import polars as pl
 
     sc = set_code.upper()
@@ -1920,6 +1923,8 @@ def rank_pack_from_rows(
         return (-known, -val, -fit, c["name"])
 
     ranked.sort(key=_sort_key)
+    if sort_mode == "color_penalty" and safest_first:
+        ranked = _close_call_by_low_end(ranked)
     for i, c in enumerate(ranked, 1):
         c["rank"] = i
 
@@ -1951,7 +1956,13 @@ def rank_pack_from_rows(
 
 
 CLOSE_CALL_Z = 1.0
+RANGE_Z = 1.96                      # half-width of the 95% range, in standard errors
 CLOSE_CALL_NAMED_MAX = 5
+CLOSE_CALL_ORDER = "so the safest score comes first"
+CLOSE_CALL_ADVICE = "Choose what your deck needs."
+CLOSE_CALL_CARD_NOTE = ("Close call: one of the top cards, too close to separate by score alone. The safest score comes first: the one with "
+                        "the highest low end of its range.")
+CLOSE_CALL_PLACE_NOTE = "Close call: too close to the first cards to separate by score, so it is placed by the low end of its range."
 CLOSE_CALL_UNSURE_MAX = 3
 MINUS = "\u2212"
 COMEBACK_PACK_START = 14
@@ -1986,7 +1997,10 @@ def _card_score_se(card: Any) -> tuple[float, float] | None:
 
 
 def close_calls(ranked: dict[str, Any] | list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return cards within `z < 1` of the first card in `"color_penalty"` order (first card included).
+    """The cards of a close call: within `z < 1` of the card with the best score, that card included.
+
+    In the app's own order (`safest_first`) those cards were found by score and marked (`close_call`), so the marked ones are returned.
+    An unmarked list is by score alone: its cards are compared with the first one.
 
     Accepts either a `rank_pack_from_rows` / `rank_pack` result dict or an already-ordered list of card dicts.
     Returns `[]` for any order other than `"color_penalty"`, when the first card lacks a value or SE, or when
@@ -2000,6 +2014,9 @@ def close_calls(ranked: dict[str, Any] | list[dict[str, Any]]) -> list[dict[str,
         cards = list(ranked or [])
     if len(cards) < 2:
         return []
+    marked = [c for c in cards if c.get("close_call")]
+    if marked:
+        return marked
     first = cards[0]
     first_ss = _card_score_se(first)
     if first_ss is None:
@@ -2017,13 +2034,42 @@ def close_calls(ranked: dict[str, Any] | list[dict[str, Any]]) -> list[dict[str,
     return out if len(out) > 1 else []
 
 
+def _close_call_by_low_end(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`cards` (by score) with the close call's cards ordered by the low end of their 95% range, within the places they hold together.
+
+    So the first card is the safest one, and every card outside the close call keeps its place: a card that is only "close" because its
+    range is very wide never moves up past better known ones.
+
+    A card with few games is pulled toward the average, so a weak card nobody plays can tie with cards that are known well. On five sets
+    the cards with the widest ranges were worth 0.6 points less than their score, and this order picked better first cards in all five
+    (docs/close_call_order/RESULT.md). The scores do not change. The cards of the close call are marked (`close_call`), so the
+    banner speaks about the same ones, and a card that moved says why in `order_note`."""
+    close = close_calls(cards)
+    if not close:
+        return cards
+
+    def low_end(c: dict[str, Any]) -> float:
+        score, se = _card_score_se(c)
+        return round(score - RANGE_Z * se, 9)
+
+    ids = {id(c) for c in close}
+    out = list(cards)
+    places = [i for i, c in enumerate(cards) if id(c) in ids]
+    for i, c in zip(places, sorted(close, key=lambda c: -low_end(c))):          # (equal low ends: by score)
+        c["close_call"] = True
+        if c is not cards[i]:
+            c["order_note"] = CLOSE_CALL_PLACE_NOTE
+        out[i] = c
+    return out
+
+
 def close_call_message(close: list[dict[str, Any]], cards: list[dict[str, Any]] | None = None) -> str:
     """Plain-language close-call sentence above the pack pictures, or `""` when the first card is clearly ahead."""
     n = len(close)
     if n <= 1:
         return ""
     if n > CLOSE_CALL_NAMED_MAX:
-        return "Close call: the first cards are too close to separate. Choose what your deck needs."
+        return f"Close call: the first cards are too close to separate, {CLOSE_CALL_ORDER}. {CLOSE_CALL_ADVICE}"
     if cards is not None:
         contiguous = len(cards) >= n and all(a is b for a, b in zip(close, cards[:n]))
     else:
@@ -2034,8 +2080,8 @@ def close_call_message(close: list[dict[str, Any]], cards: list[dict[str, Any]] 
             or ranks == list(range(1, n + 1))
         )
     if contiguous:
-        return f"Close call: the first {n} cards are too close to separate. Choose what your deck needs."
-    return f"Close call: {n} marked cards are too close to separate. Choose what your deck needs."
+        return f"Close call: the first {n} cards are too close to separate, {CLOSE_CALL_ORDER}. {CLOSE_CALL_ADVICE}"
+    return f"Close call: {n} marked cards are too close to separate, {CLOSE_CALL_ORDER}. {CLOSE_CALL_ADVICE}"
 
 
 def _fmt_signed_pp(val: float, decimals: int = 1) -> str:
@@ -2055,7 +2101,7 @@ def card_half_width_pp(card: Any) -> float | None:
         se = _finite_float(card.get("se_pp"))
     if se is None or se <= 0.0:
         return None
-    return 1.96 * se
+    return RANGE_Z * se
 
 
 def score_range_text(card: Any, *, decimals: int = 1) -> str:
@@ -2064,16 +2110,18 @@ def score_range_text(card: Any, *, decimals: int = 1) -> str:
     if ss is None:
         return ""
     score, se = ss
-    hw = 1.96 * se
+    hw = RANGE_Z * se
     return f"{_fmt_signed_pp(score - hw, decimals)} to {_fmt_signed_pp(score + hw, decimals)}"
 
 
 def close_call_groups(ranked: dict[str, Any] | list[dict[str, Any]]) -> dict[str, Any]:
-    """Split `"color_penalty"` close calls (`z < 1` against the first card) into `firm` and `unsure` groups.
+    """Split the cards of a `"color_penalty"` close call (`close_calls`) into `firm` and `unsure`, seen from the first card.
 
     Using `typical_se_pp` (median model SE across nonbasic valued cards):
       - `firm`: first card plus cards with `z < 1` and `z_typ < 1` (empty when no other card qualifies).
       - `unsure`: cards with `z < 1` and `z_typ >= 1` (close only because of a wide uncertainty range).
+      - In neither: a card of the close call that is well known and clearly behind the first card. (It was close to a little-known card
+        with the best score, not to the card that now comes first.) A card with a better score than the first is always in one of the two.
       - `first_unsure`: True when the first card's SE exceeds `typical_se_pp` and at least one `unsure`
         card would already have `z >= 1` if only the first card's SE were capped at `typical_se_pp`.
       - Without `typical_se_pp` (a plain list or legacy dict), every close call stays in `firm` as before.
@@ -2102,18 +2150,17 @@ def close_call_groups(ranked: dict[str, Any] | list[dict[str, Any]]) -> dict[str
     se0_cap = min(se0, typical_se)
     firm_others: list[dict[str, Any]] = []
     unsure_items: list[tuple[dict[str, Any], float, float]] = []
-    for c in cards[1:]:
+    for c in close_calls(cards):
         ss = _card_score_se(c)
-        if ss is None:
+        if ss is None or c is first:
             continue
         sc, sec = ss
         diff = abs(s0 - sc)
-        if diff / math.hypot(se0, sec) < CLOSE_CALL_Z:
-            z_typ = diff / math.hypot(se0_cap, min(sec, typical_se))
-            if z_typ < CLOSE_CALL_Z:
-                firm_others.append(c)
-            else:
-                unsure_items.append((c, sc, sec))
+        z_typ = diff / math.hypot(se0_cap, min(sec, typical_se))
+        if z_typ < CLOSE_CALL_Z or (sc > s0 and sec <= typical_se):
+            firm_others.append(c)
+        elif sc > s0 or diff / math.hypot(se0, sec) < CLOSE_CALL_Z:
+            unsure_items.append((c, sc, sec))
 
     firm = ([first] + firm_others) if firm_others else []
     unsure = [c for c, _, _ in unsure_items]
@@ -2162,6 +2209,8 @@ def close_call_text(groups: dict[str, Any], cards: list[dict[str, Any]] | None =
     if extra > 0:
         body += f"; and {extra} more"
     uns_msg = f"Too few games to judge: {body}."
+    if not firm_msg and cards and cards[0].get("order_note"):       # the first card does not have the best score: say why
+        uns_msg += f" {CLOSE_CALL_ORDER[3:].capitalize()}."
     return f"{firm_msg} {uns_msg}" if firm_msg else uns_msg
 
 

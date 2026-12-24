@@ -304,14 +304,14 @@ def test_close_calls_none_two_many_missing_se_unrounded_and_other_orders():
     r_two = LP.rank_pack_from_rows("TST", [_mk_row(1, "A", 0.10, 0.02), _mk_row(2, "B", 0.085, 0.02), _mk_row(3, "C", 0.01, 0.01)], [1, 2, 3], [], sort="color_penalty")
     cc2 = LP.close_calls(r_two)
     assert [c["name"] for c in cc2] == ["A", "B"]
-    assert LP.close_call_message(cc2, r_two["cards"]) == "Close call: the first 2 cards are too close to separate. Choose what your deck needs."
+    assert LP.close_call_message(cc2, r_two["cards"]) == "Close call: the first 2 cards are too close to separate, so the safest score comes first. Choose what your deck needs."
 
     # 3) Many (> 5) cards close -> says "the first cards"
     many_rows = [_mk_row(i, f"Card{i}", 0.10 - 0.002 * i, 0.03) for i in range(1, 8)]
     r_many = LP.rank_pack_from_rows("TST", many_rows, list(range(1, 8)), [], sort="color_penalty")
     cc_many = LP.close_calls(r_many)
     assert len(cc_many) == 7
-    assert LP.close_call_message(cc_many, r_many["cards"]) == "Close call: the first cards are too close to separate. Choose what your deck needs."
+    assert LP.close_call_message(cc_many, r_many["cards"]) == "Close call: the first cards are too close to separate, so the safest score comes first. Choose what your deck needs."
 
     # 4) Missing SE or missing value left out (first card missing SE -> []; middle card missing SE -> skipped)
     r_mid_nose = LP.rank_pack_from_rows(
@@ -321,7 +321,7 @@ def test_close_calls_none_two_many_missing_se_unrounded_and_other_orders():
     )
     cc_mid = LP.close_calls(r_mid_nose)
     assert [c["name"] for c in cc_mid] == ["Top", "Close3"]
-    assert LP.close_call_message(cc_mid, r_mid_nose["cards"]) == "Close call: 2 marked cards are too close to separate. Choose what your deck needs."
+    assert LP.close_call_message(cc_mid, r_mid_nose["cards"]) == "Close call: 2 marked cards are too close to separate, so the safest score comes first. Choose what your deck needs."
 
     r_top_nose = LP.rank_pack_from_rows("TST", [_mk_row(1, "Top", 0.10, None), _mk_row(2, "Close", 0.099, 0.02)], [1, 2], [], sort="color_penalty")
     assert LP.close_calls(r_top_nose) == []
@@ -511,7 +511,7 @@ def test_live_pick_panel_close_call_only_in_score_order_and_async_comeback(qapp)
 
     # Close-call banner + mark + hover text + details text
     assert panel.close_call_label.isVisible() is True
-    assert panel.close_call_label.text() == "Close call: the first 3 cards are too close to separate. Choose what your deck needs."
+    assert panel.close_call_label.text() == "Close call: the first 3 cards are too close to separate, so the safest score comes first. Choose what your deck needs."
     assert [t.border_tone for t in panel.grid.tiles[:4]] == ["warn", "warn", "warn", ""]
     assert CLOSE_CALL_CARD_NOTE in panel.grid.tiles[0].toolTip()
     assert CLOSE_CALL_CARD_NOTE in panel.grid.tiles[2].toolTip()

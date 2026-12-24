@@ -3,6 +3,19 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 1.1.1 (2026-12-24)
+
+Live pick puts the safest card first when the top cards are too close to separate.
+
+- **Live pick, close calls: the safest score comes first.** When the first cards are too close to separate, the default order now puts the card
+  with the highest low end of its range first, instead of the highest score. A card with few games is pulled toward the average, so a weak
+  card nobody plays could stand above well-known ones (Star Trek: *Red Alert!* −0.51 ±1.17 above *Tenacious Drone* −0.55 ±0.36). Tested
+  with a rule written first on 1.9 million real games of five sets: better first cards in all five, +0.46 points of win rate over the first
+  eight picks (+0.27 with early scores on later drafts). Only the cards of the close call trade places, no score changes, and **Pick by pick**
+  and **Show draft** follow the same order, so a draft you already reviewed can now name another first card.
+- **The close-call line says so:** it names the order it used, and tells you when the first card is not the one with the best score.
+- **Ready-made sets are the same as in 1.1.0:** 17Lands has published nothing newer for the five sets, so there is nothing to calculate again.
+
 ## 1.1.0 (2026-12-22)
 
 Ask questions in plain English, cards that need the right deck, a calmer look, and ready-made sets that stay ready.

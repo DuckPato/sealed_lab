@@ -132,6 +132,8 @@ def _format_pack_tiles(row: dict[str, Any]) -> list[dict[str, Any]]:
             tip_parts.append(str(c["rank_note"]))
         elif val is not None:
             tip_parts.append(f"Value {float(val):+.2f} pp.")
+        if c.get("order_note"):
+            tip_parts.append(str(c["order_note"]))
         if c.get("color_fit_detail"):
             tip_parts.append(f"{fit_str}: {c['color_fit_detail']}" if fit_str else str(c["color_fit_detail"]))
 
