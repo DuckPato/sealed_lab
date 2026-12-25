@@ -465,3 +465,83 @@ def test_launch_apply_linux(tmp_path, monkeypatch):
     kw = calls[0][1]
     assert kw["start_new_session"] is True and kw["close_fds"] is True and "creationflags" not in kw
     assert kw["stdin"] == kw["stdout"] == kw["stderr"] == updater.subprocess.DEVNULL
+
+
+# ------------------------------------------------------------------------------------------------ old downloads
+def _leftovers(tmp_path, *names):
+    root = tmp_path / "home" / "update"
+    for n in names:
+        p = root / n
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    return root
+
+
+def _left(root):
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+
+
+def test_old_downloads_go_and_everything_else_stays(tmp_path):
+    keep = ["apply_update.ps1", "previous/pyproject.toml", "download/sealed_lab-1.3.0.zip", "download/sealed_lab-1.10.0.zip.part",
+            "download/my notes.zip", "download/sealed_lab-1.0.0.zip.bak", "staged/1.3.0/sealed_lab-1.3.0/pyproject.toml", "staged/new/a.txt"]
+    root = _leftovers(tmp_path, "download/sealed_lab-1.1.1.zip", "download/sealed_lab-1.2.1.zip", "download/sealed_lab-1.0.1.zip.part",
+                      "staged/1.1.1/sealed_lab-1.1.1/pyproject.toml", "staged/1.2.1/sealed_lab-1.2.1/sealed_lab/__init__.py", *keep)
+    assert updater.remove_old_downloads("1.2.1") == ["sealed_lab-1.0.1.zip.part", "sealed_lab-1.1.1.zip", "sealed_lab-1.2.1.zip", "1.1.1", "1.2.1"]
+    assert _left(root) == sorted(keep)
+    assert updater.remove_old_downloads("1.2.1") == []                        # nothing left to do
+
+
+def test_old_downloads_wait_while_an_update_is_under_way(tmp_path):
+    from sealed_lab import __main__ as m
+
+    root = _leftovers(tmp_path, "download/sealed_lab-1.2.1.zip")
+    marker = tmp_path / "home" / m.UPDATE_MARKER
+    marker.write_text("started")
+    assert updater.UPDATE_MARKER == m.UPDATE_MARKER
+    assert updater.remove_old_downloads("1.2.1") == [] and _left(root) == ["download/sealed_lab-1.2.1.zip"]
+    marker.unlink()
+    assert updater.remove_old_downloads("1.2.1") == ["sealed_lab-1.2.1.zip"]
+
+
+def test_old_downloads_without_an_update_folder_or_with_a_locked_file(tmp_path, monkeypatch):
+    assert updater.remove_old_downloads("1.2.1") == []                        # never updated: no folder, and none is made
+    assert not (tmp_path / "home").exists()
+    root = _leftovers(tmp_path, "download/sealed_lab-1.0.0.zip", "download/sealed_lab-1.1.0.zip")
+    real = Path.unlink
+
+    def unlink(self, *a, **k):
+        if self.name == "sealed_lab-1.0.0.zip":
+            raise PermissionError("in use")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    assert updater.remove_old_downloads("1.2.1") == ["sealed_lab-1.1.0.zip"]
+    assert _left(root) == ["download/sealed_lab-1.0.0.zip"]                    # tried again at the next start
+
+
+def test_old_downloads_never_follow_a_link(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("mine")
+    staged = tmp_path / "home" / "update" / "staged"
+    staged.mkdir(parents=True)
+    try:
+        (staged / "1.0.0").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("links need a permission here")
+    updater.remove_old_downloads("1.2.1")
+    assert (outside / "keep.txt").read_text() == "mine"
+
+
+def test_the_app_removes_old_downloads_at_start_and_starts_anyway(tmp_path, monkeypatch):
+    from sealed_lab import __main__ as m
+
+    order = []
+    for n in ("_forget_legacy_token", "_record_uncaught", "_native_crash_log", "_install_bundled_sets", "_mark_clean_exit"):
+        monkeypatch.setattr(m, n, lambda n=n: order.append(n))
+    import sealed_lab.gui.app as app
+    monkeypatch.setattr(app, "main", lambda: order.append("window") or 0)
+    root = _leftovers(tmp_path, "download/sealed_lab-0.0.1.zip")
+    assert m.main([]) == 0 and _left(root) == [] and "window" in order
+    monkeypatch.setattr(updater, "remove_old_downloads", lambda: 1 / 0)
+    order.clear()
+    assert m.main([]) == 0 and "window" in order

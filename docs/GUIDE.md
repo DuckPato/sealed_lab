@@ -707,8 +707,13 @@ Download `sealed_lab-X.Y.Z.zip` from the [Releases](https://github.com/DuckPato/
 ### Updates
 
 The app checks for signed updates on startup and every 3 hours (no GitHub account or token needed), or anytime via **Help > Check
-for updates…**. Updates are verified against the project's signing key before installing and never touch your data or settings in
-`%LOCALAPPDATA%\sealed_lab` (Windows) or `~/.sealed_lab` (Ubuntu). Details: [SECURITY.md](SECURITY.md).
+for updates…**. To stop the automatic check, untick **Help > Check for updates automatically**.
+
+1. **Update now** downloads the new version with its ready-made sets (about 270 MB) and checks it against the project's signing key.
+2. **Update and restart** closes the app, replaces its files and opens the new version. If something goes wrong, the previous version comes back.
+
+Your events, your settings and the sets you calculated stay as they are (in `%LOCALAPPDATA%\sealed_lab` on Windows, `~/.sealed_lab` on Ubuntu).
+The app deletes the download of a finished update by itself. Details: [SECURITY.md](SECURITY.md).
 
 ### Something went wrong?
 

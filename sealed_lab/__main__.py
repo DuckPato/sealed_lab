@@ -166,6 +166,18 @@ def _forget_legacy_token() -> None:
         pass
 
 
+def _remove_old_downloads() -> None:
+    """Free the disk space of earlier updates (their downloads and unpacked copies).  Never fails the start."""
+    try:
+        from sealed_lab import updater
+
+        updater.remove_old_downloads()
+    except Exception:  # noqa: BLE001
+        import logging
+
+        logging.getLogger(__name__).exception("old update downloads could not be deleted")
+
+
 def _install_bundled_sets() -> None:
     """Install the ready-made sets the release zip carries (`bundled_sets/`), if any.  Never blocks the start: a failure is logged and
     the bundle stays for the next start.  Not run by the update script's smoke test (that only imports the package)."""
@@ -193,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     _warn_interrupted_update()
     _record_uncaught()
     _native_crash_log()
+    _remove_old_downloads()
     _install_bundled_sets()
     from sealed_lab.gui.app import main as gui_main
 

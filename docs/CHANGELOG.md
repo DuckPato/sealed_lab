@@ -3,6 +3,11 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## Next version (not released yet)
+
+- **Updates no longer fill your disk.** Every update left its download in the app's data folder (about 270 MB each). The app now deletes the
+  downloads of finished updates when it starts, including those that earlier versions left behind.
+
 ## 1.2.1 (2026-12-24)
 
 The Deck Builder trusts well-known cards more, scores tell good decks from great ones, and each deck says how fast it is.

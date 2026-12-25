@@ -29,7 +29,7 @@ that looks different (below). `tests/test_docs.py` checks links, headings and pi
    `uv run python tools/bundle_sets.py --out <bundle folder>` (add `--home <app home>` for another home, `--n`, `--sets`). It refuses
    when a chosen set is stale, has no model or has a missing / outdated / failing written report (`--skip-written` ships it without
    one), reduces the corpus manifests to file names, scans every file (decoded parquet / npz text too) for personal strings and prints
-   the sizes (15-50 MB per set, about 200 MB for five; GitHub allows 2 GB per release file). The folder is only read in step 4;
+   the sizes (40-70 MB per set, about 275 MB for five; GitHub allows 2 GB per release file). The folder is only read in step 4;
    `bundled_sets/` is git-ignored and never exported. The manifests keep the name and size of every 17Lands file a set was made from:
    the friends' apps offer an update of a ready-made set only when 17Lands' file differs from them. Every app update re-downloads the whole bundle, unchanged sets included.
    **Stepping stone:** apps up to 0.1.4 refuse a zip over 200 MB (400 MB unpacked, 5000 files). The first release with the larger limits

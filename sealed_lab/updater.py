@@ -34,6 +34,7 @@ DEFAULT_REPO = "DuckPato/sealed_lab"
 API = "https://api.github.com"
 TIMEOUT = 15
 MAX_UNPACKED_BYTES = 1536 * 1024 * 1024        # the app (a few MB) plus the ready-made sets of bundled_sets/ (about 5 x 100-300 MB)
+UPDATE_MARKER = "update_in_progress.txt"         # in app_home(): written by the update scripts while files may be half-updated
 MAX_MEMBERS = 6000                              # (about 60 files per set)
 
 
@@ -320,6 +321,39 @@ def stage(zip_path: Path, version: str, sha256: str | None = None) -> Path:
         if p.is_dir() and (p / "pyproject.toml").is_file():
             return p
     raise ValueError("The update zip has no pyproject.toml.")
+
+
+def remove_old_downloads(current: str = __version__) -> list[str]:
+    """Delete what earlier updates left in app_home()/update: the downloaded zips and unpacked copies of versions up to the one that is
+    running now (about 270 MB each).  Called at start, so it runs once an update has worked; anything newer (downloaded, not installed
+    yet), the backup of the previous version and files with other names stay.  Nothing is touched while an update is (or was) under way,
+    and a file that cannot be deleted waits for the next start.  Returns the names that are gone."""
+    if (app_home() / UPDATE_MARKER).exists() or parse_version(current) is None:
+        return []
+    found = [(p, m.group(1)) for p in _entries(staging_root() / "download")
+             if (m := re.fullmatch(r"sealed_lab-(\d+(?:\.\d+)*)\.zip(?:\.part)?", p.name)) and p.is_file()]
+    found += [(p, p.name) for p in _entries(staging_root() / "staged") if parse_version(p.name) and p.is_dir()]
+    gone = []
+    for p, version in found:
+        if is_newer(version, current):
+            continue
+        if p.is_dir():
+            shutil.rmtree(p, ignore_errors=True)          # (refuses a link: only what is really in this folder goes)
+        else:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        if not p.exists():
+            gone.append(p.name)
+    return gone
+
+
+def _entries(folder: Path) -> list[Path]:
+    try:
+        return sorted(folder.iterdir())
+    except OSError:
+        return []
 
 
 def app_dir() -> Path:

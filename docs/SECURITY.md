@@ -22,6 +22,8 @@ account or token. When you click *Update now*:
    the old lock file) and started again. If the running app does not close within a minute the update is cancelled and nothing is
    changed. While it runs, the script keeps a file `update_in_progress.txt` in the app's data folder; if one is left behind (the
    window was closed mid-update) the app warns at the next start.
+5. Once the new version starts, it deletes the downloads and unpacked copies of this and earlier updates. The backup of the previous
+   version (about 12 MB) stays until the next update.
 
 **Ready-made sets.** A release zip can carry the maintainer's calculated newest sets (`bundled_sets/`: models, data tables with file
 paths reduced to names, cached statistics, written reports). They come from the maintainer's computer and are covered by the signature
