@@ -38,7 +38,7 @@ MAX_GIF_BYTES = 5 * 1024 * 1024
 SHOWN_DATA_DIR = r"C:\Users\you\Documents\17lands"
 
 # Public anonymous 17Lands TRK events (verified to have 100% real cached art and rich showcase states)
-HERO_POOL_DRAFT_ID = "e792680557804f0bb2057e8043bf854c"
+HERO_POOL_DRAFT_ID = "0014ec34633a45a7ac063cb230e31475"
 LIVE_DRAFT_ID = "d8b62a947cc54cae80a0d9366d10a0b0"
 EXPLORER_PAIR = "WR"
 ASK_QUESTION = "graph win rate of Conquest Mission against number of artifacts in deck"
@@ -648,7 +648,7 @@ def main() -> None:
 
         if want("builder"):
             # ------------------------------------------------------------------
-            # GIF 1 (Hero): Sealed — pool already pasted -> Build (<1s) -> 72.8% payoff ->
+            # GIF 1 (Hero): Sealed — pool already pasted -> Build (<1s) -> the best deck ->
             #               hover 2 cards with big preview -> atomic 40-card swap -> Reset to build (ends high!)
             # ------------------------------------------------------------------
             print("\n[GIF 1] Recording sealed_builder.gif (1:1 cropped hero workflow)...")
@@ -683,7 +683,7 @@ def main() -> None:
             ed.size_slider.setValue(94)
             pump(0.45)
 
-            # Payoff frame: Best deck (#1 WB · 72.8% · Expected run wins 5.46) held ~1.6s!
+            # Payoff frame: Best deck (#1 BG+r) held ~1.6s!
             rec1.hold(win, 1600)
 
             # Pick 2 strong iconic cards in DIFFERENT MV columns that are FULLY visible inside deck_pile viewport
@@ -726,7 +726,7 @@ def main() -> None:
 
             def _popup_pos_in_crop(pop_w, card_pt: tuple[float, float]) -> tuple[int, int]:
                 # Place floating card preview cleanly inside the crop over the left/middle deck area
-                # so the right-hand Win-rate box (72.8% / 5.46) remains 100% visible!
+                # so the right-hand Win-rate box remains 100% visible!
                 pw, ph = pop_w.width(), pop_w.height()
                 max_right_x = min(vp_right - pw - 6, cx1 + 640 - pw)
                 if card_pt[0] + 45 + pw <= max_right_x + pw:
@@ -751,14 +751,12 @@ def main() -> None:
                 pt.hover_popup.hide()
                 pump(0.1)
 
-            # Atomic 40-card swap: move an in-color WB sideboard card IN and cut a strong deck card OUT in ONE step
+            # Atomic 40-card swap: move an in-color sideboard card IN and cut a strong deck card OUT in ONE step
             # so the deck stays at 40/40 cards (never 41 cards, never showing the red "Estimate less reliable" warning!)
-            deck_colors = {
-                ch
-                for cid in ed.deck
-                for ch in str((ed.info.get(cid) or {}).get("produces") or (ed.info.get(cid) or {}).get("color") or "")
-                if ch in "WUBRG"
-            }
+            # (its main colors: 5 or more cards; a splash color has too few lands for one more card)
+            color_n = {ch: sum(n for cid, n in ed.deck.items() if ch in str((ed.info.get(cid) or {}).get("cost") or "")) for ch in "WUBRG"}
+            deck_colors = {ch for ch, n in color_n.items() if n >= 5}
+            print("  deck:", pt.tabs.tabText(0), color_n)
             side_items = [(r, cid) for r, cid in ed.side_pile._items if not ed._is_basic(cid)]
             side_vals = ed._values("side")
 
@@ -794,10 +792,11 @@ def main() -> None:
             if sum(ed.deck.values()) != 40:
                 raise RuntimeError(f"Expected 40 cards after atomic swap, got {sum(ed.deck.values())}")
             if ed.support_box.isVisible():
+                print("  warning after the swap:", swap_in_cid, cut_cid, list(getattr(ed, "deck", {}).items())[:3], [w.text() for w in ed.support_box.findChildren(QLabel)])
                 raise RuntimeError("Red 'Estimate less reliable' warning appeared after atomic 40-card swap!")
             rec1.hold(win, 1400)
 
-            # End on a HIGH: click Reset to build to snap right back to the builder's 72.8% best deck!
+            # End on a HIGH: click Reset to build to snap right back to the builder's best deck!
             reset_pt = _center_in(win, ed.reset_btn)
             rec1.move_to(win, reset_pt, steps=3, step_ms=60)
             rec1.hold(win, 160, click=True)
@@ -942,15 +941,28 @@ def main() -> None:
                             rec2.hold(win, 150, click=True)
                         elif step_idx == 14:
                             # P2P1: Colors so far filled in + open lane tag!
-                            lane_tile = next((t for t in lp.grid.tiles if "open" in t.text() or "taken" in t.text()), lp.grid.tiles[0])
                             rec2.hold(win, 1250)
+                            lane_tile = next((t for t in lp.grid.tiles if "open" in t.text() or "taken" in t.text()), lp.grid.tiles[0])
                             rec2.move_to(win, _center_in(win, lane_tile), steps=2, step_ms=60)
                             lp._on_card_hovered(lane_tile.card)
                             pump(0.3)
                             rec2.hold(win, 1850, extra_cards=[("TRK", lane_tile.card["name"])])
+                            # ... and the colors are clear: a still of the order by win rate in them, on its first card
+                            if (lp.last_result or {}).get("sort") != "pair_rate":
+                                raise RuntimeError("the showcase draft's colors are not clear at P2P1: choose another draft for draft_your_colors.png")
+                            win.resize(*WIN_SIZE)
+                            lp.grid.slider.setValue(130)
+                            pump(0.35)
+                            lp._on_card_hovered(lp.grid.tiles[0].card)
+                            pump(0.3)
+                            grab_checked(win, cursor=None, extra_cards=[("TRK", lp.grid.tiles[0].card["name"])]).save(str(out_dir / "draft_your_colors.png"))
+                            win.resize(*gif2_win)
+                            lp.grid.slider.setValue(140)
+                            lp.split.setSizes([640, 336])
+                            pump(0.3)
                         else:
-                            target_tile = next((t for t in lp.grid.tiles if t.card.get("name") == chosen_card), lp.grid.tiles[0])
                             rec2.hold(win, 1250)
+                            target_tile = next((t for t in lp.grid.tiles if t.card.get("name") == chosen_card), lp.grid.tiles[0])   # (after the hold: the tiles can be made again while it runs)
                             rec2.move_to(win, _center_in(win, target_tile), steps=2, step_ms=55)
                             lp._on_card_hovered(target_tile.card)
                             pump(0.2)

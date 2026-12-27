@@ -57,7 +57,10 @@ MISSING_TOOLTIP = (
     "pick N came back from pick N\u22128). A hint of which colors the others are taking; not a pick recommendation."
 )
 ORDER_TIP = (
-    f"Score (recommended): the default. Adds up card value, average mana and curve help, color fit "
+    f"Score, then your colors (recommended): the default. Ranks by Score until your two colors are clear: from pick "
+    f"{live_pick.CLEAR_PICKS + 1} on, with at least {live_pick.CLEAR_CARDS} cards of each and no real third color. Then the cards that fit both "
+    "come first, by their win rate in decks of exactly those colors (few games: pulled toward the average). A line above the pack says so.\n"
+    f"Score only: adds up card value, average mana and curve help, color fit "
     f"(after {live_pick.PENALTY_FULL_PICKS} picks an off-color card loses {live_pick.PENALTY_PP:g} points and a partly matching one "
     f"{live_pick.PENALTY_PP / 2:g}, so a much better off-color card can still come first), and the nonbasic land adjustment.\n"
     "When the first cards are too close to separate, the safest score comes first: the one with the highest low end of its range. So a "
@@ -69,6 +72,7 @@ ORDER_TIP = (
 WINRATE_ORDER = "winrate"
 WINRATE_NOTE = ("Ordered by 17Lands win rate, without your colors.",
                 "This order was not tested. Better players and stronger decks raise a card's win rate too.")
+ORDER_KEY = "livepick/order2"                # (up to 1.2.1 "livepick/order": a stored "color_penalty" was the default then, not a choice against this one)
 LOW_DATA = "\u26a0 Low data (< 2,000 card-games): its value is pulled toward average."
 CLOSE_CALL_CARD_NOTE = live_pick.CLOSE_CALL_CARD_NOTE
 PREVIEW_MIN_SIDE = 430                       # a lower details panel leaves the picture out: the chart needs the room, and the pack shows the card
@@ -366,22 +370,23 @@ class LivePickPanel(QWidget):
         rbl.setSpacing(4)
         rbl.addWidget(QLabel("Order:"))
         self.sort_combo = QComboBox()
-        self.sort_combo.addItem("Score (recommended)", "color_penalty")
+        self.sort_combo.addItem("Score, then your colors (recommended)", live_pick.SORT_COLORS)
+        self.sort_combo.addItem("Score only", live_pick.SORT_DEFAULT)
         self.sort_combo.addItem("Plain value (color fit tiebreak)", "value")
         self.sort_combo.addItem("Win rate when drawn", WINRATE_ORDER)
         self.sort_combo.setToolTip(ORDER_TIP)
-        # Default "Score (recommended)" (docs/deck_help, docs/soft_color). The choice is remembered in "livepick/order"; of the older
-        # "livepick/sort" only "value" was ever a choice against the default, so a stored "color_fit" gets the new default (the
-        # "Color fit first" order left the box in 1.0: Score already puts on-color cards first unless an off-color card is much better).
+        # Default "Score, then your colors" (docs/pair_score/RESULT_2.md; the score: docs/deck_help, docs/soft_color). The choice is remembered
+        # in ORDER_KEY. Of the older keys only "value" and the win-rate order were ever choices against the default, so any other stored
+        # word gets today's default (the "Color fit first" order left the box in 1.0).
         st = new_settings()
-        old = "value" if str(st.value("livepick/sort", "")) == "value" else live_pick.SORT_DEFAULT
-        i = self.sort_combo.findData(str(st.value("livepick/order", old)))
-        self.sort_combo.setCurrentIndex(i if i >= 0 else self.sort_combo.findData(live_pick.SORT_DEFAULT))
+        old = str(st.value("livepick/order", st.value("livepick/sort", "")))
+        i = self.sort_combo.findData(str(st.value(ORDER_KEY, old if old in ("value", WINRATE_ORDER) else live_pick.SORT_COLORS)))
+        self.sort_combo.setCurrentIndex(i if i >= 0 else self.sort_combo.findData(live_pick.SORT_COLORS))
         self.sort_combo.currentIndexChanged.connect(self._on_option_changed)
         self.sort_combo.currentIndexChanged.connect(lambda *_: self._show_order_note())
         self._show_order_note()
         self.sort_combo.currentIndexChanged.connect(
-            lambda *_: new_settings().setValue("livepick/order", self.sort_mode()))
+            lambda *_: new_settings().setValue(ORDER_KEY, self.sort_mode()))
         rbl.addWidget(self.sort_combo)
         ctrl.addWidget(sort_box)
         ctrl.addWidget(note_box)
@@ -558,7 +563,7 @@ class LivePickPanel(QWidget):
         return side
 
     def _style_close_call_label(self) -> None:
-        warn = semantic()["warn"]
+        warn = semantic()["accent" if self._by_pair_rate() else "warn"]           # (which order is in use is not a warning)
         bg = QColor(warn)
         bg.setAlpha(36 if is_dark() else 26)
         self.close_call_label.setStyleSheet(
@@ -580,7 +585,8 @@ class LivePickPanel(QWidget):
         return super().eventFilter(obj, event)
 
     def _show_order_note(self) -> None:
-        head, detail = WINRATE_NOTE if self.sort_mode() == WINRATE_ORDER else (self.DISCLAIMER_TEXT, live_pick.DISCLAIMER)
+        head, detail = {WINRATE_ORDER: WINRATE_NOTE, live_pick.SORT_COLORS: (live_pick.COLORS_SHORT_NOTE, live_pick.COLORS_DISCLAIMER)}.get(
+            self.sort_mode(), (self.DISCLAIMER_TEXT, live_pick.DISCLAIMER))
         self.disclaimer_label.setText(escape(head))
         self.disclaimer_detail.setText(detail)
         self.disclaimer_help.setToolTip(detail)
@@ -627,7 +633,15 @@ class LivePickPanel(QWidget):
         return "bo3" if self.fmt_bo3.isChecked() else "bo1"
 
     def sort_mode(self) -> str:
-        return str(self.sort_combo.currentData() or live_pick.SORT_DEFAULT)
+        return str(self.sort_combo.currentData() or live_pick.SORT_COLORS)
+
+    def _by_pair_rate(self) -> bool:
+        """Is the pack shown ordered by win rate in your colors (the default order once they are clear)?"""
+        return (self.last_result or {}).get("sort") == live_pick.PAIR_RATE
+
+    def _shows_score(self) -> bool:
+        """Do the tiles show the Score (else the plain value)?"""
+        return (self.last_result or {}).get("sort") in (live_pick.SORT_DEFAULT, live_pick.PAIR_RATE) and not self._ordered_by_rate()
 
     def selected_set(self) -> str | None:
         if self._embedded and self._external_set is not None:
@@ -997,7 +1011,7 @@ class LivePickPanel(QWidget):
         pending = (
             bool(self.last_result.get("deck_help_pending"))
             and not bool(self.last_result.get("provisional"))
-            and self.sort_mode() == "color_penalty"
+            and self.sort_mode() in (live_pick.SORT_COLORS, live_pick.SORT_DEFAULT)
             and bool(sc)
             and getattr(self.api, "ensure_deck_help", None) is not None
             and sc not in self._help_failed
@@ -1036,7 +1050,7 @@ class LivePickPanel(QWidget):
             if self._ordered_by_rate():
                 cards = self._by_winrate(cards)
             else:
-                warns.append("No win rates for this set and format: the cards are ordered by Score (recommended).")
+                warns.append("No win rates for this set and format: the cards are ordered by Score.")
         self.warn_box.set_lines(warns)
 
         by_score = (self.last_result or {}).get("sort") == live_pick.SORT_DEFAULT and not self._ordered_by_rate()
@@ -1071,6 +1085,9 @@ class LivePickPanel(QWidget):
             self._close_call_ids = set()
             self._unsure_ids = set()
             self._close_call_msg = ""
+        line = "" if self._ordered_by_rate() else str((self.last_result or {}).get("order_line") or "")
+        self._close_call_msg = " ".join(x for x in (line, self._close_call_msg) if x)
+        self._style_close_call_label()
         self.close_call_label.setText(self._close_call_msg)
         self.close_call_label.setVisible(bool(self._close_call_msg))
 
@@ -1331,15 +1348,22 @@ class LivePickPanel(QWidget):
 
     def _rate_lines(self, card: dict[str, Any]) -> list[tuple[str, str]]:
         """The win rate in all decks, and in decks of your colors (before you have two, or without games there: where it was drawn most)."""
+        own = card.get("pair_rate") if self._by_pair_rate() else None      # the number this order goes by
+        mine_line = None
+        if own:
+            up = own["rate"] - own["average"]
+            mine_line = (f"{own['pair']} {own['rate']:.1f}%", "good" if up >= 1.5 else "bad" if up <= -1.5 else "bold")
         if not self._winrates.get("available"):
-            return []
+            return [mine_line] if mine_line else []
         rec = self._rec(card)
         if not rec:
-            return [("No win rate", "muted"), ("", "")]
+            return [("No win rate", "muted"), mine_line or ("", "")]
         d = rec["wr"] - float(self._winrates.get("card_wr") or rec["wr"])
         few = " \u26a0" if rec["n"] < CW.FEW_GAMES else ""
         mine = self._my_colors()
         row = (CW.row_for(rec, mine) if mine else None) or next((r for r in rec["rows"] if r["n"] >= 100), None)
+        if mine_line:
+            return [(f"All {rec['wr']:.1f}%{few}", "muted"), mine_line]
         return [(f"All {rec['wr']:.1f}%{few}", "good" if d >= 1.5 else "bad" if d <= -1.5 else "bold"),
                 (f"{row['key']} {row['wr']:.1f}%", "") if row else ("", "")]
 
@@ -1423,7 +1447,8 @@ class LivePickPanel(QWidget):
             self.close_call_label.setText("")
             self.close_call_label.setVisible(False)
         ordered_by_rate = self._ordered_by_rate()
-        by_score = (self.last_result or {}).get("sort") == "color_penalty" and not ordered_by_rate
+        by_score = self._shows_score()
+        by_pair = self._by_pair_rate()
         lanes = self._current_lanes(sc)
         self._has_lane_tag = False
         items = []
@@ -1452,6 +1477,7 @@ class LivePickPanel(QWidget):
             few_tip = self._few_games_note(c)
             tip = (
                 str(c.get("name") or ""),
+                str(c.get("order_note") or "") if by_pair else "",
                 self._rate_tip(c),
                 str(c.get("rank_note") or "") if by_score else "",
                 close_tip,
@@ -1608,6 +1634,8 @@ class LivePickPanel(QWidget):
             sr = live_pick.score_range_text(card, decimals=1)
             if sr:
                 parts.append(escape(f"Score range {sr}"))
+        if self._by_pair_rate() and card.get("order_note"):
+            parts.append(f"<b>{escape(str(card['order_note']))}</b>")
         has_adj = (
             card.get("rank_value_pp") not in (None, card.get("value_pp"))
             or abs(float(card.get("help_pp") or 0.0)) >= 0.005

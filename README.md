@@ -40,10 +40,10 @@
 
 ### Live pick rankings while you draft
 
-See your open pack as real card pictures, ranked from top pick down with each card's win rate, score range, and how often it comes back around the table. Your colors fill in automatically as you pick, close calls are highlighted so you can choose what your deck needs, and one click sends your finished pool straight to the Deck Builder.
+See your open pack as real card pictures, ranked from top pick down with each card's win rate, score range, and how often it comes back around the table. Your colors fill in automatically as you pick; once they are clear, the cards that fit them are ordered by how often they win in exactly those colors. Close calls are highlighted so you can choose what your deck needs, and one click sends your finished pool straight to the Deck Builder.
 
 <p align="center">
-  <img src="docs/showcase/draft_live_pick.gif" alt="Limited Lab Draft Assistant Live pick: ranking packs from a Star Trek (TRK) draft with real card pictures, win rates, score ranges, close calls, and wheel chances" width="900">
+  <img src="docs/showcase/draft_live_pick.gif" alt="Limited Lab Draft Assistant Live pick: ranking packs from a Star Trek (TRK) draft with real card pictures, win rates, score ranges, wheel chances, and the order by win rate in your colors" width="900">
 </p>
 
 ### Plain-English set reports
@@ -75,7 +75,7 @@ The **Meta map** places every color pair by how often it wins and how many peopl
 Move any card between your deck and sideboard to see win rate, mana curve, and casting odds update right away, and read **why** a deck scores as it does. Deal practice opening hands with Arena's Best-of-1 hand smoother, practice building blind in **Pool trainer**, track your own runs in **My Events**, and switch between **Day** and **Night** themes anytime.
 
 <p align="center">
-  <img src="docs/showcase/showcase_night.png" alt="Limited Lab Deck Builder in Night theme showing a Star Trek (TRK) White-Black Sealed deck" width="900">
+  <img src="docs/showcase/showcase_night.png" alt="Limited Lab Deck Builder in Night theme showing a Star Trek (TRK) Black-Green Sealed deck" width="900">
 </p>
 
 ---

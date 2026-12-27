@@ -4800,6 +4800,7 @@ def rank_draft_pack(
         arena_ids=arena_ids,
         floor_pp=-1.5,
         help_pp=help_map,
+        pair_rates=live_pick.pair_rates_from(pair_cards(sc, "draft")) if sort == live_pick.SORT_COLORS and not is_prov else None,
     )
     res["deck_help_pending"] = bool(pending)
     return res

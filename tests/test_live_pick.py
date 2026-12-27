@@ -382,8 +382,8 @@ def test_live_pick_panel_gui_offscreen():
     bo3_vals = {t.card["name"]: t.card["value_pp"] for t in panel.grid.tiles}
     assert bo3_vals != bo1_vals
 
-    # 3) The Order box: Score, Plain value, Win rate ("Color fit first" left it in 1.0)
-    assert [panel.sort_combo.itemData(i) for i in range(panel.sort_combo.count())] == ["color_penalty", "value", "winrate"]
+    # 3) The Order box: Score then your colors, Score only, Plain value, Win rate ("Color fit first" left it in 1.0)
+    assert [panel.sort_combo.itemData(i) for i in range(panel.sort_combo.count())] == ["colors", "color_penalty", "value", "winrate"]
     panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("value"))
     _wait_until(qapp, lambda: panel.last_result["sort"] == "value" and not panel.rank_task.running, what="value sort")
 
@@ -433,7 +433,7 @@ def test_live_pick_sort_default_and_remembered_choice():
     try:
         QApplication.instance() or QApplication([])
         p1 = LivePickPanel(fake_api)
-        assert p1.sort_mode() == "color_penalty"
+        assert p1.sort_mode() == "colors"
         p1.sort_combo.setCurrentIndex(p1.sort_combo.findData("value"))
         p2 = LivePickPanel(fake_api)
         assert p2.sort_mode() == "value"

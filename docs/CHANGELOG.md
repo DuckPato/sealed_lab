@@ -3,8 +3,24 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
-## Next version (not released yet)
+## 1.3.0 (2026-12-27)
 
+A new Star Trek (TRK) model from much more data, and Live pick that follows your colors.
+
+- **Star Trek (TRK) calculated again with 17Lands' newest files:** 293,000 drafted games instead of 215,000, and 50,000 Best of 1 Sealed games
+  instead of 48,000. Card values moved by about 0.2 points on average; the largest change is Captain Jean-Luc Picard, from +2.6 to +3.8. The
+  written summary in the Report is new too. In Best of 1 Sealed, Black-Green still
+  probably wins more than average; for Red-Green that is no longer certain. The other four ready-made sets have no newer files and stay the same.
+- **Drafted TRK decks are valued without deck themes for now.** That part of the model (cards such as Locutus that count on a kind of card) must
+  prove itself again with every calculation, on two halves of later games. This time it helped over all of them but not clearly enough on the
+  first half alone, so it is off for TRK. **Theme cards** in Format Discovery still shows the numbers.
+- **Live pick goes by win rate in your colors once they are clear.** The score has one number per card for all decks, so it could put a card first
+  that does well elsewhere and poorly in your colors. From the 15th pick on, with at least 4 cards of each of your two colors and no real third
+  one, the cards that fit both now come first by their win rate in decks of exactly those colors. A blue line above the pack says so, and each
+  card says why it is where it is. Tested with a rule written first on real games of six sets: +0.36 points of win rate per draft, better in five of the
+  six, but uneven (about 1 point in two sets, close to none in four). Scores do not change. For the old order choose **Score only** in the
+  **Order** box. **Pick by pick** in My Events and **Show draft** in Deck Search follow the new order. The same idea in the Deck Builder brought no
+  reliable gain, so decks are built as before.
 - **Updates no longer fill your disk.** Every update left its download in the app's data folder (about 270 MB each). The app now deletes the
   downloads of finished updates when it starts, including those that earlier versions left behind.
 

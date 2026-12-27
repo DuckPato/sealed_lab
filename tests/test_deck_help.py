@@ -602,7 +602,7 @@ def test_missing_file_gives_exact_todays_order_and_pick_review_uses_help(tmp_pat
 
 
 # ---------------------------------------------------------------------------------------------
-# Y3 / Y5 GUI tests: tooltip, "Score (recommended)", working note appears/clears, UI responsive
+# Y3 / Y5 GUI tests: tooltip, order names, working note appears/clears, UI responsive
 # ---------------------------------------------------------------------------------------------
 
 def _wait_until(qapp, pred, timeout: float = 10.0, what: str = "condition"):
@@ -650,7 +650,7 @@ def test_gui_live_pick_score_label_tooltip_working_note_and_responsiveness(tmp_p
         # Check sort label & tooltip
         idx = panel.sort_combo.findData("color_penalty")
         assert idx >= 0
-        assert panel.sort_combo.itemText(idx) == "Score (recommended)"
+        assert panel.sort_combo.itemText(idx) == "Score only"
         tip = panel.sort_combo.toolTip().lower()
         assert "mana and curve help" in tip and "land adjustment" in tip and "color" in tip
 

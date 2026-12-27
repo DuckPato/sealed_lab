@@ -1041,7 +1041,7 @@ def format_compare(set_code: str, pair: str = "bo1", refresh: bool = False) -> d
 
 def pair_cards(set_code: str, fmt: str = "draft", refresh: bool = False) -> dict:
     """How each card does in each two-color pair (the Format Explorer chart): skill-adjusted in-hand effects, shrunk toward 0.
-    Purely descriptive; the model, the builder and the pick advice do not use it.  A set with only 17Lands pick files gets Draft numbers
+    Purely descriptive; the model and the builder do not use it (Live pick's default order uses its plain Draft win rates once your colors are clear).  A set with only 17Lands pick files gets Draft numbers
     from its rebuilt runs (in deck, not in hand); `available=False` without either."""
     from sealed_lab import pair_cards as PC
 

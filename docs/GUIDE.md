@@ -400,8 +400,8 @@ does, so read the list as "no clear pair effect" unless the note says otherwise.
 Each archetype's share or effect week by week (thin weeks are joined to the week before), with each week's mean player skill, a
 rising / falling / steady verdict from the first half of the events against the second, and the cards whose play rate changed most.
 
-> All Format Discovery pages describe 17Lands games. The model, the Deck Builder and the pick advice do not use them, with one exception: the
-> effect behind [Theme cards](#theme-cards) is also part of the draft models. (Deck Search's **Model score** is the Deck Builder's own.)
+> All Format Discovery pages describe 17Lands games. The model, the Deck Builder and the pick advice do not use them, with two exceptions: the
+> effect behind [Theme cards](#theme-cards) is also part of the draft models, and Live pick's default order uses the plain win rates by color pair once your colors are clear. (Deck Search's **Model score** is the Deck Builder's own.)
 
 ### Cards by color pair
 
@@ -536,24 +536,37 @@ with its button.
 
 **The pack in pictures**
 
-The cards are shown as pictures, most recommended first; the number on each is its place. In a close call (below) that is the safest score, not always the highest one. **Picture size** makes them larger or
+The cards are shown as pictures, most recommended first; the number on each is its place. Until your colors are clear that is the best Score (in a close call, below, the safest one); after that, the best win rate in your colors. **Picture size** makes them larger or
 smaller, and the size is remembered. Click a card to see it full size. Under each card:
 
 | Line | Meaning |
 |---|---|
 | **All 57.2%** | its win rate when drawn, over all decks. Green or red: 1.5 points or more above or below the average card |
-| **WR 55.7%** | the same in decks of your two colors. Until you have two, or when it was not played there: in the colors it was drawn most |
-| **Score +0.12 ±1.36** | what the default order ranks by (in the plain-value and color-fit orders: **Value +0.14 ±1.36**; win-rate order shows **Value** without `±`). The `±` figure is the 95% range (`1.96 × SE`) of the card's **value only** — it does not cover mana/curve help or color penalty. At smaller card sizes it wraps onto two lines rather than cutting words |
+| **WR 55.7%** | the same in decks of your two colors (in bold, green or red once the order goes by it: then it is compared with the average card of those colors). Until you have two, or when it was not played there: in the colors it was drawn most |
+| **Score +0.12 ±1.36** | what the default order ranks by until your colors are clear (in the plain-value and color-fit orders: **Value +0.14 ±1.36**; win-rate order shows **Value** without `±`). The `±` figure is the 95% range (`1.96 × SE`) of the card's **value only** — it does not cover mana/curve help or color penalty. At smaller card sizes it wraps onto two lines rather than cutting words |
 | **On-color** ... | how the card fits your picks so far (below) |
 | **Comes back: 65%** | picks 1–6 of a 14-card pack only (human 1-pick drafts with pick data): how often packs with this card at this pick still had it 8 picks later in 17Lands drafts (under 1% / over 99% at the extremes; hidden when fewer than 200 sightings, at picks 7+, in Quick Draft or Pick-Two Draft, or for pasted packs). In packs 2 and 3, for two-color nonland cards, the number adjusts when cards of those two colors came back more or less often than usual earlier in the same draft (with **WU open** / **WU taken** when the signal is clear, and full details on hover; requires at least 4 of the 6 return pairs of the previous pack). Information only — never changes card order |
 
 A ⚠ on a win rate means fewer than 500 draws. For card values, Live pick shows the `±` range directly on the tile and names the rounded game count on hover and in the right panel when a card has fewer than 2,000 card-games (for example *"Few games: about 690 Sealed card-games in Bo1, so its value is pulled toward average"*).
 
+**Your colors are clear**
+
+From the 15th pick on, Live pick checks whether your picks show two colors: at least 4 cards of each, and no third color with more than half as many as the weaker of the two (lands do not count, a two-color card counts for both). Then a blue line above the pack says *"Your colors are clear: cards that fit Black-Red come first, by their win rate in BR decks."* and:
+
+- The cards that fit both colors come first, the best **win rate in your colors** on top. A card can be fine in other colors and poor in yours: this is where you see it.
+- A card with few games there is pulled toward the average, so it cannot come first by luck. Rest the mouse on a card to see the number, how many games it comes from, and the average card in those colors.
+- Lands, cards of other colors and cards hardly anyone played in your colors follow, by Score. **Scores do not change**, and there are no close-call marks.
+- When no card in the pack has a win rate in your colors, the line says so and the pack is ordered by Score. If a third color grows, the order goes back to Score.
+
+The rate comes from every draft game of a deck with exactly your two main colors, Best of 1 and Best of 3, with or without a splash. The chart at the right counts one queue only and shows splash decks apart, so its number can differ by half a point or so. A set with only 17Lands pick files stays on Score.
+
+In real games of six sets this picked better cards than Score, by about 0.4 points of win rate per draft, but the gain was uneven: about 1 point in two sets, close to none in the other four. If you prefer Score all the way, choose **Score only** in the **Order** box.
+
 **Close call**
 
-When the first cards are too close to separate, **the safest score comes first**: the card with the highest low end of its range (score minus the `±`). For example, −0.55 ±0.36 comes before −0.51 ±1.17: the second card has the better score by a hair, but the app hardly knows it, and little-known cards are on average worse than their score says. In 1.9 million real games of five sets this order put better cards first in all five. Only the cards of the close call trade places, the scores stay the same, and the other two orders do not do this.
+When the first cards are too close to separate, **the safest score comes first**: the card with the highest low end of its range (score minus the `±`). For example, −0.55 ±0.36 comes before −0.51 ±1.17: the second card has the better score by a hair, but the app hardly knows it, and little-known cards are on average worse than their score says. In 1.9 million real games of five sets this order put better cards first in all five. Only the cards of the close call trade places, the scores stay the same, and only the Score order does this.
 
-In **Score (recommended)**, Live pick also separates genuinely close top picks from cards whose range is simply wide because of few games:
+While the order is by Score, Live pick also separates genuinely close top picks from cards whose range is simply wide because of few games:
 
 - **Close call (thin mark):** cards close enough to the first card that they would still be too close to separate even with typical uncertainty. The line above the pictures says e.g. *"Close call: the first 2 cards are too close to separate, so the safest score comes first. Choose what your deck needs."* and puts a thin mark on those cards.
 - **Too few games to judge (amber score line, no mark):** cards that only sit within range of the first card because of a wide uncertainty range (either that card's range, or the first card's own range). The top line names them with their 95% score range (or warns when the first card itself has too few games to judge), says so when the first card is not the one with the best score, and hovering the card shows the same plain-word range.
@@ -571,7 +584,7 @@ Rest the mouse on a card. The panel at the right shows its value and 95% range, 
 - 17lands.com shows more games than its public files hold, so its numbers differ a little.
 
 A win rate is not the card's value: it is also higher for cards that better players or stronger decks play. The model takes that out
-for the **Value**, and does not use these win rates.
+for the **Value**, and does not use these win rates. They only set the order once your colors are clear.
 
 **Color fit**
 
@@ -583,8 +596,8 @@ for the **Value**, and does not use these win rates.
 | **Colorless / Land** | a colorless spell or colorless utility land; fits any colors |
 
 - Fit is read from the cost you actually pay: hybrid, Phyrexian and "prepare" cards included.
-- Your top colors are the two where your picks have the most card value. (In the two older orders: the most mana symbols.)
-- Until your picks show two colors, a card is judged in the best color pair still open to you. (In the two older orders: every card is
+- Your top colors are the two where your picks have the most card value. (In **Plain value**: the most mana symbols.)
+- Until your picks show two colors, a card is judged in the best color pair still open to you. (In **Plain value**: every card is
   On-color until you have 3 colored picks.)
 - Basic lands are never suggested.
 
@@ -592,7 +605,8 @@ for the **Value**, and does not use these win rates.
 
 | Order | How it ranks |
 |---|---|
-| **Score (recommended)** (default) | the **Score**: the value, plus the card's average mana and curve help, plus any land adjustment, less a penalty for cards that do not fit your colors. In a close call the safest score comes first |
+| **Score, then your colors (recommended)** (default) | by **Score** until your two colors are clear, then by win rate in your colors (above) |
+| **Score only** | the **Score** for the whole draft: the value, plus the card's average mana and curve help, plus any land adjustment, less a penalty for cards that do not fit your colors. In a close call the safest score comes first |
 | **Plain value (color fit tiebreak)** | your colors only break ties |
 | **Win rate when drawn** | the win rate over all decks, without your colors; cards with few games are pulled toward the average. Not tested |
 
@@ -600,7 +614,7 @@ for the **Value**, and does not use these win rates.
 - **The penalty grows with your picks.** It starts at 0 and is full after 14 picks: 4 points for an off-color card, 2 for a partly
   matching one. Early on the best card usually wins; later, an off-color card must be much better to come first.
 - In simulated drafts, adding mana and curve help built better decks than ranking by value and color penalty alone, and real games
-  agreed for decks holding helpful cards. Which card comes first in a close call was tested on real games (pack 1). The pick order as a whole was not.
+  agreed for decks holding helpful cards. Which card comes first in a close call (pack 1) and win rate in your colors (packs 2 and 3) were tested on real games. The Score order as a whole was not.
 - Your choice is remembered.
 
 **How lands are ranked**
@@ -633,7 +647,7 @@ Your own Sealed and Draft events, read from Arena's log and kept in a local jour
 - **Your stats** (button at the top) shows how you draft and build, for the events shown: a ring of the color pairs you played (each slice in its two colors) with their record and win rate, how often each color is in your decks and how often you splash (a spell of a third color and a basic land of it), and your results by event (record, win rate, trophies, average wins). Click an event in the list to go back to it. Bo1 / Bo3 at the top right is hidden on this tab: it lists all your events.
 - **Event list:** one compact line per event with its set symbol, event name, date, and colored result badge. Arena Direct events count as Sealed.
 - **Deck:** the deck and the rest of the pool in the Deck Builder's columns (by mana value, creatures on top, the basic lands as one line above; hover any card for a larger picture), with the plain text list one click away behind **Show as text**.
-- **Pick by pick** (draft events): opens the draft's pick-by-pick review in one click — your pick, its value, the card Live pick's default order (**Score (recommended)**) puts first, your card's rank in that order, and its color fit. A grey row is a pick that scored 2 points or more below the first card.
+- **Pick by pick** (draft events): opens the draft's pick-by-pick review in one click — your pick, its value, the card Live pick's default order (**Score, then your colors**) puts first, your card's rank in that order, and its color fit. A grey row is a pick that scored 2 points or more below the first card.
 - **Open in Deck Builder** sits at the top of the event details and loads the pool.
 
 **Missing results**

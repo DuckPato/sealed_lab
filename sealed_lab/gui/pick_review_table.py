@@ -10,7 +10,8 @@ from .widgets import resizable_columns
 PICK_COLUMNS = ["Pick", "Picked", "Value (pp)", "Best in pack", "Rank in pack", "Color fit"]
 MISS_PP = 2.0                                          # a pick this far (pp) below the pack's best is marked
 PICK_TIPS = {
-    3: "The card Live pick's default order puts first for your picks so far: value, mana and curve help, color fit, and land adjustment",
+    3: "The card Live pick's default order puts first for your picks so far: value, mana and curve help, color fit, and land adjustment; "
+       "once your two colors were clear, win rate in decks of those colors",
     4: "Where your card stood in that order",
     5: "How the card fitted the colors of your earlier picks",
 }

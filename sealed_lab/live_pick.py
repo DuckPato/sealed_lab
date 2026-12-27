@@ -6,7 +6,10 @@ Reads the current active draft pack and already-picked cards from Arena's `Playe
 ranks the pack by model card value (`beta_<fmt> * 24.75`), average mana and curve help,
 and color fit with your picks so far.
 
-The default order, "color_penalty" (shown as "Score (recommended)"), adds each card's average
+The default order, "colors" (shown as "Score, then your colors (recommended)"), is the Score order until your two colors
+are clear; from then on the cards that fit them come first, by win rate in decks of that pair (`docs/pair_score/RESULT_2.md`).
+
+The Score order, "color_penalty" (shown as "Score only"), adds each card's average
 mana and curve help (`sealed_lab/deck_help.py`, arm L1: spells and nonbasic lands; passed
 `docs/deck_help/RULE.md` in simulated drafts and real games), applies the nonbasic land
 adjustment (`docs/land_rank_sim/RULE.md`), and subtracts a growing penalty for cards that do
@@ -42,7 +45,13 @@ log = logging.getLogger(__name__)
 PP_SCALE = 24.75
 LOW_DATA_EXPOSURE = 2000.0
 SORT_DEFAULT = "color_penalty"
+SORT_COLORS = "colors"      # Live pick's default: the "color_penalty" order (Score) until your two colors are clear, then win rate in them
 SORTS = ("color_penalty", "color_fit", "value")
+PAIR_RATE = "pair_rate"     # a result's `sort` when SORT_COLORS ordered the pack by win rate (else it is "color_penalty")
+CLEAR_PICKS = 14            # SORT_COLORS, passed docs/pair_score/RULE_2.md: from the 15th pick on ...
+CLEAR_CARDS = 4             # ... with at least this many nonland cards of each of your two colors ...
+CLEAR_OTHER = 0.5           # ... and no other color with more than this share of the weaker one's cards
+PAIR_PRIOR = 200            # a win rate is pulled toward the pair's average as if the card had this many average games more
 PENALTY_PP = 4.0            # off-color penalty once it is full grown (a partly fitting card: half); passed docs/soft_color/RULE.md (arm P4_N14_quality)
 PENALTY_FULL_PICKS = 14     # picks made when it is full grown; it grows evenly from 0
 PENALTY_SHARE = {3: 0.0, 2: 0.5, 1: 1.0}       # by fit score: on-color or colorless, partial, off-color
@@ -58,9 +67,16 @@ DISCLAIMER = (
     "It built better decks in simulated drafts (real games agreed for decks with helpful cards), though the "
     "pick order as a whole was not tested in real games and does not see your own curve or synergies."
 )
+COLORS_DISCLAIMER = (
+    "Until your two colors are clear, the Score order is used. They are clear from the 15th pick on, with at least 4 cards of each and no "
+    "third color with more than half as many as the weaker one. Then the cards that fit both come first, by their win rate in decks of "
+    "exactly those colors. On real games of six sets this picked better cards than Score (about 0.4 points of win rate per draft, close to "
+    "none in four of the six). The Score order as a whole was tested in simulated drafts, not tested in real games. Neither sees your own curve or synergies."
+)
+COLORS_SHORT_NOTE = "Ranked by Score, then by win rate in your colors once they are clear — a guide, not a rule."
 PICK_REVIEW_NOTE = (
-    "Compares each pick with Live pick's default order (value, mana and curve help, color fit, and land adjustment; in a close call "
-    "the safest score comes first). The order as a whole was tested in simulated drafts only. A lower-ranked pick may be a deliberate color, curve, or synergy choice."
+    "Compares each pick with Live pick's default order: Score (value, mana and curve help, color fit, and land adjustment; in a close call "
+    "the safest score comes first), and once your two colors were clear, win rate in decks of those colors. The Score order as a whole was tested in simulated drafts only. A lower-ranked pick may be a deliberate color, curve, or synergy choice."
 )
 UI_SHORT_NOTE = "Ranked by value, mana and curve help, and color fit — a guide, not a rule."
 
@@ -1684,6 +1700,65 @@ def value_top_colors(picked_rows: list[dict[str, Any]], floor_pp: float) -> list
     return sorted(have, key=lambda c: (-worth[c], -n[c], COLORS.index(c)))[:2]
 
 
+def colors_clear(picked_rows: list[dict[str, Any]], top: list[str], n_made: int) -> bool:
+    """Do the picks show the two colors `top` clearly?  Nonland cards are counted; a card of two colors counts for both."""
+    if len(top) != 2 or n_made < CLEAR_PICKS:
+        return False
+    cols = [str(r.get("colors") or "") for r in picked_rows if not r.get("is_land")]
+    n = {c: sum(c in k for k in cols) for c in COLORS}
+    weak = min(n[c] for c in top)
+    return weak >= CLEAR_CARDS and max(v for c, v in n.items() if c not in top) <= CLEAR_OTHER * weak
+
+
+def pair_rates_from(payload: dict[str, Any] | None) -> dict[tuple[int, str], dict[str, float]]:
+    """{(card_id, pair): dict(rate, wr, n, average)} from `pair_cards.pair_cards(set, "draft")`: win rate when in hand in two-color draft
+    decks of the pair, for cards that fit it.  `rate` orders the cards.  Empty without game data (rebuilt pick-file decks were not tested)."""
+    if not payload or not payload.get("available") or payload.get("source") != "games":
+        return {}
+    avg = {p["key"]: float(p["gih_wr"]) for p in payload.get("pairs") or []}
+    out: dict[tuple[int, str], dict[str, float]] = {}
+    for c in payload.get("cards") or []:
+        for r in c["rows"]:
+            if not r["splash"] and r["pair"] in avg:
+                n, wr, a = int(r["n"]), float(r["wr"]), avg[r["pair"]]
+                out[(int(c["card_id"]), r["pair"])] = dict(rate=(wr * n + a * PAIR_PRIOR) / (n + PAIR_PRIOR), wr=wr, n=n, average=a)
+    return out
+
+
+def _load_pair_rates(set_code: str) -> dict[tuple[int, str], dict[str, float]]:
+    from sealed_lab import pair_cards
+
+    try:
+        return pair_rates_from(pair_cards.pair_cards(set_code, "draft"))        # (cached; about 2 seconds when it is not)
+    except Exception:  # noqa: BLE001 - without them the pack is ranked by Score
+        log.warning("win rates by color pair of %s not available", set_code, exc_info=True)
+        return {}
+
+
+def _pair_names(pair: str) -> str:
+    return "-".join(COLOR_NAMES[c] for c in pair)
+
+
+def _order_by_pair_rate(cards: list[dict[str, Any]], pair: str, rates: dict[tuple[int, str], dict[str, float]]) -> list[dict[str, Any]] | None:
+    """`cards` (by score) with the ones that fit `pair` and have a win rate there first, best rate first; None when there is none.
+
+    The other cards (lands, other colors, hardly ever drawn) follow in the order they came."""
+    rated = []
+    for c in cards:
+        r = rates.get((c["card_id"], pair)) if c["known"] and c["fit_score"] == 3 and not c["is_land"] else None
+        if r is not None:
+            c["pair_rate"] = dict(r, pair=pair)
+            c["order_note"] = (f"Placed by its win rate in {_pair_names(pair)} decks: {r['rate']:.1f}% "
+                               f"({r['n']:,} games with it in hand; average card there: {r['average']:.1f}%).")
+            if abs(r["wr"] - r["rate"]) >= 0.5:
+                c["order_note"] += f" It won {r['wr']:.1f}% of them; with so few games the number is pulled toward the average."
+            rated.append(c)
+    if not rated:
+        return None
+    ids = {id(c) for c in rated}
+    return sorted(rated, key=lambda c: -c["pair_rate"]["rate"]) + [c for c in cards if id(c) not in ids]
+
+
 def color_penalty_pp(fit_score: int, n_made: int) -> float:
     """Points taken off a card's value for its color fit after `n_made` picks."""
     return PENALTY_PP * min(1.0, n_made / PENALTY_FULL_PICKS) * PENALTY_SHARE[fit_score]
@@ -1735,12 +1810,16 @@ def rank_pack_from_rows(
     floor_pp: float = 0.0,
     help_pp: dict[int, float] | None = None,
     safest_first: bool = True,
+    pair_rates: dict[tuple[int, str], dict[str, float]] | None = None,
 ) -> dict[str, Any]:
     """Pure, testable pack ranker over a list of per-card dicts (used by both the real model loader and `fake_api`).
 
     `sort`: "color_penalty" (value + mana and curve help + land adjustment minus a color penalty that grows with the picks made;
     `floor_pp`, the weakest spell of a typical deck, is used to find your two colors from plain values only), "color_fit"
     (color groups first, then value) or "value".
+    "colors" (Live pick's default) is "color_penalty" until the picks show two colors clearly (`colors_clear`); then the cards that fit them
+    come first, by their win rate in decks of that pair (`pair_rates`, from `pair_rates_from`; without them, or when no card has one, it
+    stays "color_penalty").  The result's `sort` says which was used ("pair_rate" or "color_penalty") and `order_line` says it in words.
     `land_shift_pp` (<= 0) is added to a nonbasic land's value for sorting only: a land's value is measured against the basic
     it replaces, a spell's against the average played spell (see `land_rank_shift_pp`).
     `help_pp` ({card_id: points}, optional): average mana and curve help of each card (used only in `"color_penalty"`).
@@ -1749,7 +1828,8 @@ def rank_pack_from_rows(
     import polars as pl
 
     sc = set_code.upper()
-    sort_mode = sort if sort in SORTS else "value"
+    by_colors = sort == SORT_COLORS
+    sort_mode = "color_penalty" if by_colors else sort if sort in SORTS else "value"
     by_id: dict[int, dict[str, Any]] = {int(r["card_id"]): r for r in card_rows}
     idx_df = pl.DataFrame(
         {
@@ -1923,7 +2003,20 @@ def rank_pack_from_rows(
         return (-known, -val, -fit, c["name"])
 
     ranked.sort(key=_sort_key)
-    if sort_mode == "color_penalty" and safest_first:
+    order_line = ""
+    by_rate = None
+    if by_colors and colors_clear(picked_rows, pool_summary["top_colors"], n_made):
+        pair = "".join(pool_summary["top_colors"])
+        if pair_rates:
+            by_rate = _order_by_pair_rate(ranked, pair, pair_rates)
+            order_line = (f"Your colors are clear: cards that fit {_pair_names(pair)} come first, by their win rate in {pair} decks."
+                          if by_rate else f"No card here has a win rate in {_pair_names(pair)} decks, so the order is by Score.")
+        elif not provisional:
+            order_line = f"There are no win rates for {_pair_names(pair)} decks in this set, so the order is by Score."
+    if by_rate:
+        ranked = by_rate
+        sort_mode = PAIR_RATE
+    elif sort_mode == "color_penalty" and safest_first:
         ranked = _close_call_by_low_end(ranked)
     for i, c in enumerate(ranked, 1):
         c["rank"] = i
@@ -1943,6 +2036,7 @@ def rank_pack_from_rows(
         "set_code": sc,
         "fmt": fmt,
         "sort": sort_mode,
+        "order_line": order_line,
         "provisional": bool(provisional),
         "disclaimer": DISCLAIMER,
         "pool_summary": pool_summary,
@@ -2711,6 +2805,7 @@ def rank_pack(
         land_shift_pp=LAND_SHIFT_SCALE * floor,     # docs/land_rank_sim/RULE.md
         floor_pp=floor,
         help_pp=help_map,
+        pair_rates=_load_pair_rates(sc) if sort == SORT_COLORS and not is_prov and len(picked_cards or []) >= CLEAR_PICKS else None,
     )
     res["deck_help_pending"] = bool(pending)
     return res
@@ -2803,16 +2898,20 @@ def pick_review_from_rows(
     floor_pp: float = 0.0,
     help_pp: dict[int, float] | None = None,
     include_pack: bool = False,
+    pair_rates: dict[tuple[int, str], dict[str, float]] | None = None,
 ) -> list[dict[str, Any]]:
     """Pure, testable pick-by-pick review against Live pick's default order, given the picks made before each pick.
 
+    `pair_rates` (as in `rank_pack_from_rows`): once the picks show two colors clearly the order is by win rate in them.
+    `value_diff_pp` stays the gap between the two scores, so it can be above 0 there (as in a close call).
     `best_card` is the card that order puts first, `rank_in_pack` the picked card's place in it and `value_diff_pp` the gap between
     their scores (value + mana/curve help + land adjustment minus color penalty). `picked_value_pp` and `best_value_pp` are plain values.
 
     For Pick Two entries (`picked_all` with 2+ items, or `pick_2` set), both picks belong to one row, are compared against the two best
     cards in the pack, and both count as picked for the next row. One-pick entries produce byte-for-byte identical output.
     """
-    order = dict(fmt=fmt, sort=SORT_DEFAULT, provisional=provisional, land_shift_pp=land_shift_pp, floor_pp=floor_pp, help_pp=help_pp)
+    order = dict(fmt=fmt, sort=SORT_COLORS if pair_rates else SORT_DEFAULT, provisional=provisional, land_shift_pp=land_shift_pp, floor_pp=floor_pp,
+                 help_pp=help_pp, pair_rates=pair_rates)
     sc = set_code.upper()
     aid_map = dict(arena_ids or {})
     picked_so_far: list[str | int] = []
@@ -3059,7 +3158,7 @@ def _pick_review_impl(
     help_map = None if is_prov else deck_help.read_cached(sc, used)
     out = pick_review_from_rows(sc, used, picks, rows, provisional=is_prov, arena_ids=aid,
                                 land_shift_pp=LAND_SHIFT_SCALE * floor, floor_pp=floor, help_pp=help_map,
-                                include_pack=include_pack)
+                                include_pack=include_pack, pair_rates=None if is_prov else _load_pair_rates(sc))
     for row, e in zip(out, picks):
         pack = list(e.get("pack_cards") or [])
         row["n_known"] = sum(1 for c in pack if known.get(c))

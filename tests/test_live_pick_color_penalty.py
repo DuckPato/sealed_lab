@@ -106,10 +106,11 @@ def test_review_follows_the_default_order():
     assert r["value_diff_pp"] == pytest.approx(-2.2) and r["picked_value_pp"] == pytest.approx(2.0) and r["best_value_pp"] == pytest.approx(0.2)
 
 
-@pytest.mark.parametrize("stored, want", [({}, "color_penalty"), ({"livepick/sort": "color_fit"}, "color_penalty"),
-                                          ({"livepick/sort": "value"}, "value"), ({"livepick/order": "color_fit"}, "color_penalty"),
-                                          ({"livepick/sort": "value", "livepick/order": "color_penalty"}, "color_penalty"),
-                                          ({"livepick/order": "nonsense"}, "color_penalty")])
+@pytest.mark.parametrize("stored, want", [({}, "colors"), ({"livepick/sort": "color_fit"}, "colors"),
+                                          ({"livepick/sort": "value"}, "value"), ({"livepick/order": "color_fit"}, "colors"), ({"livepick/order": "winrate"}, "winrate"),
+                                          ({"livepick/sort": "value", "livepick/order": "color_penalty"}, "colors"),   # up to 1.2.1 that was the default
+                                          ({"livepick/order": "value", "livepick/order2": "color_penalty"}, "color_penalty"),
+                                          ({"livepick/order": "nonsense"}, "colors")])
 def test_default_order_and_remembered_choice(tmp_path, monkeypatch, stored, want):
     monkeypatch.setenv("SEALED_LAB_SETTINGS", str(tmp_path / "s.ini"))
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

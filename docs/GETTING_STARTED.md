@@ -41,7 +41,7 @@ You get one tab for each top deck family the data cannot clearly separate. Drag 
 
 **Reading the score:** 0 to 100, compared with players' decks *and* with the best decks of other pools of the set. About 25 is a typical player's deck, about 70 the best deck of an ordinary pool, and over 90 the best deck of a very strong one. So 60 is a good deck, not a bad mark.
 
-![Deck Builder showing a built Star Trek (TRK) White-Black Sealed deck, sideboard, basic lands, and live win-rate estimate](showcase/sealed_builder.png)
+![Deck Builder showing a built Star Trek (TRK) Black-Green Sealed deck, sideboard, basic lands, and live win-rate estimate](showcase/sealed_builder.png)
 
 *Tip: pick **Draft** in the Deck Builder's **Sealed / Draft** dropdown to build from a drafted pool (the button then reads **Open my latest draft from Arena**), use **More > Import MTGO deck…** for a Magic Online deck, or open **More > Pool trainer** to practice building blind on real 17Lands Sealed pools.*
 
@@ -81,9 +81,11 @@ Pick **Draft** in the Report's **Sealed / Draft** dropdown to read the Draft rep
 
 During a draft, open **Draft Assistant**. **Watch Arena** is ticked from the start, so each new pack appears by itself (**Read Arena log** reads it at once). You can also open **Paste pack / test manually** to test any pack without Arena running.
 
-Cards appear as pictures, best score first. Under each card you see its win rate (overall and in your colors), its **Score ±** range, its color fit, and — in picks 1 to 6 of a human draft — **Comes back**, showing how often it wheels 8 picks later. When top cards are too close to separate, the safest score (the highest low end of its range) comes first and a **Close call** banner appears, so you can pick for your curve or synergy. From pick 9 on, cards taken by the table are shown too when reading Arena's log.
+Cards appear as pictures, best score first. Under each card you see its win rate (overall and in your colors), its **Score ±** range, its color fit, and — in picks 1 to 6 of a human draft — **Comes back**, showing how often it wheels 8 picks later. When top cards are too close to separate, the safest score (the highest low end of its range) comes first and a **Close call** banner appears, so you can pick for your curve or synergy. Once your two colors are clear (in pack 2 at the earliest), the cards that fit them are ordered by their win rate in decks of those colors, and a blue line above the pack says so. From pick 9 on, cards taken by the table are shown too when reading Arena's log.
 
-![Draft Assistant Live pick showing a Star Trek (TRK) pack ranked as real cards with Score ranges, Comes back, Close call, and card detail chart](showcase/draft_live_pick.png)
+![Draft Assistant Live pick showing a Star Trek (TRK) pack ranked as real cards with Score ranges, Comes back, and card detail chart](showcase/draft_live_pick.png)
+
+![Live pick at the first pick of pack 2 with clear Black-Green colors: a blue line says the order goes by win rate in BG decks, and each fitting card shows it in bold](showcase/draft_your_colors.png)
 
 *When the draft finishes, click **Open in Deck Builder** at the top right to build your deck immediately.*
 

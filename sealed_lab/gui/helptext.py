@@ -668,7 +668,8 @@ PAIR_CARDS_TIP = tip(
     "Cards by color pair",
     "<b>What:</b> each card of the set as a picture, placed by how it did in the chosen two-color pair: up is better than the pair's "
     "average card, right is better here than in the card's other pairs.  A card counts in a game when it was in the opening hand or drawn.",
-    "<b>Read:</b> it describes 17Lands games.  The model, the Deck Builder and the pick advice do not use it.")
+    "<b>Read:</b> it describes 17Lands games.  The model and the Deck Builder do not use it.  Live pick orders cards by their plain win rate in "
+    "your colors, not by these figures.")
 
 META_MAP_TIP = tip(
     "Meta map",

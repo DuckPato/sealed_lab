@@ -439,7 +439,7 @@ class _ControlledLiveApi:
 
     def rank_draft_pack(self, set_code: str, pack, picked=None, fmt: str = "bo1", sort: str = "value"):
         res = fake_api.rank_draft_pack(set_code, pack, picked, fmt=fmt, sort=sort)
-        if self.close_pack and sort == "color_penalty" and len(res.get("cards") or []) >= 4:
+        if self.close_pack and res["sort"] == "color_penalty" and len(res.get("cards") or []) >= 4:
             # Make the top 3 cards unambiguously close (z < 1) and card 4 clearly behind (z > 3) without changing rank order
             cards = res["cards"]
             base = float(cards[0].get("score_exact_pp") or cards[0].get("rank_value_pp") or 2.0)
@@ -449,7 +449,7 @@ class _ControlledLiveApi:
                 cards[idx]["rank_value_pp"] = round(sc_val, 2)
                 cards[idx]["se_exact_pp"] = se
                 cards[idx]["se_pp"] = round(se, 2)
-        elif not self.close_pack and sort == "color_penalty" and len(res.get("cards") or []) >= 2:
+        elif not self.close_pack and res["sort"] == "color_penalty" and len(res.get("cards") or []) >= 2:
             cards = res["cards"]
             base = float(cards[0].get("score_exact_pp") or cards[0].get("rank_value_pp") or 3.0)
             cards[0]["score_exact_pp"] = base + 3.0

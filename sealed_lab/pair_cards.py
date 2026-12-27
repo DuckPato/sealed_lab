@@ -16,7 +16,8 @@ For one set and format, from the corpus games of decks with exactly two main col
     real effects with the luck taken out (DerSimonian-Laird: the scatter of the raw effects beyond what their standard errors
     explain).  0 = it does the same in every pair; a card that fits one pair only (gold) has none.
 
-The builder, the model and the pick advice do not use these figures.  Cached per set and format in
+The builder and the model do not use these figures.  Live pick's default order uses the plain win rate (`wr`) of the Draft rows once the
+drafter's colors are clear (`live_pick.pair_rates_from`), not the effects.  Cached per set and format in
 `sets/<SET>/cache/pair_cards_<fmt>.json`, keyed on the corpus build time.
 """
 from __future__ import annotations
@@ -48,7 +49,8 @@ THIN_TAU_DECK = 0.005         # in-deck effects (pick files) are about half as w
                               # correlation 0.9 on real decks), so their threshold is half
 PP = 100.0
 NOTE = ("Observed in 17Lands games, adjusted for the players' skill, play/draw and mulligans; cards with few games are pulled "
-        "toward 0.  Describes the data: the model, the Deck Builder and the pick advice do not use these figures.")
+        "toward 0.  Describes the data: the model and the Deck Builder do not use these figures.  (Live pick orders cards by their plain win "
+        "rate in your colors, not by these.)")
 NOTE_PICKS = ("From 17Lands pick files (game files are not out yet): each Premier Draft run's deck is rebuilt from its picks, and a "
               "card counts in every game of a run whose deck plays it (in the deck, not drawn).  Adjusted for the players' skill; "
               "cards with few games are pulled toward 0.  Describes the data: the model, the Deck Builder and the pick advice do not "
@@ -299,7 +301,7 @@ def pair_cards(set_code: str, fmt: str = "draft", *, refresh: bool = False, writ
         if not refresh:
             hit = _read_cache(cpath, sig)
             if hit is not None:
-                return hit
+                return dict(hit, note=NOTE)              # (a file written by an older version has the older words)
         games = pl.read_parquet(need[0], columns=["game_key", "draft_id", "fmt", "main_colors", "on_play", "num_mulligans",
                                                   "opp_num_mulligans", "won", "skill"])
         res = compute(games, pl.scan_parquet(need[1]), pl.read_parquet(need[2]), fmt, sc)

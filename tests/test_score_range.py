@@ -366,7 +366,7 @@ class _ScoreRangeApi:
                 c["ci_text"] = LP._format_ci(c["ci_lo"], c["ci_hi"])
                 c["exposure"] = exp
                 c["low_data"] = low
-                if sort == "color_penalty":
+                if res["sort"] == "color_penalty":
                     c["score_exact_pp"] = sc
                     c["rank_value_pp"] = round(sc, 2)
                 else:
@@ -377,7 +377,7 @@ class _ScoreRangeApi:
                 c["se_pp"] = 0.15
                 c["exposure"] = 5000.0
                 c["low_data"] = False
-                if sort == "color_penalty":
+                if res["sort"] == "color_penalty":
                     c["score_exact_pp"] = -1.20
                     c["rank_value_pp"] = -1.20
         elif self.mode == "first_unsure" and len(cards) >= 3:
@@ -393,7 +393,7 @@ class _ScoreRangeApi:
                 c["se_pp"] = round(se, 2)
                 c["exposure"] = exp
                 c["low_data"] = low
-                if sort == "color_penalty":
+                if res["sort"] == "color_penalty":
                     c["score_exact_pp"] = sc
                     c["rank_value_pp"] = round(sc, 2)
             for c in cards[3:]:
@@ -402,7 +402,7 @@ class _ScoreRangeApi:
                 c["se_pp"] = 0.15
                 c["exposure"] = 5000.0
                 c["low_data"] = False
-                if sort == "color_penalty":
+                if res["sort"] == "color_penalty":
                     c["score_exact_pp"] = -1.50
                     c["rank_value_pp"] = -1.50
         return res
