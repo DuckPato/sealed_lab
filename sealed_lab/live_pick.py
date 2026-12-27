@@ -6,10 +6,12 @@ Reads the current active draft pack and already-picked cards from Arena's `Playe
 ranks the pack by model card value (`beta_<fmt> * 24.75`), average mana and curve help,
 and color fit with your picks so far.
 
-The default order, "colors" (shown as "Score, then your colors (recommended)"), is the Score order until your two colors
+The default order, "colors" (shown as "Recommended: score, then my colors"), is the Score order until your two colors
 are clear; from then on the cards that fit them come first, by win rate in decks of that pair (`docs/pair_score/RESULT_2.md`).
 
-The Score order, "color_penalty" (shown as "Score only"), adds each card's average
+"my_colors" ("Best win rate in my colors") goes by that win rate from the first two colors on; the drafter's own choice, not tested early.
+
+The Score order, "color_penalty" (not in the Order box since 1.3), adds each card's average
 mana and curve help (`sealed_lab/deck_help.py`, arm L1: spells and nonbasic lands; passed
 `docs/deck_help/RULE.md` in simulated drafts and real games), applies the nonbasic land
 adjustment (`docs/land_rank_sim/RULE.md`), and subtracts a growing penalty for cards that do
@@ -46,8 +48,9 @@ PP_SCALE = 24.75
 LOW_DATA_EXPOSURE = 2000.0
 SORT_DEFAULT = "color_penalty"
 SORT_COLORS = "colors"      # Live pick's default: the "color_penalty" order (Score) until your two colors are clear, then win rate in them
+SORT_MINE = "my_colors"     # win rate in your top two colors so far, clear or not (Score until the picks show two)
 SORTS = ("color_penalty", "color_fit", "value")
-PAIR_RATE = "pair_rate"     # a result's `sort` when SORT_COLORS ordered the pack by win rate (else it is "color_penalty")
+PAIR_RATE = "pair_rate"     # a result's `sort` when SORT_COLORS or SORT_MINE ordered the pack by win rate (else it is "color_penalty")
 CLEAR_PICKS = 14            # SORT_COLORS, passed docs/pair_score/RULE_2.md: from the 15th pick on ...
 CLEAR_CARDS = 4             # ... with at least this many nonland cards of each of your two colors ...
 CLEAR_OTHER = 0.5           # ... and no other color with more than this share of the weaker one's cards
@@ -1819,7 +1822,8 @@ def rank_pack_from_rows(
     (color groups first, then value) or "value".
     "colors" (Live pick's default) is "color_penalty" until the picks show two colors clearly (`colors_clear`); then the cards that fit them
     come first, by their win rate in decks of that pair (`pair_rates`, from `pair_rates_from`; without them, or when no card has one, it
-    stays "color_penalty").  The result's `sort` says which was used ("pair_rate" or "color_penalty") and `order_line` says it in words.
+    stays "color_penalty").  "my_colors" does the same as soon as the picks show two colors at all.  The result's `sort` says which
+    was used ("pair_rate" or "color_penalty") and `order_line` says it in words.
     `land_shift_pp` (<= 0) is added to a nonbasic land's value for sorting only: a land's value is measured against the basic
     it replaces, a spell's against the average played spell (see `land_rank_shift_pp`).
     `help_pp` ({card_id: points}, optional): average mana and curve help of each card (used only in `"color_penalty"`).
@@ -1828,7 +1832,7 @@ def rank_pack_from_rows(
     import polars as pl
 
     sc = set_code.upper()
-    by_colors = sort == SORT_COLORS
+    by_colors = sort in (SORT_COLORS, SORT_MINE)
     sort_mode = "color_penalty" if by_colors else sort if sort in SORTS else "value"
     by_id: dict[int, dict[str, Any]] = {int(r["card_id"]): r for r in card_rows}
     idx_df = pl.DataFrame(
@@ -2005,13 +2009,19 @@ def rank_pack_from_rows(
     ranked.sort(key=_sort_key)
     order_line = ""
     by_rate = None
-    if by_colors and colors_clear(picked_rows, pool_summary["top_colors"], n_made):
-        pair = "".join(pool_summary["top_colors"])
+    top = pool_summary["top_colors"]
+    clear = by_colors and colors_clear(picked_rows, top, n_made)
+    if sort == SORT_MINE and len(top) != 2:
+        order_line = "Your picks do not show two colors yet, so the order is by Score for now."
+    elif clear or sort == SORT_MINE:
+        pair = "".join(top)
         if pair_rates:
             by_rate = _order_by_pair_rate(ranked, pair, pair_rates)
-            order_line = (f"Your colors are clear: cards that fit {_pair_names(pair)} come first, by their win rate in {pair} decks."
+            order_line = ((f"Your colors are clear: cards that fit {_pair_names(pair)} come first, by their win rate in {pair} decks." if clear else
+                           f"Your best two colors so far are {_pair_names(pair)}: cards that fit both come first, by their win rate in {pair} decks. "
+                           "Your colors can still change.")
                           if by_rate else f"No card here has a win rate in {_pair_names(pair)} decks, so the order is by Score.")
-        elif not provisional:
+        elif not provisional or sort == SORT_MINE:
             order_line = f"There are no win rates for {_pair_names(pair)} decks in this set, so the order is by Score."
     if by_rate:
         ranked = by_rate
@@ -2805,7 +2815,7 @@ def rank_pack(
         land_shift_pp=LAND_SHIFT_SCALE * floor,     # docs/land_rank_sim/RULE.md
         floor_pp=floor,
         help_pp=help_map,
-        pair_rates=_load_pair_rates(sc) if sort == SORT_COLORS and not is_prov and len(picked_cards or []) >= CLEAR_PICKS else None,
+        pair_rates=_load_pair_rates(sc) if not is_prov and (sort == SORT_MINE or sort == SORT_COLORS and len(picked_cards or []) >= CLEAR_PICKS) else None,
     )
     res["deck_help_pending"] = bool(pending)
     return res

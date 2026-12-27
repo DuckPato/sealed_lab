@@ -382,10 +382,10 @@ def test_live_pick_panel_gui_offscreen():
     bo3_vals = {t.card["name"]: t.card["value_pp"] for t in panel.grid.tiles}
     assert bo3_vals != bo1_vals
 
-    # 3) The Order box: Score then your colors, Score only, Plain value, Win rate ("Color fit first" left it in 1.0)
-    assert [panel.sort_combo.itemData(i) for i in range(panel.sort_combo.count())] == ["colors", "color_penalty", "value", "winrate"]
-    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("value"))
-    _wait_until(qapp, lambda: panel.last_result["sort"] == "value" and not panel.rank_task.running, what="value sort")
+    # 3) The Order box (Score only and Plain value left it in 1.3)
+    assert [panel.sort_combo.itemData(i) for i in range(panel.sort_combo.count())] == ["colors", "my_colors", "winrate"]
+    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("winrate"))
+    _wait_until(qapp, lambda: panel._ordered_by_rate() and not panel.rank_task.running, what="win rate order")
 
     # 4) Manual pack ranking
     panel.manual_section.set_expanded(True)
@@ -434,9 +434,9 @@ def test_live_pick_sort_default_and_remembered_choice():
         QApplication.instance() or QApplication([])
         p1 = LivePickPanel(fake_api)
         assert p1.sort_mode() == "colors"
-        p1.sort_combo.setCurrentIndex(p1.sort_combo.findData("value"))
+        p1.sort_combo.setCurrentIndex(p1.sort_combo.findData("winrate"))
         p2 = LivePickPanel(fake_api)
-        assert p2.sort_mode() == "value"
+        assert p2.sort_mode() == "winrate"
         p1.deleteLater()
         p2.deleteLater()
     finally:

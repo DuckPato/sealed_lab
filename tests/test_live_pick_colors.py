@@ -83,6 +83,50 @@ def test_otherwise_it_is_the_score_order(taken, rates):
     assert not rank(taken, rates=None, provisional=True)["order_line"]
 
 
+def test_best_win_rate_in_my_colors_goes_by_the_two_best_colors_so_far():
+    early = ["Black A", "Red A"]
+    r = rank(early, sort="my_colors")
+    assert r["sort"] == "pair_rate" and names(r)[:3] == ["Good in BR", "Artifact", "Good Score"]
+    assert "Black-Red" in r["order_line"] and "can still change" in r["order_line"]
+    assert rank(early)["sort"] == "color_penalty"                             # the recommended order waits until they are clear
+    assert "Your colors are clear" in rank(BR, sort="my_colors")["order_line"]
+    for taken in ([], ["Black A"]):
+        a = rank(taken, sort="my_colors")
+        assert a["sort"] == "color_penalty" and "two colors yet" in a["order_line"] and names(a) == names(rank(taken, sort="color_penalty"))
+    assert "no win rates" in rank(early, sort="my_colors", rates=None, provisional=True)["order_line"]
+
+
+def test_every_order_says_what_it_goes_by(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEALED_LAB_SETTINGS", str(tmp_path / "s.ini"))
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    from sealed_lab.gui import fake_api
+    from sealed_lab.gui.live_pick_panel import ORDERS, LivePickPanel
+
+    app = QApplication.instance() or QApplication([])
+    p = LivePickPanel(fake_api)
+    try:
+        assert p.sort_mode() == "colors" and p.sort_combo.currentText().startswith("Recommended")
+        seen = set()
+        for i, (word, name, _short, story, tested) in enumerate(ORDERS):
+            p.sort_combo.setCurrentIndex(i)
+            assert (p.sort_mode(), p.sort_combo.currentText()) == (word, name)
+            seen.add(p.disclaimer_label.text())
+            for tip in (p.sort_combo.toolTip(), p.order_help.toolTip(), p.sort_combo.itemData(i, Qt.ItemDataRole.ToolTipRole)):
+                assert name in tip and story in tip
+            assert tested.split(".")[0] in p.disclaimer_label.toolTip()
+        assert len(seen) == len(ORDERS)
+        q = LivePickPanel(fake_api)
+        assert q.sort_mode() == ORDERS[-1][0]                                # remembered
+        q.deleteLater()
+    finally:
+        p.deleteLater()
+        app.processEvents()
+
+
 def test_no_card_of_your_colors_in_the_pack():
     r = rank(BR, pack=["Off Bomb", "Dual BR"])
     assert r["sort"] == "color_penalty" and "by Score" in r["order_line"]
@@ -136,8 +180,8 @@ def test_panel_shows_the_rate_it_orders_by(tmp_path, monkeypatch):
         first = p.grid.tiles[0]
         assert f"WU {rates[0]:.1f}%" in [t for t, _ in first.lines] and any(t.startswith("Score") for t, _ in first.lines)
         assert "Placed by its win rate in White-Blue decks" in first.toolTip() and "Placed by" in p.details.text()
-        run(lambda: p.sort_combo.setCurrentIndex(p.sort_combo.findData("color_penalty")))          # back to Score
-        assert p.last_result["sort"] == "color_penalty" and "Your colors are clear" not in p.close_call_label.text()
+        run(lambda: p.sort_combo.setCurrentIndex(p.sort_combo.findData("winrate")))
+        assert p._ordered_by_rate() and "Your colors are clear" not in p.close_call_label.text()
     finally:
         p.wait(2000)
         p.deleteLater()

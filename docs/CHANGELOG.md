@@ -18,9 +18,11 @@ A new Star Trek (TRK) model from much more data, and Live pick that follows your
   that does well elsewhere and poorly in your colors. From the 15th pick on, with at least 4 cards of each of your two colors and no real third
   one, the cards that fit both now come first by their win rate in decks of exactly those colors. A blue line above the pack says so, and each
   card says why it is where it is. Tested with a rule written first on real games of six sets: +0.36 points of win rate per draft, better in five of the
-  six, but uneven (about 1 point in two sets, close to none in four). Scores do not change. For the old order choose **Score only** in the
-  **Order** box. **Pick by pick** in My Events and **Show draft** in Deck Search follow the new order. The same idea in the Deck Builder brought no
+  six, but uneven (about 1 point in two sets, close to none in four). Scores do not change. **Pick by pick** in My Events and **Show draft** in Deck Search follow the new order. The same idea in the Deck Builder brought no
   reliable gain, so decks are built as before.
+- **A simpler Order box in Live pick:** three choices with clear names instead of four: *Recommended: score, then my colors*, *Best win rate in my
+  colors* (new: goes by it as soon as your picks show two colors) and *Best win rate when drawn (all decks)*. Rest the mouse on one, or on the **?**
+  beside the box, to read what it does. *Score only* and *Plain value* are gone; if you had chosen one, you get the recommended order.
 - **Updates no longer fill your disk.** Every update left its download in the app's data folder (about 270 MB each). The app now deletes the
   downloads of finished updates when it starts, including those that earlier versions left behind.
 

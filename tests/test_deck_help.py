@@ -648,11 +648,9 @@ def test_gui_live_pick_score_label_tooltip_working_note_and_responsiveness(tmp_p
         panel.show()
 
         # Check sort label & tooltip
-        idx = panel.sort_combo.findData("color_penalty")
-        assert idx >= 0
-        assert panel.sort_combo.itemText(idx) == "Score only"
+        assert panel.sort_combo.itemText(0) == "Recommended: score, then my colors"
         tip = panel.sort_combo.toolTip().lower()
-        assert "mana and curve help" in tip and "land adjustment" in tip and "color" in tip
+        assert "helps mana and curve" in tip and "outside your colors" in tip
 
         # Rank a manual pack while TST deck_help is pending
         panel.manual_pack_edit.setPlainText("Dawn Knight\nTide Ghoul\nScoured Crossroads")

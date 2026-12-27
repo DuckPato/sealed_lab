@@ -435,10 +435,10 @@ def test_item8_live_pick_panel_stale_state_sort_and_format_clamping(tmp_path, mo
 
     # 3) Changing sort order must rank against detected set (PRV), NOT header set (HDR)
     assert api.rank_calls[-1][:3] == ("PRV", "bo1", "colors")      # the default order
-    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("value"))
+    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("my_colors"))
     panel.rank_task.wait(5000)
     QApplication.processEvents()
-    assert api.rank_calls[-1][:3] == ("PRV", "bo1", "value")
+    assert api.rank_calls[-1][:3] == ("PRV", "bo1", "my_colors")
 
     # 4) Stale rank error is silently ignored
     panel._rank_key = ("new-key",)

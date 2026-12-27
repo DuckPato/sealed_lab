@@ -528,19 +528,15 @@ def test_live_pick_panel_close_call_only_in_score_order_and_async_comeback(qapp)
     assert "still had it when they came back, 8 picks later." in panel.details.text()
     pick3_tile_h = panel.grid.tiles[0].sizeHint().height()
 
-    # Switching to Plain value or Win rate hides close call banner and card marks (comeback stays since pack is still pick 3)
-    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("value"))
-    _wait(lambda: not panel.rank_task.running and not panel.close_call_label.isVisible(), what="plain value hides close call")
-    assert all(t.border_tone == "" for t in panel.grid.tiles)
-    assert all(CLOSE_CALL_CARD_NOTE not in t.toolTip() for t in panel.grid.tiles)
-
+    # Switching to Win rate hides close call banner and card marks (comeback stays since pack is still pick 3)
     panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("winrate"))
     _wait(lambda: not panel.rank_task.running and panel._ordered_by_rate(), what="winrate hides close call")
     assert not panel.close_call_label.isVisible()
     assert all(t.border_tone == "" for t in panel.grid.tiles)
+    assert all(CLOSE_CALL_CARD_NOTE not in t.toolTip() for t in panel.grid.tiles)
 
     # Pick 7+ (8 cards left): NO comeback line, ZERO extra tile height!
-    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("color_penalty"))
+    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("colors"))
     api.pack_state = _make_pack_state(pick_number=7, pack_size=8)
     panel.read_arena_log(quiet=False)
     _wait(lambda: not panel.log_task.running and not panel.rank_task.running and len(panel.grid.tiles) == 8, what="pick 7 loaded")

@@ -484,19 +484,7 @@ def test_gui_live_pick_score_range_tiles_warn_tone_hover_details_orders_and_deck
     assert all(tone != "warn" for txt, tone in t_second.lines if "Score" in txt or "\u00b1" in txt)
     assert "Too few games to judge:" not in t_second.toolTip()
 
-    # Plain value order -> Value +0.14 ±1.36, no ± when no SE, no close call, no Score range in right panel
     api.mode = "dukat"
-    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("value"))
-    _wait(lambda: not panel.rank_task.running and (panel.last_result or {}).get("sort") == "value", what="plain value")
-    assert not panel.close_call_label.isVisible()
-    v_tiles = panel.grid.tiles
-    assert "Value +0.14 \u00b11.36" in v_tiles[2].text()
-    assert "\u26a0" not in v_tiles[2].text()
-    assert "Value -0.40" in v_tiles[4].text() and "\u00b1" not in v_tiles[4].text()
-    panel._on_card_hovered(v_tiles[2].card)
-    assert "Score range" not in panel.details.text()
-    assert "Few games: about 690 Sealed card-games in Bo1" in panel.details.text()
-
     # Win-rate order -> unchanged (no ± on Value line, no close call, no Score range)
     panel.sort_combo.setCurrentIndex(panel.sort_combo.findData("winrate"))
     _wait(lambda: not panel.rank_task.running and panel._ordered_by_rate(), what="winrate order")

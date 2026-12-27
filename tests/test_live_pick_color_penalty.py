@@ -107,9 +107,10 @@ def test_review_follows_the_default_order():
 
 
 @pytest.mark.parametrize("stored, want", [({}, "colors"), ({"livepick/sort": "color_fit"}, "colors"),
-                                          ({"livepick/sort": "value"}, "value"), ({"livepick/order": "color_fit"}, "colors"), ({"livepick/order": "winrate"}, "winrate"),
+                                          ({"livepick/sort": "value"}, "colors"), ({"livepick/order": "color_fit"}, "colors"), ({"livepick/order": "winrate"}, "winrate"),
                                           ({"livepick/sort": "value", "livepick/order": "color_penalty"}, "colors"),   # up to 1.2.1 that was the default
-                                          ({"livepick/order": "value", "livepick/order2": "color_penalty"}, "color_penalty"),
+                                          ({"livepick/order": "value", "livepick/order2": "color_penalty"}, "colors"),            # Score only and Plain value left in 1.3
+                                          ({"livepick/order2": "value"}, "colors"), ({"livepick/order2": "my_colors"}, "my_colors"),
                                           ({"livepick/order": "nonsense"}, "colors")])
 def test_default_order_and_remembered_choice(tmp_path, monkeypatch, stored, want):
     monkeypatch.setenv("SEALED_LAB_SETTINGS", str(tmp_path / "s.ini"))
@@ -129,8 +130,8 @@ def test_default_order_and_remembered_choice(tmp_path, monkeypatch, stored, want
     p = LivePickPanel(fake_api)
     assert p.sort_mode() == want
     assert p.sort_combo.findData("color_fit") == -1                    # "Color fit first" left the box in 1.0: a stored choice gets Score
-    p.sort_combo.setCurrentIndex(p.sort_combo.findData("value"))
+    p.sort_combo.setCurrentIndex(p.sort_combo.findData("winrate"))
     q = LivePickPanel(fake_api)
-    assert q.sort_mode() == "value"
+    assert q.sort_mode() == "winrate"
     p.deleteLater()
     q.deleteLater()

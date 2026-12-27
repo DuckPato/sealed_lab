@@ -56,22 +56,24 @@ MISSING_TOOLTIP = (
     "Cards the other drafters took from this pack since you last saw it (an 8-player pod: the pack you see at "
     "pick N came back from pick N\u22128). A hint of which colors the others are taking; not a pick recommendation."
 )
-ORDER_TIP = (
-    f"Score, then your colors (recommended): the default. Ranks by Score until your two colors are clear: from pick "
-    f"{live_pick.CLEAR_PICKS + 1} on, with at least {live_pick.CLEAR_CARDS} cards of each and no real third color. Then the cards that fit both "
-    "come first, by their win rate in decks of exactly those colors (few games: pulled toward the average). A line above the pack says so.\n"
-    f"Score only: adds up card value, average mana and curve help, color fit "
-    f"(after {live_pick.PENALTY_FULL_PICKS} picks an off-color card loses {live_pick.PENALTY_PP:g} points and a partly matching one "
-    f"{live_pick.PENALTY_PP / 2:g}, so a much better off-color card can still come first), and the nonbasic land adjustment.\n"
-    "When the first cards are too close to separate, the safest score comes first: the one with the highest low end of its range. So a "
-    "card with few games does not come first by luck.\n"
-    "Plain value: ignores your colors and mana/curve help, except for ties.\n"
-    "Win rate when drawn: 17Lands' win rate over all decks. It ignores your colors, and it is higher for cards that better players or "
-    "stronger decks play. Cards with few games are pulled toward the average. This order was not tested."
-)
 WINRATE_ORDER = "winrate"
-WINRATE_NOTE = ("Ordered by 17Lands win rate, without your colors.",
-                "This order was not tested. Better players and stronger decks raise a card's win rate too.")
+# The Order box: (stored word, name, what it does in a few words (shown beside the box), its tooltip, how it was tested (tooltip of the few words)).
+ORDERS = (
+    (live_pick.SORT_COLORS, "Recommended: score, then my colors", live_pick.COLORS_SHORT_NOTE,
+     "Use this one if you are not sure. It starts with the Score: how strong a card is and how much it usually helps mana and curve, minus a "
+     f"penalty for cards outside your colors. Once your two colors are clear (pick {live_pick.CLEAR_PICKS + 1} or later, at least "
+     f"{live_pick.CLEAR_CARDS} cards of each, no real third color), cards that fit them come first, by win rate in decks of those colors.",
+     live_pick.COLORS_DISCLAIMER),
+    (live_pick.SORT_MINE, "Best win rate in my colors", "Win rate when drawn, in decks of your best two colors so far.",
+     "How often decks of exactly your best two colors win when they draw the card. It starts as soon as your picks show two colors (until then: by "
+     "Score), so the order can jump when your colors change.",
+     "Tested only once your colors are clear, which is when the recommended order switches to it. Lands and cards that do not fit follow by Score. "
+     "Cards with few games are pulled toward the average."),
+    (WINRATE_ORDER, "Best win rate when drawn (all decks)", "Win rate when drawn, over all decks. Your colors do not count.",
+     "How often decks of any colors win when they draw the card: 17Lands' win rate. It ignores your colors, so a card you cannot play can come first.",
+     "This order was not tested. Better players and stronger decks raise a card's win rate too. Cards with few games are pulled toward the average."),
+)
+ORDER_TIP = "<br><br>".join(f"<b>{name}</b><br>{story}" for _word, name, _short, story, _tested in ORDERS)       # (rich text: Qt wraps it)
 ORDER_KEY = "livepick/order2"                # (up to 1.2.1 "livepick/order": a stored "color_penalty" was the default then, not a choice against this one)
 LOW_DATA = "\u26a0 Low data (< 2,000 card-games): its value is pulled toward average."
 CLOSE_CALL_CARD_NOTE = live_pick.CLOSE_CALL_CARD_NOTE
@@ -211,7 +213,7 @@ WATCH_KEY = "livepick/watch"          # the Draft Assistant's Watch Arena box (o
 class LivePickPanel(QWidget):
     """Reusable live draft pick helper widget (reads Arena Player.log or manual paste)."""
 
-    DISCLAIMER_TEXT = live_pick.UI_SHORT_NOTE
+    DISCLAIMER_TEXT = live_pick.COLORS_SHORT_NOTE
 
     errorOccurred = Signal(str, str)
     statusMessage = Signal(str)
@@ -349,7 +351,7 @@ class LivePickPanel(QWidget):
         else:
             fmt_box.setVisible(False)
 
-        # how the order is made, always in sight; the longer explanation behind the "?" beside it
+        # how the order is made, always in sight (its tooltip: how it was tested)
         note_box = QWidget()
         nbl = QHBoxLayout(note_box)
         nbl.setContentsMargins(0, 0, 0, 0)
@@ -359,9 +361,7 @@ class LivePickPanel(QWidget):
         self.disclaimer_detail = muted(QLabel(live_pick.DISCLAIMER))
         self.disclaimer_detail.setWordWrap(True)
         self.disclaimer_detail.setVisible(False)
-        self.disclaimer_help = help_button(live_pick.DISCLAIMER)
         nbl.addWidget(self.disclaimer_label)
-        nbl.addWidget(self.disclaimer_help)
         nbl.addWidget(self.disclaimer_detail)
 
         sort_box = QWidget()
@@ -370,17 +370,16 @@ class LivePickPanel(QWidget):
         rbl.setSpacing(4)
         rbl.addWidget(QLabel("Order:"))
         self.sort_combo = QComboBox()
-        self.sort_combo.addItem("Score, then your colors (recommended)", live_pick.SORT_COLORS)
-        self.sort_combo.addItem("Score only", live_pick.SORT_DEFAULT)
-        self.sort_combo.addItem("Plain value (color fit tiebreak)", "value")
-        self.sort_combo.addItem("Win rate when drawn", WINRATE_ORDER)
+        for word, name, _short, story, _tested in ORDERS:
+            self.sort_combo.addItem(name, word)
+            self.sort_combo.setItemData(self.sort_combo.count() - 1, f"<b>{name}</b><br>{story}", Qt.ItemDataRole.ToolTipRole)
         self.sort_combo.setToolTip(ORDER_TIP)
-        # Default "Score, then your colors" (docs/pair_score/RESULT_2.md; the score: docs/deck_help, docs/soft_color). The choice is remembered
-        # in ORDER_KEY. Of the older keys only "value" and the win-rate order were ever choices against the default, so any other stored
-        # word gets today's default (the "Color fit first" order left the box in 1.0).
+        # Default "Recommended" (docs/pair_score/RESULT_2.md; the score: docs/deck_help, docs/soft_color). The choice is remembered
+        # in ORDER_KEY. Of the older keys only the win-rate order counts as a choice; a stored order that left the box ("Color fit first" in
+        # 1.0, "Score only" and "Plain value" in 1.3) gets the default.
         st = new_settings()
         old = str(st.value("livepick/order", st.value("livepick/sort", "")))
-        i = self.sort_combo.findData(str(st.value(ORDER_KEY, old if old in ("value", WINRATE_ORDER) else live_pick.SORT_COLORS)))
+        i = self.sort_combo.findData(str(st.value(ORDER_KEY, old if old == WINRATE_ORDER else live_pick.SORT_COLORS)))
         self.sort_combo.setCurrentIndex(i if i >= 0 else self.sort_combo.findData(live_pick.SORT_COLORS))
         self.sort_combo.currentIndexChanged.connect(self._on_option_changed)
         self.sort_combo.currentIndexChanged.connect(lambda *_: self._show_order_note())
@@ -388,6 +387,8 @@ class LivePickPanel(QWidget):
         self.sort_combo.currentIndexChanged.connect(
             lambda *_: new_settings().setValue(ORDER_KEY, self.sort_mode()))
         rbl.addWidget(self.sort_combo)
+        self.order_help = help_button(ORDER_TIP)
+        rbl.addWidget(self.order_help)
         ctrl.addWidget(sort_box)
         ctrl.addWidget(note_box)
 
@@ -585,11 +586,10 @@ class LivePickPanel(QWidget):
         return super().eventFilter(obj, event)
 
     def _show_order_note(self) -> None:
-        head, detail = {WINRATE_ORDER: WINRATE_NOTE, live_pick.SORT_COLORS: (live_pick.COLORS_SHORT_NOTE, live_pick.COLORS_DISCLAIMER)}.get(
-            self.sort_mode(), (self.DISCLAIMER_TEXT, live_pick.DISCLAIMER))
+        head, detail = next((short, tested) for word, _name, short, _story, tested in ORDERS if word == self.sort_mode())
         self.disclaimer_label.setText(escape(head))
         self.disclaimer_detail.setText(detail)
-        self.disclaimer_help.setToolTip(detail)
+        self.disclaimer_label.setToolTip(f"<qt>{escape(detail)}</qt>")
 
     # ------------------------------------------------------------------ state helpers
     def draft_format(self) -> str:
@@ -636,7 +636,7 @@ class LivePickPanel(QWidget):
         return str(self.sort_combo.currentData() or live_pick.SORT_COLORS)
 
     def _by_pair_rate(self) -> bool:
-        """Is the pack shown ordered by win rate in your colors (the default order once they are clear)?"""
+        """Is the pack shown ordered by win rate in your colors (the recommended order once they are clear, or your own choice)?"""
         return (self.last_result or {}).get("sort") == live_pick.PAIR_RATE
 
     def _shows_score(self) -> bool:
@@ -1011,7 +1011,7 @@ class LivePickPanel(QWidget):
         pending = (
             bool(self.last_result.get("deck_help_pending"))
             and not bool(self.last_result.get("provisional"))
-            and self.sort_mode() in (live_pick.SORT_COLORS, live_pick.SORT_DEFAULT)
+            and self.sort_mode() in (live_pick.SORT_COLORS, live_pick.SORT_MINE)
             and bool(sc)
             and getattr(self.api, "ensure_deck_help", None) is not None
             and sc not in self._help_failed
