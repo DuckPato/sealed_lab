@@ -110,9 +110,9 @@ def needs_compute(set_code: str) -> bool:
 
 # ---------------------------------------------------------------- computation
 def _events(fmt: str) -> pl.Expr:
-    if config.is_draft_format(fmt):
-        return pl.col("event") == config.DRAFT_FORMAT_EVENT[fmt]
-    return pl.col("fmt") == fmt
+    from sealed_lab.ingest.corpus import format_rows
+
+    return format_rows(fmt)
 
 
 def _chunk(task: dict) -> tuple[str, str, list[tuple[float, float]]]:

@@ -44,7 +44,7 @@ import polars as pl
 
 from sealed_lab import config
 from sealed_lab.ingest import registry
-from sealed_lab.procguard import STALLED, PoolWatch, helper_env, watch_parent
+from sealed_lab.procguard import PoolWatch, Stalled, helper_env, watch_parent
 from sealed_lab.types import Cancelled, FileInfo
 
 log = logging.getLogger(__name__)
@@ -498,7 +498,7 @@ def ingest_replays(set_code: str, progress: Progress | None = None, cancel: thre
             while pending:
                 if watch.stalled():
                     watch.stop()
-                    raise RuntimeError(STALLED)
+                    raise Stalled()
                 if cancel is not None and cancel.is_set():
                     for p in pending:
                         p.cancel()

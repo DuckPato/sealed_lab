@@ -792,7 +792,7 @@ def _model_stamp(set_code: str) -> tuple[str, list[str]] | None:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         if not isinstance(meta, dict) or meta.get("provisional"):
             return None
-        formats = list(meta.get("formats") or [])
+        formats = _formats(meta.get("formats"))
         if not formats:
             return None
         built_at = str(meta.get("built_at") or "")
@@ -802,6 +802,11 @@ def _model_stamp(set_code: str) -> tuple[str, list[str]] | None:
         return f"{built_at}|{','.join(sorted(formats))}|{h.hexdigest()[:16]}", formats
     except (OSError, ValueError):
         return None
+
+
+def _formats(formats) -> list[str]:
+    """The formats Live pick can score with (not "bo1c": those events have no draft)."""
+    return [f for f in formats or [] if f != config.COMPETITIVE_FMT]
 
 
 def _corpus_stamp(set_code: str) -> str | None:
@@ -1005,13 +1010,13 @@ def ensure_deck_help(
         by_fmt = compute_formats(
             model,
             config.corpus_dir(sc),
-            model.formats,
+            _formats(model.formats),
             n_jobs=n_jobs,
             progress=progress,
             cancel=cancel,
             cache_dir=config.cache_dir(sc),
         )
-        df = _to_dataframe(by_fmt, model.formats)
+        df = _to_dataframe(by_fmt, _formats(model.formats))
         _write_cache(Path(write_dir), df, model_stamp, cs)
         return df
 
@@ -1031,13 +1036,13 @@ def ensure_deck_help(
             by_fmt = compute_formats(
                 model,
                 config.corpus_dir(sc),
-                model.formats,
+                _formats(model.formats),
                 n_jobs=n_jobs,
                 progress=progress,
                 cancel=cancel,
                 cache_dir=config.cache_dir(sc),
             )
-            df = _to_dataframe(by_fmt, model.formats)
+            df = _to_dataframe(by_fmt, _formats(model.formats))
             _write_cache(config.model_dir(sc), df, model_stamp, cs)
             key = (tuple(_constants_stamp()), model_stamp, cs)
             with _LOCK:

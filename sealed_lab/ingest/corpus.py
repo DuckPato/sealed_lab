@@ -26,7 +26,7 @@ from sealed_lab.config import ensure_set_dirs
 from sealed_lab.ingest import cards as cards_mod
 from sealed_lab.ingest import game_data, held, registry, scryfall
 from sealed_lab.ingest.detect import detect_file
-from sealed_lab.procguard import STALLED, PoolWatch, helper_env
+from sealed_lab.procguard import PoolWatch, Stalled, helper_env
 from sealed_lab.types import Cancelled, FileInfo
 
 log = logging.getLogger(__name__)
@@ -97,7 +97,7 @@ def run_ingest_tasks(tasks: list[dict], n_jobs: int, progress: Callable[[float, 
         while pending:
             if watch.stalled():
                 watch.stop()
-                raise RuntimeError(STALLED)
+                raise Stalled()
             if cancel is not None and cancel.is_set():
                 cancel_ev.set()
                 for f in pending:
@@ -561,6 +561,16 @@ def load_corpus(set_code: str, extra_events: bool = False) -> dict[str, pl.LazyF
     if not extra_events and has_extra_events(set_code, out["games"]):
         out = model_view(out)
     return out
+
+
+def format_rows(fmt: str) -> pl.Expr:
+    """The rows of the stored `games` / `builds` tables (columns fmt, event) that a MODEL format is about: the Sealed queues by `fmt`, the draft
+    target formats ("dbo1" / "dbo3") by their event, "bo1c" the best-of-one competitive events among the extra rows."""
+    if config.is_draft_format(fmt):
+        return (pl.col("fmt") == "draft") & (pl.col("event") == config.DRAFT_FORMAT_EVENT[fmt])
+    if fmt == config.COMPETITIVE_FMT:
+        return (pl.col("fmt") == EXTRA_SEALED_FMT) & pl.col("event").is_in(list(config.COMPETITIVE_BO1_EVENTS))
+    return pl.col("fmt") == fmt
 
 
 def has_extra_events(set_code: str, games: pl.LazyFrame | None = None) -> bool:

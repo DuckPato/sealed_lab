@@ -148,6 +148,11 @@ def test_shared_choice_corner_bar_no_duplicates_and_1280x720_fit(make_win):
         QApplication.processEvents()
         assert bar.tabRect(bar.count() - 1).right() <= bar.width(), f"tab overflow in {theme}"
         findings = clipcheck.audit(win)
+        t0 = time.monotonic()
+        while findings and time.monotonic() - t0 < 3:                   # (the report may still be loading: the layout has 3 s to settle)
+            QApplication.processEvents()
+            time.sleep(0.02)
+            findings = clipcheck.audit(win)
         assert findings == [], clipcheck.format_findings(findings)
 
 
@@ -338,7 +343,9 @@ def test_150_percent_scale_has_no_clipping_and_all_tabs_fit(tmp_path):
             "        win.tabs.setCurrentWidget(tab)",
             "        for _ in range(10): app.processEvents(); time.sleep(0.01)",
             "        assert bar.tabRect(bar.count() - 1).right() <= bar.width(), f'tab overflow {theme} {tab}'",
-            "        fs = clipcheck.audit(win)",
+            "        fs, t1 = clipcheck.audit(win), time.monotonic()",
+            "        while fs and time.monotonic() - t1 < 3:   # (a page that has just loaded is laid out one pass later; a finding that stays is real)",
+            "            app.processEvents(); time.sleep(0.01); fs = clipcheck.audit(win)",
             "        assert not fs, f'{theme} {type(tab).__name__}: ' + clipcheck.format_findings(fs)",
             "win.close()",
             "print('OK_150')",

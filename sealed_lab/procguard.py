@@ -18,6 +18,15 @@ from contextlib import contextmanager
 
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "POLARS_MAX_THREADS", "NUMEXPR_NUM_THREADS")
 STALLED = "The helper processes stopped responding (the computer may be out of memory). Close other programs and try again."
+
+
+class Stalled(RuntimeError):
+    """The helper processes stopped (`STALLED`): the computer's state, not the data, is the reason."""
+
+    def __init__(self, msg: str = STALLED):
+        super().__init__(msg)
+
+
 _ENV_LOCK = threading.Lock()
 _ENV: dict = {"depth": 0, "saved": {}}
 

@@ -41,7 +41,7 @@ from .workers import TaskController, fetch_card_info
 
 MAX_FAMILIES = 5       # most deck families shown (sealed_lab.deck.families.MAX_FAMILIES)
 FORMATS = ("bo1", "bo3")                       # the Sealed formats (the Report tab and the cross-set view only ever have these)
-BUILDER_FORMATS = ("bo1", "bo3", "dbo1", "dbo3")      # what the Deck Builder can offer (the draft ones only when the set's model has them)
+BUILDER_FORMATS = ("bo1", "bo3", "dbo1", "dbo3", H.COMPETITIVE)      # what the Deck Builder can offer (the last three only when the set's model has them)
 
 
 def fetch_card_values(api: Any, set_code: str, fmt: str) -> dict[int, dict] | None:
@@ -269,6 +269,25 @@ class PoolTab(QWidget):
         self.pool_set_diff_note.setWordWrap(True)
         self.pool_set_diff_note.setVisible(False)
         ll.addWidget(self.pool_set_diff_note)
+
+        # Best of 1 Sealed in a set whose model has the competitive events too: which of the two this pool is for
+        self.event_row = QWidget()
+        er = QHBoxLayout(self.event_row)
+        er.setContentsMargins(0, 0, 0, 0)
+        self.event_label = QLabel(H.EVENT_LABEL)
+        er.addWidget(self.event_label)
+        self.event_choice = QComboBox()
+        self.event_choice.setObjectName("eventChoice")
+        self.event_choice.addItem(H.EVENT_QUEUE_LABEL, "bo1")
+        self.event_choice.addItem(H.EVENT_NAME, H.COMPETITIVE)
+        self.event_choice.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        for w in (self.event_label, self.event_choice):
+            w.setToolTip(H.EVENT_TIP)
+        self.event_choice.activated.connect(lambda _i: self._on_format_clicked(str(self.event_choice.currentData())))
+        er.addWidget(self.event_choice)
+        er.addStretch(1)
+        self.event_row.setVisible(False)
+        ll.addWidget(self.event_row)
 
         # Format follows the shared Sealed | Draft and Bo1 | Bo3 switches; per-tab notes stay here when a set lacks a format
         self.fmt_note = muted(QLabel(""))
@@ -726,7 +745,7 @@ class PoolTab(QWidget):
         """Same path as My Events' "Open in Deck Builder" (MainWindow.open_event_in_builder)."""
         text = ev.get("builder_text") or ev.get("pool_text") or ""
         if text and ev.get("set"):
-            self.openEventRequested.emit(str(ev["set"]).upper(), str(ev.get("fmt") or "bo1"), str(text))
+            self.openEventRequested.emit(str(ev["set"]).upper(), H.event_builder_fmt(ev), str(text))
 
     # ------------------------------------------------------------------ small helpers
     def _style_boxes(self) -> None:
@@ -807,7 +826,7 @@ class PoolTab(QWidget):
             return
         pool = getattr(res, "pool", None)
         n = sum(pool.values()) if pool else 0
-        bits = [self._set_store.label(str(res.set_code)), {"dbo1": "Draft Bo1", "dbo3": "Draft Bo3"}.get(str(res.fmt)) or str(res.fmt).capitalize()]
+        bits = [self._set_store.label(str(res.set_code)), {"dbo1": "Draft Bo1", "dbo3": "Draft Bo3", H.COMPETITIVE: H.EVENT_NAME}.get(str(res.fmt)) or str(res.fmt).capitalize()]
         if n:
             bits.append(f"{n} cards")
         self.pool_strip_label.setText("  ·  ".join(bits))
@@ -1118,7 +1137,8 @@ class PoolTab(QWidget):
         colors = "".join(c for c in "WUBRG" if c in (getattr(best, "colors", "") or "")) if best is not None else ""
         if H.is_draft(str(getattr(res, "fmt", ""))):
             colors = ""                                      # (the Report tab is Sealed-only: it has nothing to show for a draft deck)
-        self._emit_best(res.set_code if colors else "", res.fmt if colors else "", colors)
+        fmt = "bo1" if res.fmt == H.COMPETITIVE else res.fmt         # (and it is about the Sealed queues)
+        self._emit_best(res.set_code if colors else "", fmt if colors else "", colors)
 
     # ------------------------------------------------------------------ format
     def mode(self) -> str:
@@ -1162,7 +1182,10 @@ class PoolTab(QWidget):
         """`f` mapped into the current mode: Sealed mode shows the Sealed formats; Draft mode the draft ones (the Sealed model of the same
         queue when the set has no draft models)."""
         base = f[1:] if f in H.DRAFT_FORMATS else f
-        return "d" + base if self._mode == "draft" and has_draft else base
+        if self._mode != "draft":
+            return base
+        base = "bo1" if base == H.COMPETITIVE else base          # (Arena Direct / Qualifier are Sealed events)
+        return "d" + base if has_draft else base
 
     def _update_formats(self) -> None:
         st = self.statuses.get(self.set_code or "")
@@ -1174,6 +1197,7 @@ class PoolTab(QWidget):
         if st is None:
             self._effective_fmt = self._shared_bo
             self.fmt_note.setVisible(False)
+            self.event_row.setVisible(False)
             return
         if self._fmt_user and self._fmt_user[0] == self.set_code and self._fmt_available(self._mode_fmt(self._fmt_user[1], has_draft)):
             want = self._mode_fmt(self._fmt_user[1], has_draft)
@@ -1186,6 +1210,8 @@ class PoolTab(QWidget):
                 else:
                     want = default_format(st) or (self._shared_bo if self._fmt_available(self._shared_bo) else "bo3")
         self._effective_fmt = want
+        self.event_row.setVisible(self._mode != "draft" and want in ("bo1", H.COMPETITIVE) and {"bo1", H.COMPETITIVE} <= set(st.formats))
+        self.event_choice.setCurrentIndex(self.event_choice.findData(H.COMPETITIVE if want == H.COMPETITIVE else "bo1"))
         gone = dict(getattr(st, "no_sealed", None) or {})            # a Sealed format whose games were all themed events left out: say why
         if gone and not show_draft:
             self.fmt_note.setText("\n".join(gone.values()))
@@ -1446,6 +1472,13 @@ class PoolTab(QWidget):
         self._shared_bo = ev_bo
         self.set_mode(ev_mode)
         self.arenaEventLoaded.emit(ev_sc, ev_mode, ev_bo)
+        if not is_draft and ev_sc in self.statuses:          # the pool's own event: the everyday queue, or Arena Direct / Qualifier
+            f = H.event_builder_fmt(dict(event=res.event, fmt=ev_bo))
+            if f == H.COMPETITIVE and f in self.statuses[ev_sc].formats:
+                self._fmt_user = (ev_sc, f)
+                msg += f" Event {H.EVENT_NAME} selected."
+            elif self._fmt_user and self._fmt_user[1] == H.COMPETITIVE:
+                self._fmt_user = None
         self._update_formats()
         self.import_msg.setText(msg + ("  " + " ".join(res.warnings) if res.warnings else ""))
         self.logMessage.emit(msg)
@@ -1537,7 +1570,9 @@ class PoolTab(QWidget):
         if sc in self.statuses:
             self.set_combo.setVisible(False)
             self._set_current(sc, "chosen", source)
-            want = fmt if fmt in ("bo1", "bo3") and self._fmt_available(fmt) else None
+            if fmt == H.COMPETITIVE and not self._fmt_available(fmt):
+                fmt = "bo1"                                  # (this set's model does not have the competitive events)
+            want = fmt if fmt in ("bo1", "bo3", H.COMPETITIVE) and self._fmt_available(fmt) else None
             if want:
                 self._fmt_user = (sc, want)
                 self._update_formats()                       # (in Draft mode this maps to the draft format of the same queue, when there is one)

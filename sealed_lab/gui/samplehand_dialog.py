@@ -62,9 +62,10 @@ class SampleHandDialog(QDialog):
         self.setWindowTitle("Sample hand" + (" (Draft)" if getattr(builder, "fmt", "") in ("dbo1", "dbo3") else ""))
         self.setModal(False)
         self.rng = rng or random.Random()
-        fmt = {"dbo1": "bo1", "dbo3": "bo3"}.get(builder.fmt, builder.fmt)          # (a draft deck deals as the same queue type)
+        self._bo1 = "bo1c" if builder.fmt == "bo1c" else "bo1"             # (Arena Direct / Qualifier deal their Bo1 hands without the Sealed queue's balanced draws)
+        fmt = {"dbo1": "bo1", "dbo3": "bo3", "bo1c": "bo1"}.get(builder.fmt, builder.fmt)          # (a draft deck deals as the same queue type)
         fmt = fmt if fmt in ("bo1", "bo3") else "bo3"
-        self.deal = S.Deal(self._cards(), self.rng, fmt, True)
+        self.deal = S.Deal(self._cards(), self.rng, self._bo1 if fmt == "bo1" else fmt, True)
         self.widgets: list[_HandCard] = []
         self._build_ui(fmt)
         builder.store.ready.connect(self._images_ready)
@@ -147,7 +148,7 @@ class SampleHandDialog(QDialog):
             self.new_hand()
 
     def new_hand(self) -> None:
-        self.deal.fmt = "bo1" if self.rb_bo1.isChecked() else "bo3"
+        self.deal.fmt = self._bo1 if self.rb_bo1.isChecked() else "bo3"
         self.deal.on_play = self.rb_play.isChecked()
         self.deal.new_hand(self._cards())
         self._show()

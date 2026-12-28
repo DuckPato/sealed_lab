@@ -15,6 +15,7 @@ from sealed_lab import api
 from sealed_lab.ingest import game_data, held, registry
 from sealed_lab.ingest.corpus import build_corpus
 from sealed_lab.ingest.detect import detect_file, open_binary, read_csv_block
+from sealed_lab.procguard import Stalled
 
 
 def test_read_csv_block_keeps_names_with_quotes_commas_and_accents():
@@ -104,6 +105,22 @@ def test_calculation_is_retried_without_the_new_files(home, monkeypatch):
     monkeypatch.setattr(api, "_new_input_files", lambda sc: [f for f in new if f.fingerprint not in held.held(sc)])
     assert api.calculate_set("TST") == "ok"
     assert calls == [set(), {"f1"}] and "KeyError" in held.held("TST")["f1"]["reason"]
+
+
+@pytest.mark.parametrize("error", [Stalled(), MemoryError("no memory")])
+def test_out_of_memory_does_not_set_the_new_files_aside(home, monkeypatch, error):
+    new = [SimpleNamespace(path="d/replay_data_public.TST.Sealed.csv.gz", kind="replay", fingerprint="f1")]
+    n = []
+
+    def calc(sc, progress, cancel, **kw):
+        n.append(1)
+        raise error
+
+    monkeypatch.setattr(api, "_calculate_set", calc)
+    monkeypatch.setattr(api, "_new_input_files", lambda sc: list(new))
+    with pytest.raises(type(error)):
+        api.calculate_set("TST")
+    assert n == [1] and held.held("TST") == {}
 
 
 def test_when_it_fails_without_the_new_files_too_the_hold_is_lifted(home, monkeypatch):

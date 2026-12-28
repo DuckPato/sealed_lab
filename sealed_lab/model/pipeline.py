@@ -839,6 +839,9 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
     archetype columns, matchups, play/draw, opponent flags) are off; they share the deployed mana simulator / castability features of the
     Sealed model.  The Sealed chain does not change with the switch.  `meta["formats"]` then lists the draft formats that have data.
 
+    A set with enough Arena Direct / Qualifier games also gets the format `bo1c`, a model of those games alone (model/competitive.py); the
+    other formats are the same with or without it.
+
     `oppflags` (default "off", docs/opp_flags/RESULT.md): 17lands' opp_colors are the colors the opponent SHOWED in the game (they
     differ between games of the same bo3 match in 44% of matches; 0-1 colors shown = short games we mostly win), so the flags carry
     the game's outcome and their large hold-out gain is not evidence about the opponent's deck; do not switch on without a pre-game
@@ -1727,6 +1730,22 @@ def calculate(set_code: str, progress: Progress | None = None, cancel: threading
             prior_stage=(draftfmt.stage_summary_named(validate.stage_summary(dres["fits"]["draft"], dres["stages"]["draft"]))
                          if "draft" in dres["stages"] else None),
             deployed_components=comps_d + (["themes"] if thm["applied"] else []), deployed=dep_d)
+    # ---- Arena Direct / Qualifier games: a format of their own, added to the finished model (it changes nothing above)
+    from sealed_lab.model import competitive
+
+    try:
+        got = competitive.extend(set_code, meta, cards_art, draws, reference_q, n_jobs=n_jobs, n_boot=n_boot, seed=seed, n_rep=n_rep, opts=opts, cancel=cancel,
+                                 progress=lambda f, m: prog(0.94 + 0.055 * f, m))
+        if got is not None:
+            meta, cards_art, draws, reference_q = got
+            meta["seconds"] = round(time.time() - t_start, 1)
+    except Cancelled:
+        raise
+    except Exception:  # noqa: BLE001 - never lose the model over the additional format
+        log.exception("the Arena Direct / Qualifier model could not be fitted")
+        msg = "the Arena Direct / Qualifier model could not be calculated; the other formats are complete"
+        meta["warnings"] = [*meta["warnings"], msg]
+        meta["degraded"] = [*meta["degraded"], msg]
     pairs_art = archcols_art = None
     if n_pair_f:
         ca_, cb_ = space.col_of_card[pair_ab[:, 0]], space.col_of_card[pair_ab[:, 1]]

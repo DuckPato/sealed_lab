@@ -35,13 +35,15 @@ The five newest sets come ready-made, for Sealed and Draft, and show **Ready** r
 
 ## Step 2: Build and edit a deck in Deck Builder
 
-Click **Open my latest pool from Arena**, or export your pool from MTG Arena and paste it into the box. Limited Lab detects the set automatically. Choose **Bo1** or **Bo3** at the top right and click **Build best decks**.
+Click **Open my latest pool from Arena**, or export your pool from MTG Arena and paste it into the box. Limited Lab detects the set automatically. Choose **Bo1** or **Bo3** at the top right and click **Build best decks**. Playing Arena Direct or a Qualifier Play-In? In sets with enough of those games, **Event** under the set name builds for them.
 
 You get one tab for each top deck family the data cannot clearly separate. Drag or double-click any card to move it between your deck and sideboard, and watch the win-rate estimate, curve, and mana warnings update right away. Each pile has its own **Sort** button. Use **−** and **+** beside **Basics** to adjust lands, **Sample hand…** (`Ctrl+H`) to deal practice opening hands, and **Copy Arena export** when you are ready to play. **Why this deck**, in the panel on the right, shows step by step what makes the deck better or worse than the average one, and one line tells you whether it is a fast or a slow deck.
 
 **Reading the score:** 0 to 100, compared with players' decks *and* with the best decks of other pools of the set. About 25 is a typical player's deck, about 70 the best deck of an ordinary pool, and over 90 the best deck of a very strong one. So 60 is a good deck, not a bad mark.
 
 ![Deck Builder showing a built Star Trek (TRK) Black-Green Sealed deck, sideboard, basic lands, and live win-rate estimate](showcase/sealed_builder.png)
+
+![Deck Builder with a Reality Fracture (FRA) Arena Direct pool: Event is set to Arena Direct / Qualifier, and the run ends at 7 wins or 2 losses](showcase/event_choice.png)
 
 *Tip: pick **Draft** in the Deck Builder's **Sealed / Draft** dropdown to build from a drafted pool (the button then reads **Open my latest draft from Arena**), use **More > Import MTGO deck…** for a Magic Online deck, or open **More > Pool trainer** to practice building blind on real 17Lands Sealed pools.*
 

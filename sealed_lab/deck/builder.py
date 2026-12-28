@@ -760,14 +760,12 @@ def nl_of(ctx: Ctx, deck: dict[int, int]) -> int:
 
 
 def _corpus_format_games(cd, fmt: str):
-    """(deck_key) of the corpus games of a model format: the Sealed formats by `fmt`, the draft target formats ("dbo1" / "dbo3") by
-    their event type (PremierDraft / TradDraft)."""
+    """(deck_key) of the corpus games of a model format (`corpus.format_rows`)."""
     import polars as pl
 
-    if config.is_draft_format(fmt):
-        return (pl.read_parquet(cd / "games.parquet", columns=["fmt", "event", "deck_key"])
-                .filter((pl.col("fmt") == "draft") & (pl.col("event") == config.DRAFT_FORMAT_EVENT[fmt])).select("deck_key"))
-    return pl.read_parquet(cd / "games.parquet", columns=["fmt", "deck_key"]).filter(pl.col("fmt") == fmt).select("deck_key")
+    from sealed_lab.ingest.corpus import format_rows
+
+    return pl.scan_parquet(cd / "games.parquet").filter(format_rows(fmt)).select("deck_key").collect()
 
 
 def land_share(model: SetModel, fmt: str) -> dict[int, float]:

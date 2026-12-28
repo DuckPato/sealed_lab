@@ -409,6 +409,7 @@ def test_combine_transfers_means_by_name():
     assert np.isclose(f["ref"], (ref_a + ref_b) / 2) and np.isclose(f["mull1"], -0.5)
 
 
+@pytest.mark.skipif(not (ROOT / "tools" / "make_provisional_transfer.py").is_file(), reason="the public copy does not carry this tool")
 def test_transfer_tool_on_a_tiny_synthetic_home_is_read_only(calc, tmp_path):
     """Run the tool on the synthetic set's home (one set): it writes only its output file, and the home is byte-for-byte unchanged."""
     tool = _tool()

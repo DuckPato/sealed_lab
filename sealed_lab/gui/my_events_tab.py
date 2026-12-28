@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from sealed_lab import deck_help
 from sealed_lab.types import SetBusy
 
+from . import helptext as H
 from .deckbuilder import ImageStore, ReadOnlyPile, unknown_info
 from .pick_review_table import PICK_COLUMNS, fill_pick_table, make_pick_table, recolor_pick_table
 from .widgets import (
@@ -1335,7 +1336,7 @@ class MyEventsTab(QWidget):
             return
         # the event's own format ("bo1" / "bo3" / "dbo1" / "dbo3"): the window switches to Sealed or Draft mode and the Deck Builder maps
         # it to the formats the set has (MainWindow.open_event_in_builder)
-        fmt = str(ev.get("fmt") or "bo1")
+        fmt = H.event_builder_fmt(ev)
         self.openInBuilderRequested.emit(str(ev["set"]), fmt, str(text))
         self.statusMessage.emit(f"Opened {ev['set']} pool in Deck Builder")
 

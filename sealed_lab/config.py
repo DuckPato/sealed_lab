@@ -61,13 +61,17 @@ COMPETITIVE_SEALED_EVENTS: tuple[str, ...] = ("ArenaDirect_Sealed", "QualifierPl
 COMPETITIVE_DRAFT_EVENTS: tuple[str, ...] = ("ContenderDraft", "LimitedChampionshipQualifier_Draft1", "LimitedChampionshipQualifier_Draft2")
 # Best-of-three events whose name does not say "Trad": the Qualifier Weekend days play Bo3 matches.
 BO3_EVENT_NAMES: frozenset[str] = frozenset({"Qualifier_D1_Sealed", "Qualifier_D2_Sealed"})
+# The model format of the best-of-one ones (docs/competitive_sealed/RESULT_2.md, model/competitive.py): a model of their own for the Deck
+# Builder, in sets with enough of these games.  They still enter no other model.
+COMPETITIVE_FMT = "bo1c"
+COMPETITIVE_BO1_EVENTS: tuple[str, ...] = tuple(e for e in COMPETITIVE_SEALED_EVENTS if "trad" not in e.lower() and e not in BO3_EVENT_NAMES)
 
 
 def is_bo3_event(event: str | None) -> bool:
     """Bo3 events count matches: 17Lands' Traditional events and the Qualifier Weekend days."""
     return bool(event) and (event in BO3_EVENT_NAMES or "trad" in event.lower())
 
-RUN_RULES: dict[str, tuple[int, int]] = {"bo1": (7, 3), "bo3": (4, 2), "dbo1": (7, 3), "dbo3": (4, 2)}
+RUN_RULES: dict[str, tuple[int, int]] = {"bo1": (7, 3), "bo3": (4, 2), "dbo1": (7, 3), "dbo3": (4, 2), "bo1c": (7, 2)}      # ("bo1c": Arena Direct's; a Qualifier Play-In ends at 6 wins)
 
 # Draft TARGET formats of the model (docs/draft_mode/RULE.md; behind `pipeline.calculate(draft_formats=True)`): `dbo1` = the games of
 # event type PremierDraft (Bo1, Arena's hand smoother), `dbo3` = TradDraft (Bo3, plain shuffle).  Other draft events are no target.
@@ -78,6 +82,18 @@ DRAFT_FORMATS: tuple[str, ...] = ("dbo3", "dbo1")          # model order, as FMT
 def is_draft_format(fmt: str) -> bool:
     """True for a draft TARGET format of the model ("dbo1" / "dbo3"), False for the Sealed formats (and the draft prior stage)."""
     return fmt in DRAFT_FORMAT_EVENT
+
+
+def is_competitive_bo1(event: str | None) -> bool:
+    """A best-of-one competitive Sealed event, by its 17Lands name ("ArenaDirect_Sealed") or Arena's own ("ArenaDirect_TRK_Play_Sealed_...")."""
+    low = (event or "").lower()
+    return low.startswith(("arenadirect", "qualifierplayin")) and "sealed" in low and "trad" not in low and "bo3" not in low
+
+
+def is_sealed_queue(fmt: str) -> bool:
+    """The two regular Sealed queues ("bo1" / "bo3"): what the reports, rates and cross-set statistics are about.  False for the draft
+    formats and for the competitive events ("bo1c"), which only have a model for the Deck Builder."""
+    return fmt in ("bo1", "bo3")
 
 
 def is_bo3_format(fmt: str) -> bool:
@@ -242,6 +258,9 @@ def is_extra_draft_event(event: str | None) -> bool:
 # Hand/draw regimes of the mana simulator (see model/manasim.py): how Arena shuffles in each queue.
 #   random : best-of-three ("Trad") queues - a plain random shuffle, the real keep rule only
 #   hand   : best-of-one draft queues (Premier / Quick / Pick-Two) - the Arena hand smoother
+#            and the best-of-one competitive Sealed events: their kept hands and later draws match Premier Draft's, not the Sealed queue's
+#            (17Lands' FRA and TRK files, 17-land decks: 21.7% / 57.7% / 20.2% of kept sevens have 2 / 3 / 4 lands; Premier 21.6 / 57.8 / 20.2,
+#            Sealed 17.6 / 66.1 / 16.3)
 #   sealed : the best-of-one Sealed queue - hand smoother plus land-balanced draws
 REGIMES = ("random", "hand", "sealed")
 
@@ -251,15 +270,18 @@ def event_regime(event: str | None) -> str:
     if not event:
         return "random"
     low = event.lower()
-    if "trad" in low:
+    if "trad" in low or event in BO3_EVENT_NAMES:
         return "random"
+    if event in COMPETITIVE_BO1_EVENTS:
+        return "hand"
     if "sealed" in low:
         return "sealed"
     return "hand"
 
 
 def format_regime(fmt: str) -> str:
-    """Regime of the model format: bo3 -> random, bo1 -> sealed, draft (dbo1: Premier) -> hand, dbo3 (Traditional draft) -> random."""
+    """Regime of the model format: bo3 -> random, bo1 -> sealed, draft (dbo1: Premier) -> hand, dbo3 (Traditional draft) -> random,
+    bo1c (Arena Direct / Qualifier) -> hand."""
     return {"bo3": "random", "dbo3": "random", "bo1": "sealed"}.get(fmt, "hand")
 
 

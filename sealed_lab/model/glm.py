@@ -27,7 +27,7 @@ import scipy.sparse as sp
 from scipy.optimize import minimize
 from scipy.special import expit
 
-from sealed_lab.procguard import STALLED, THREAD_VARS, PoolWatch, watch_parent
+from sealed_lab.procguard import THREAD_VARS, PoolWatch, Stalled, watch_parent
 from sealed_lab.types import Cancelled
 
 log = logging.getLogger(__name__)
@@ -618,7 +618,7 @@ def _run_on_shared(pool: SharedPool, fn: Callable, tasks: list, cancel: threadin
                 if out is not None:
                     yield out[0]
             if pending and watch.stalled():
-                raise RuntimeError(STALLED)
+                raise Stalled()
         if retry:                                        # the memory-failed tasks, one at a time, with the pool to themselves
             ctx = gate.exclusive(cancel) if gate is not None else contextlib.nullcontext()
             with ctx:
@@ -685,7 +685,7 @@ def run_parallel(fn: Callable, tasks: Iterable, n_jobs: int | None, cancel: thre
                     progress(done / n, f"{label} {done}/{n}".strip())
                 yield res
             if pending and watch.stalled():
-                raise RuntimeError(STALLED)
+                raise Stalled()
     except BaseException:
         for p in list(getattr(ex, "_processes", {}).values()):
             try:

@@ -47,7 +47,7 @@ from .widgets import (
 DATA_INTRO = ("Real games from MTG Arena that players shared with 17Lands. The more games, the more reliable every number in the app; "
               "card values and findings are on the Report tab.")
 FORMAT_NAMES = {"draft": "Draft (Premier / Trad)", "bo1": "Bo1 Sealed", "bo3": "Bo3 Traditional Sealed",
-                "dbo1": "Draft Bo1 (Premier Draft)", "dbo3": "Draft Bo3 (Traditional Draft)"}
+                "dbo1": "Draft Bo1 (Premier Draft)", "dbo3": "Draft Bo3 (Traditional Draft)", "bo1c": "Arena Direct / Qualifier"}
 FILE_COLS = ["File", "Kind", "Event", "Size", "Date", "State"]
 
 
@@ -527,7 +527,7 @@ class SetPanel(QScrollArea):
         mcol = _muted_hex()
         games, events, rng = ov.get("games") or {}, ov.get("events") or {}, ov.get("date_range") or {}
         rows = []
-        for f in ("draft", "bo1", "bo3"):
+        for f in ("draft", "bo1", "bo3", "bo1c"):
             if f in games or f in events:
                 r = rng.get(f)
                 ev = f"{int(events[f]):,}" if f in events else "—"
@@ -624,8 +624,8 @@ class SetPanel(QScrollArea):
             else:
                 lines.append("<b>Deployed combination:</b> none of the optional components was applied: the plain chain is deployed.")
         lam = []
-        names = {"bo1": "Bo1", "bo3": "Bo3", "draft": "Draft"}
-        for stage in ("bo1", "bo3"):
+        names = {"bo1": "Bo1", "bo3": "Bo3", "draft": "Draft", "bo1c": "Arena Direct / Qualifier"}
+        for stage in ("bo1", "bo3", "bo1c"):
             info = (m.get("lam") or {}).get(stage)
             if info and info.get("source"):
                 if info.get("lam") is not None:

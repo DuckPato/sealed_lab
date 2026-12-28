@@ -687,7 +687,7 @@ class MainWindow(QMainWindow):
         if bo not in BOS:
             bo = "bo1"
         self._on_arena_event(code, "draft" if draft else "sealed", bo)
-        self.show_in_builder(code, bo, text)
+        self.show_in_builder(code, fmt if fmt == "bo1c" else bo, text)       # ("bo1c": Arena Direct / Qualifier)
 
     def open_draft_in_builder(self, code: str, fmt: str, text: str, build: bool) -> None:
         """The Draft Assistant's "Open in Deck Builder": sets shared choice from the draft event and loads picks."""

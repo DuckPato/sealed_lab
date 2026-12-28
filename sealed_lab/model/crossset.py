@@ -40,7 +40,7 @@ def other_set_effects(set_code: str, feature_names: list[str], home: Path | None
             names = list(meta["feature_names"])
             sd = np.asarray(meta["phi_sd"], dtype=float)
             per_fmt = []
-            sealed = [f for f in meta["formats"] if not config.is_draft_format(f)]       # (draft target formats are no Sealed evidence)
+            sealed = [f for f in meta["formats"] if config.is_sealed_queue(f)]       # (the draft formats and "bo1c" are no evidence for them)
             for f in sealed:
                 th = np.asarray(z[f"{f}__theta"][0], dtype=float)
                 if th.shape[0] == len(names) == len(sd):

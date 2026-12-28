@@ -285,3 +285,15 @@ def test_api_ask_reads_the_sets_files_and_gives_a_reason_without_them(tmp_path, 
     assert not n["ok"] and n["message"] == "NIL has no 17Lands game data on this computer: questions need the games."
     assert api.ask_examples("NIL") == []
     api._ASK_CACHE.clear()
+
+
+# --------------------------------------------------------------------------- the event groups follow 17Lands' event names
+def test_event_groups_use_the_names_17lands_uses(v):
+    from sealed_lab import config
+
+    names = {"Sealed", "TradSealed", *config.CORE_DRAFT_EVENTS, *config.EXTRA_DRAFT_EVENTS, *config.COMPETITIVE_SEALED_EVENTS, *config.COMPETITIVE_DRAFT_EVENTS}
+    assert {e for _, evs in ask.FORMATS.values() for e in evs} == names            # no unknown name, and none left out
+    assert {"QualifierPlayInSealed", "Qualifier_D1_Sealed", "Qualifier_D2_Sealed"} <= set(ask.FORMATS["qualifier"][1])
+    for words in ("qualifier weekend", "qualifier play in", "arena championship qualifier", "qualifier sealed"):
+        q = ask.parse(f"win rate by number of lands in {words}", v).query
+        assert q is not None and q.fmt == "qualifier", words

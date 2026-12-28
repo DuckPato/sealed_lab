@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
-from ..config import EXTRA_SEALED_FMT
+from ..config import COMPETITIVE_BO1_EVENTS, COMPETITIVE_FMT, EXTRA_SEALED_FMT
 from .deckbuilder import ImageStore, PileView, ReadOnlyPile
 from .widgets import resizable_columns
 from .widgets import (
@@ -2453,6 +2453,11 @@ class DeckSearchTab(QWidget):
         return self.results[i] if isinstance(i, int) and 0 <= i < len(self.results) else None
 
     # ------------------------------------------------------------------ model values overlay
+    @staticmethod
+    def _extra_fmt(r: dict, fmts: list) -> str:
+        """The model format of a deck from an extra Sealed event (fmt "bo1x")."""
+        return COMPETITIVE_FMT if COMPETITIVE_FMT in fmts and r.get("event") in COMPETITIVE_BO1_EVENTS else "bo1"
+
     def _values_fmt_for(self, sc: str, r: dict) -> str | None:
         st = self.statuses.get(sc)
         if st is None or not getattr(st, "has_model", False):
@@ -2461,8 +2466,8 @@ class DeckSearchTab(QWidget):
         if not fmts:
             return None
         rf = str(r.get("fmt") or "")
-        if rf == EXTRA_SEALED_FMT:                           # Arena Direct / Qualifier Sealed plays Bo1: the card values shown are the Bo1 ones
-            rf = "bo1"
+        if rf == EXTRA_SEALED_FMT:                           # Arena Direct / Qualifier Sealed: their own model's values, else the Bo1 ones
+            rf = self._extra_fmt(r, fmts)
         if r.get("drafted_pool") and "bo1" in fmts:          # a draft run of a pick-file set: Premier Draft plays Bo1
             return "bo1"
         if rf in fmts:
@@ -2739,8 +2744,8 @@ class DeckSearchTab(QWidget):
         if r is None:
             return
         sc = self.set_code()
-        fmt = "bo1" if r.get("drafted_pool") or r.get("fmt") == EXTRA_SEALED_FMT else str(r.get("fmt") or "bo3")
         have = list(getattr(self.statuses.get(sc), "formats", None) or [])
+        fmt = "bo1" if r.get("drafted_pool") else self._extra_fmt(r, have) if r.get("fmt") == EXTRA_SEALED_FMT else str(r.get("fmt") or "bo3")
         if fmt == "bo1" and have and "bo1" not in have:        # a set with no Bo1 model (its Sealed Bo1 was a themed event left out): the Bo3 model
             fmt = "bo3" if "bo3" in have else fmt
         text = self.api.deck_search_text(sc, r)

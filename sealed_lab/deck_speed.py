@@ -63,7 +63,8 @@ def needs_compute(set_code: str) -> bool:
 
 def of_deck(data: dict, deck: dict[int, int], fmt: str) -> dict | None:
     """What the panel shows for `deck`: label, turns, average turns of the format, and what playing first is worth (points, 95% range) or None."""
-    f = (data.get("formats") or {}).get(fmt)
+    fs = data.get("formats") or {}
+    f = fs.get("bo1" if fmt == config.COMPETITIVE_FMT else fmt)          # (Arena Direct games last as long as the Sealed queue's: within 0.25 turns)
     if not f:
         return None
     w = data["cards"]

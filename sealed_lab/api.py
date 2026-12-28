@@ -333,12 +333,13 @@ def calculate_set(set_code: str, progress: Progress | None = None, cancel: threa
     import traceback
 
     from sealed_lab.ingest import held
+    from sealed_lab.procguard import Stalled
 
     set_code = set_code.upper()
     before = set(held.held(set_code))
     try:
         return _calculate_set(set_code, progress, cancel, **options)
-    except (Cancelled, SetBusy):
+    except (Cancelled, SetBusy, Stalled, MemoryError):         # (out of memory says nothing about the new files: they stay in use)
         raise
     except Exception as first:  # noqa: BLE001 - decided below
         if cancel is not None and cancel.is_set():
@@ -968,8 +969,8 @@ def set_report(set_code: str, fmt: str = "bo3", refresh: bool = False, progress:
     from sealed_lab import report
     from sealed_lab.deck import builder
 
-    if config.is_draft_format(fmt):
-        raise ValueError("the set report is Sealed-only: there is none for the draft formats")
+    if not config.is_sealed_queue(fmt):
+        raise ValueError("the set report is Sealed-only: there is none for the draft formats and the Arena Direct / Qualifier events")
     _guard(set_code)
     _needs_game_data(set_code)
     model = builder.load_model(set_code.upper())
@@ -1229,6 +1230,8 @@ def deck_archetype(set_code: str, fmt: str, deck: dict[int, int]) -> dict:
     (never computes it) and fits / stores the style projector on first use."""
     if config.is_draft_format(fmt):
         return dict(available=False, reason="The archetype line (it links to the set report) is Sealed-only: not available for draft.")
+    if fmt == config.COMPETITIVE_FMT:
+        return dict(available=False, reason="The archetype line (it links to the set report) is about the Sealed queues: not available for Arena Direct / Qualifier.")
     try:
         from sealed_lab import archetype_link, report
         from sealed_lab.deck import builder
@@ -1283,7 +1286,7 @@ def export_set_html(set_code: str) -> str:
     sc = set_code.upper()
     st = set_status(sc)
     reports: dict = {}
-    for fmt in [x for x in (st.formats or []) if not config.is_draft_format(x)]:          # (the report is Sealed-only)
+    for fmt in [x for x in (st.formats or []) if config.is_sealed_queue(x)]:          # (the report is about the Sealed queues only)
         reports[fmt] = report.read_cached(sc, fmt, f"{st.built_at or ''}|v{report.REPORT_VERSION}")
     written = written_report(sc)
     return export_html.export_set_html(sc, written, reports, ((written.get("meta") or {}).get("facts")))
@@ -1868,6 +1871,10 @@ def _date_ranges(set_code: str) -> dict:
               .agg(pl.col("game_time").min().alias("lo"), pl.col("game_time").max().alias("hi")).collect())
         for r in df.iter_rows(named=True):
             out[str(r["fmt"])] = [str(r["lo"])[:10], str(r["hi"])[:10]]
+        lo, hi = (pl.scan_parquet(p).filter((pl.col("fmt") == config.EXTRA_SEALED_FMT) & pl.col("event").is_in(list(config.COMPETITIVE_BO1_EVENTS)))
+                  .select(pl.col("game_time").min().alias("lo"), pl.col("game_time").max().alias("hi")).collect().row(0))
+        if lo is not None:                                                # the days of the competitive events' own model
+            out[config.COMPETITIVE_FMT] = [str(lo)[:10], str(hi)[:10]]
     except Exception:  # noqa: BLE001 - cosmetic
         log.debug("date range of %s unavailable", set_code, exc_info=True)
     with _CACHE_LOCK:
@@ -1948,12 +1955,14 @@ def set_overview(set_code: str) -> dict:
         v = ((meta.get("validation") or {}).get(fmt)) or {}
         rv = ((report.get("validation") or {}).get(fmt)) or {}
         b0 = (((rv.get("metrics") or {}).get("B0") or {}).get("vs_M") or {}).get("logloss") or {}
+        if not b0 and v.get("ci_vs_B0"):                                  # ("bo1c": kept in the model's meta, the report is about the Sealed queues)
+            b0 = dict(diff=v.get("gain_vs_B0"), lo=v["ci_vs_B0"][0], hi=v["ci_vs_B0"][1])
         cal = v.get("calibration") or rv.get("calibration") or {}
         val[fmt] = dict(status=v.get("status"), reason=v.get("reason"),
                         gain_vs_B0=b0.get("diff"), lo_vs_B0=b0.get("lo"), hi_vs_B0=b0.get("hi"),
                         gain_vs_B1=v.get("gain_vs_B1"), ci_vs_B1=v.get("ci"), logloss=v.get("model_logloss"), auc=v.get("model_auc"),
                         calibration_slope=v.get("calibration_slope"), level_pp=cal.get("level_pp"), level_ci=cal.get("level_pp_ci"),
-                        n_holdout_games=rv.get("n_holdout_games"), holdout_start=v.get("holdout_start") or rv.get("holdout_start"))
+                        n_holdout_games=rv.get("n_holdout_games") or v.get("n_holdout_games"), holdout_start=v.get("holdout_start") or rv.get("holdout_start"))
     comps = []
     for key, label in COMPONENT_LABELS.items():
         c = meta.get(key)

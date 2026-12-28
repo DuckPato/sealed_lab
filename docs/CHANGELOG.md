@@ -3,6 +3,25 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 1.4.0 (2026-12-28)
+
+Build for Arena Direct and Qualifier Play-In, and new Reality Fracture (FRA) and Star Trek (TRK) sets from 17Lands' newest files.
+
+- **Arena Direct and Qualifier Play-In in the Deck Builder.** In sets with enough of those games (TRK and FRA), a Best of 1 Sealed pool gets an
+  **Event** choice: *Sealed queue* or *Arena Direct / Qualifier*. The second uses a model made from those events' games alone, with a run that ends at 2 losses.
+  A pool from one of these events selects it by itself. About 3 or 4 cards of the deck change. Tested with rules written first: the model predicts those games
+  better in both sets; whether its decks win more could not be shown (+0.7 points of win rate, 95% range −0.3 to +1.6). The Sealed queue's decks do not change.
+- **Reality Fracture (FRA) calculated again with 17Lands' newest files:** 553,000 drafted games instead of 478,000, the first 184,000 Arena Direct and Qualifier
+  Play-In games, and the first turn-by-turn files. Card values moved little; the largest changes are Ajani Unrelenting in Sealed, from +5.4 to +6.4,
+  and Identity Echo in Draft, from -2.2 to -3.7. The written summary in the Report is new: splashing no longer shows a clear cost in Best of 1. **How they win**
+  and the opening-hand numbers now work for FRA. In Deck Search, the Arena Direct, Qualifier Play-In and Contender Draft decks of FRA are there too.
+- **Star Trek (TRK)** has the new Event choice and 17Lands' first turn-by-turn files of its Sealed games: **How they win** and the opening-hand numbers now
+  work for TRK too. Its card values are the same as before; in the summary, Humpback Whales joins the most overrated cards. The other three
+  ready-made sets have no newer files.
+- **A calculation that runs out of memory no longer sets new files aside.** The app blamed the new file and left it out until the next version. Now it stops, says
+  that memory ran out, keeps the previous results, and **Calculate** works again once other programs are closed. Files set aside by mistake are used again after this update.
+- **Ask** uses the right names for the Qualifier events.
+
 ## 1.3.0 (2026-12-27)
 
 A new Star Trek (TRK) model from much more data, and Live pick that follows your colors.

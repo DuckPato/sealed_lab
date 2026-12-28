@@ -162,9 +162,9 @@ def compute_ref_stats(model, fmt: str, max_sample: int = 400) -> RefStats:
     cd = config.corpus_dir(model.set_code)
     if not (cd / "builds.parquet").exists() or not (cd / "deck_cards.parquet").exists():
         raise FileNotFoundError(f"the corpus of {model.set_code} is needed to explain decks (run Calculate)")
-    # (the corpus files every draft event under "draft": the draft target formats are its Premier / Traditional Draft events)
-    mine = ((pl.col("fmt") == "draft") & (pl.col("event") == config.DRAFT_FORMAT_EVENT[fmt]) if config.is_draft_format(fmt)
-            else pl.col("fmt") == fmt)
+    from sealed_lab.ingest.corpus import format_rows
+
+    mine = format_rows(fmt)
     b = (pl.read_parquet(cd / "builds.parquet", columns=["fmt", "event", "draft_id", "build_index", "deck_key"])
          .filter(mine).unique(subset=["draft_id", "build_index"], maintain_order=True))
     if b.height == 0:

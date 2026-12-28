@@ -53,8 +53,8 @@ and **Look for new files**.
 
 **Games that are left out:**
 
-- **Arena Direct and Qualifier Play-In Sealed:** their players and decks differ from the Sealed queue, so no model uses them. Deck
-  Search and Format Discovery show them as their own event.
+- **Arena Direct and Qualifier Play-In Sealed:** their games are never mixed into the Sealed models. Sets with at least 20,000 of the
+  Best of 1 ones get a model of their own, which the Deck Builder offers as **Event** (see *Pasting a pool*). Deck Search and Format Discovery show them as their own event.
 - **Themed Sealed events:** some Best of 1 Sealed events on SOS, TDM and ECL used themed packs or pools. Their games are used nowhere;
   the Sets tab says what was left out. Those sets have Sealed Best of 3 and Draft only.
 
@@ -179,6 +179,11 @@ Before a result, the right side is a start page:
   one quiet line says so (for example "This pool is HOB").
 - **Format:** follows the tab's **Sealed / Draft** dropdown and the shared **Bo1 | Bo3** switch. If the pool's set lacks that format (for example,
   a set without draft models or a themed Sealed Bo1 event left out), a note explains what is used instead without changing your shared choice.
+- **Event:** in Best of 1 Sealed, sets with enough Arena Direct and Qualifier Play-In games (TRK and FRA) let you say which event the pool is for:
+  **Sealed queue** or **Arena Direct / Qualifier**. The second uses a model made from those events' games alone, and its run ends at 7 wins or 2
+  losses. A pool imported from Arena, or opened from My Events or Deck Search, selects its own event. Expect about 3 or 4 different cards. The model predicts
+  those games better, but its decks were not shown to win more (the games are too few to tell), so take the difference as a suggestion. The Report
+  and the other pages stay about the Sealed queue.
 - **Card names to check:** lines that are not exact card names show in a yellow box ("Check 3 card names in your list"): what
   you pasted, and the card used for it, with the closest cards and "Leave it out" to choose from. Builds use the names shown;
   changing one marks the result out of date. **Use these names** writes your choices into the pasted list.

@@ -22,7 +22,7 @@ from typing import Any
 
 import polars as pl
 
-from sealed_lab import role_rules, themes
+from sealed_lab import config, role_rules, themes
 
 WUBRG = "WUBRG"
 COLOR_WORDS = {"white": "W", "blue": "U", "black": "B", "red": "R", "green": "G"}
@@ -32,13 +32,14 @@ GUILDS = {"azorius": "WU", "dimir": "UB", "rakdos": "BR", "gruul": "RG", "selesn
           "mardu": "WBR", "temur": "URG"}
 RANKS = ("bronze", "silver", "gold", "platinum", "diamond", "mythic")
 RARITIES = ("common", "uncommon", "rare", "mythic")
+_QUALIFIER = tuple(e for e in config.COMPETITIVE_SEALED_EVENTS if e.startswith("Qualifier"))          # Play-In (Bo1, Bo3) and the Weekend days
 # format key -> (words, 17Lands events)
 FORMATS: dict[str, tuple[str, tuple[str, ...]]] = {
     "premier": ("Premier Draft", ("PremierDraft",)), "trad": ("Traditional Draft", ("TradDraft",)), "bo1": ("Sealed Bo1", ("Sealed",)),
     "bo3": ("Sealed Bo3", ("TradSealed",)), "picktwo": ("Pick Two Draft", ("PickTwoDraft", "PickTwoTradDraft")), "contender": ("Contender Draft", ("ContenderDraft",)),
-    "direct": ("Arena Direct Sealed", ("ArenaDirect_Sealed",)), "qualifier": ("Qualifier Sealed", ("QualifierPlayInSealed", "QualifierWeekendSealed")),
-    "drafts": ("all drafts", ("PremierDraft", "TradDraft", "PickTwoDraft", "PickTwoTradDraft", "ContenderDraft", "QuickDraft")),
-    "sealeds": ("all Sealed", ("Sealed", "TradSealed", "ArenaDirect_Sealed", "QualifierPlayInSealed", "QualifierWeekendSealed")),
+    "direct": ("Arena Direct Sealed", ("ArenaDirect_Sealed",)), "qualifier": ("Qualifier Sealed", _QUALIFIER),
+    "drafts": ("all drafts", ("PremierDraft", "TradDraft", *config.EXTRA_DRAFT_EVENTS, *config.COMPETITIVE_DRAFT_EVENTS)),
+    "sealeds": ("all Sealed", ("Sealed", "TradSealed", *config.COMPETITIVE_SEALED_EVENTS)),
     "all": ("all formats", ()),
 }
 MAX_TOP = 40
@@ -216,7 +217,7 @@ LEXICON: dict[tuple[str, ...], tuple[str, Any]] = {
     **_p("fmt", "bo3", "sealed bo3", "bo3 sealed", "traditional sealed", "trad sealed", "best of three sealed", "best of 3 sealed", "sealed best of three", "sealed best of 3"),
     **_p("bo", "bo1", "bo1", "best of one", "best of 1"), **_p("bo", "bo3", "bo3", "best of three", "best of 3", "traditional"),
     **_p("fmt", "picktwo", "pick two draft", "pick two", "pick 2 draft", "pick 2"), **_p("fmt", "contender", "contender draft", "contender"),
-    **_p("fmt", "direct", "arena direct", "arena direct sealed"), **_p("fmt", "qualifier", "qualifier", "qualifier sealed", "qualifiers", "qualifier play in"),
+    **_p("fmt", "direct", "arena direct", "arena direct sealed"), **_p("fmt", "qualifier", "qualifier", "qualifier sealed", "qualifiers", "qualifier play in", "qualifier weekend", "qualifier weekend sealed", "arena championship qualifier"),
     **_p("fmt", "drafts", "all drafts", "all draft", "any draft"), **_p("fmt", "sealeds", "all sealed", "any sealed"),
     **_p("fmt", "all", "all formats", "every format", "any format", "all games", "all events", "overall", "draft and sealed together"),
     # words that say a win rate is asked for without being one ("how many lands should I play")

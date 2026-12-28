@@ -19,7 +19,7 @@ Everything Limited Lab learns about a set starts from the public datasets publis
 Two kinds of Sealed games are kept out of every model:
 
 - **Themed Sealed events.** Some Best-of-1 Sealed events used themed packs or pools (SOS, TDM and ECL had one). How a pool is built changes what a card does, so these games are used nowhere, and those sets have no Best-of-1 Sealed model.
-- **Arena Direct and Qualifier Play-In Sealed.** Stronger players enter these events. Adding their games to the Best-of-1 model, or fitting a separate model on them, did not improve predictions on held-out games. The app shows them as their own event in Deck Search and Format Discovery.
+- **Arena Direct and Qualifier Play-In Sealed.** Stronger players enter these events. Adding their games to the Best-of-1 model did not improve its predictions, so they stay out of it. In sets with at least 20,000 of these Best-of-1 games they get **a model of their own**, which predicted held-out games of these events better than the Best-of-1 Sealed model in both sets that have enough (TRK and FRA). Cards are worth about the same there, but good and bad ones are further apart, and Arena deals opening hands as in Premier Draft. **Its decks were not shown to win more:** on 240 real pools they came out 0.7 points of win rate ahead, with a 95% range from −0.3 to +1.6 (FRA +1.5, TRK −0.2); the games are too few to tell. The Deck Builder offers it as **Event: Arena Direct / Qualifier**; Deck Search and Format Discovery show these events separately.
 
 Three terms have fixed meanings in the app:
 

@@ -20,9 +20,21 @@ def _pct(x: float | None, digits: int = 1) -> str:
     return "—" if x is None else f"{100 * x:.{digits}f}%"
 
 
+COMPETITIVE = "bo1c"                        # config.COMPETITIVE_FMT: the model of the Arena Direct / Qualifier Play-In games
+EVENT_NAME = "Arena Direct / Qualifier"
+
+
 def fmt_name(fmt: str) -> str:
     return {"bo1": "Bo1 Sealed", "bo3": "Bo3 Traditional Sealed", "dbo1": "Bo1 Premier Draft",
-            "dbo3": "Bo3 Traditional Draft"}.get(fmt, fmt)
+            "dbo3": "Bo3 Traditional Draft", COMPETITIVE: EVENT_NAME}.get(fmt, fmt)
+
+
+def event_builder_fmt(ev: dict) -> str:
+    """The Deck Builder's format for one of the player's events ({event, fmt}): its own, or the competitive one for Arena Direct / Qualifier Play-In."""
+    from sealed_lab import config
+
+    fmt = str(ev.get("fmt") or "bo1")
+    return COMPETITIVE if fmt == "bo1" and config.is_competitive_bo1(str(ev.get("event") or "")) else fmt
 
 
 DRAFT_FORMATS = ("dbo1", "dbo3")            # the draft target formats of the model (config.DRAFT_FORMATS); everything else is Sealed
@@ -38,12 +50,15 @@ def is_bo3(fmt: str) -> bool:
 
 
 def fmt_tag(fmt: str) -> str:
-    """The format as it is written in a caption: "BO1" / "BO3" for Sealed (as before), "Premier Draft" / "Traditional Draft" for the draft formats."""
-    return {"dbo1": "Premier Draft", "dbo3": "Traditional Draft"}.get(fmt, fmt.upper())
+    """The format as it is written in a caption: "BO1" / "BO3" for Sealed (as before), "Premier Draft" / "Traditional Draft" for the draft
+    formats, "Arena Direct" for the competitive events."""
+    return {"dbo1": "Premier Draft", "dbo3": "Traditional Draft", COMPETITIVE: "Arena Direct"}.get(fmt, fmt.upper())
 
 
 def game_caption(fmt: str) -> str:
     """Caption of the game-win-rate card: a draft number always says Draft, so it is never mistaken for a Sealed one."""
+    if fmt == COMPETITIVE:
+        return "Game win rate (Arena Direct, avg pilot)"
     return f"Predicted game win rate ({fmt_tag(fmt)}, avg pilot)" if is_draft(fmt) else "Game win rate (avg pilot)"
 
 
@@ -590,6 +605,17 @@ FORMAT_LABELS_DRAFT_FALLBACK = {"bo1": "Bo1 — Premier Draft, scored with the S
 FORMAT_LABELS_WITH_DRAFT = {"bo1": FORMAT_SEALED_BO1_LABEL, "bo3": FORMAT_SEALED_BO3_LABEL, "dbo1": FORMAT_DRAFT_BO1_LABEL,
                             "dbo3": FORMAT_DRAFT_BO3_LABEL}
 
+EVENT_LABEL = "Event"
+EVENT_QUEUE_LABEL = "Sealed queue"
+EVENT_TIP = tip(
+    "Which Sealed event is this pool for?",
+    "<b>Sealed queue:</b> the everyday Best of 1 Sealed event.  Uses the card values from its own games.",
+    "<b>Arena Direct / Qualifier:</b> Arena Direct and the Qualifier Play-In (Best of 1).  Uses a model made from those games alone: good and "
+    "bad cards are further apart there, and Arena deals the opening hands a little differently.  Its decks usually differ from the Sealed queue's by a few cards.  It predicts "
+    "those games better; whether its decks win more could not be shown yet (too few games).",
+    "A pool you open from one of these events selects it by itself.  Only sets with enough of these games on 17Lands offer the choice; the Report and "
+    "the other pages stay about the Sealed queue.")
+
 DRAFT_FORMATS_NOTE = ("Draft (Bo1 / Bo3) models are fitted on 17Lands' Premier Draft and Traditional Draft games, to build and score decks "
                       "from a draft pool.  They are separate from the Sealed models; the cheat sheet and the export stay "
                       "Sealed-only, and sideboard / play-draw advice is not available for draft in this version.")
@@ -609,6 +635,7 @@ FORMAT_HELP = tip(
     "The model fits card values <b>separately for each format</b>: Bo1 decks face a faster, more aggressive field and get no "
     "sideboard, so cheap proactive cards are worth more there; Bo3 rewards consistency and sideboard plans.  The best deck "
     "can therefore differ between the two.",
+    "<b>Arena Direct / Qualifier:</b> in sets with enough of those games, the Deck Builder has a model of their own (the \"Event\" choice).",
     "The format preselected for a set is the one with <b>more data</b> for that set (its estimates are tighter); the other is "
     "available when the set has a model for it.",
     "<b>Draft (Bo1 / Bo3)</b> appears only when the set's draft models are built (Sets tab: <i>Also build draft models</i>): they are "

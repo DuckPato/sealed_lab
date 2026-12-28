@@ -85,7 +85,7 @@ def fit_final(set_code: str, games_d: pl.DataFrame, formats: list[str], space, t
     from sealed_lab.model import cardvalue
     from sealed_lab.model.design import build_stage
 
-    slots = [SLOT[f] for f in formats]
+    slots = [SLOT.get(f, "bo1") for f in formats]                  # (the competitive Sealed format sits in the "bo1" slot, model/competitive.py)
     n_games = {n: int(games_d.filter(pl.col("fmt") == n).height) for n in ("draft", "bo1", "bo3")}
     prior_names = {n for n in ("draft", "bo1") if n_games.get(n, 0) >= min_prior_games}
     need = set(slots)
