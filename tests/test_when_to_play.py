@@ -98,7 +98,8 @@ def test_partners_of_a_card_reach_the_answer(home):
     add = pl.DataFrame(dict(deck_key=[k for k, on in keep.items() if on]), schema=dict(deck_key=pl.Int64)).with_columns(card_id=pl.lit(1, pl.Int64), n=pl.lit(1, t["n"].dtype))
     pl.concat([t, add.select(t.columns)]).write_parquet(dc)
     d = api.when_to_play("TST")
-    q = next(r for r in d["rows"] if r["name"] == "Coin Flip")["reasons"][0]
+    # (Machines and Soldiers are always 20 together, an exact tie that rounding breaks differently on each system: weaker reasons may stand beside this one)
+    q = next(q for r in d["rows"] if r["name"] == "Coin Flip" for q in r["reasons"] if q["kind"] == "card")
     assert (q["kind"], q["cards"], q["label"], q["more"], q["lock"]) == ("card", ["Soldier 0"], "Soldier 0", True, True)
     assert q["played_few"] < 0.2 and q["played_many"] > 0.8 and [b["lo"] for b in q["curve"]] == [0, 1]
     assert d["check"] and all(r["name"] == "Coin Flip" and r["note"].startswith("no reason seen in the text; ") for r in d["check"])
