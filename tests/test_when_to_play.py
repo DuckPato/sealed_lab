@@ -93,7 +93,7 @@ def test_partners_of_a_card_reach_the_answer(home):
     t = pl.read_parquet(dc)
     with_ = t.filter(pl.col("card_id") == 4 + MACHINES)["deck_key"].unique()
     rng = np.random.default_rng(8)
-    keep = {int(k): bool(rng.random() < (0.9 if k in set(with_.to_list()) else 0.1)) for k in t["deck_key"].unique()}
+    keep = {int(k): bool(rng.random() < (0.9 if k in set(with_.to_list()) else 0.1)) for k in sorted(t["deck_key"].unique())}      # (sorted: unique() has no fixed order, and each deck draws its own number)
     t = t.filter(pl.col("card_id") != 1)
     add = pl.DataFrame(dict(deck_key=[k for k, on in keep.items() if on]), schema=dict(deck_key=pl.Int64)).with_columns(card_id=pl.lit(1, pl.Int64), n=pl.lit(1, t["n"].dtype))
     pl.concat([t, add.select(t.columns)]).write_parquet(dc)
