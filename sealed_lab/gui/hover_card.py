@@ -385,6 +385,59 @@ class ThemeHoverCard(CardHoverCard):
         super().__init__(info, lines, dict(compare_axis(lines), title="points of win rate"), summary, THEME_FOOT, store, parent=parent)
 
 
+# ------------------------------------------------------------------------------------------------------------------ When to play it
+def when_summary(r: dict) -> str:
+    """One card's reasons in plain words."""
+    from sealed_lab import play_limits
+    least = lambda x, same: f" The Deck Builder suggests it only with {x['min']} or more" + ("." if same else f" {x['label']}.")  # noqa: E731
+    if not r.get("reasons"):
+        n = f"{100 * r['played']:.0f}% of the decks in its colors that have it play it."
+        lim = "".join(least(x, False) for x in play_limits.find(dict(rows=[r])))
+        return n + (lim or " Nothing about the rest of the deck tells which ones clearly enough.") if r["why"] == "none" else n
+    q, pc = r["reasons"][0], lambda v: f"{100 * v:.0f}%"
+    why = ("It is one of them itself, and is left out when the deck already has many." if not q["more"] else "Found from the decks alone, without reading its text." if q["kind"] == "card"
+           else "The app sees no reason for it in the text." if q["kind"] != "text" else "Its text does not say so: the app concludes it." if q.get("inferred") else "Its text counts on them.")
+    out = f"Goes with {q['label']}. {why}"
+    if q["kind"] == "card" and len(q["cards"]) > 1:
+        out += " " + "; ".join(f"{n}: {pc(a)} without, {pc(b)} with" for n, (a, b, _) in zip(q["cards"], q["each"])) + "."
+    if r.get("note") and q.get("below"):
+        out += f" With fewer than {r['min']}, drawn: {_fe().signed(q['below'][0])} ± {q['below'][1]:.1f} points against the three weakest other cards of those decks."
+    if q["gain"] is not None and q["kind"] == "card":
+        out += f" When drawn: {_fe().signed(q['gain'])} ± {q['gain_se']:.1f} points in decks with one of them, against decks without."
+    elif q["gain"] is not None:
+        out += f" When drawn: {_fe().signed(q['gain'])} ± {q['gain_se']:.1f} points for {q['per']} {'more' if q['more'] else 'fewer'}."
+    for x in play_limits.find(dict(rows=[r])):
+        out += least(x, x["trait"] == q["trait"])
+    for x in r["reasons"][1:]:
+        few, many = ("without", "with") if x["kind"] == "card" else ("with few", "with many")
+        out += f" Also: {x['label']} ({pc(x['played_few'])} {few}, {pc(x['played_many'])} {many})."
+    return out
+
+
+def when_lines(r: dict) -> list[dict]:
+    """How often the card is played, by how many of what it goes with the deck has; one line for a card without a reason."""
+    line = lambda label, n, v: dict(label=label, n=n, text=f"{100 * v:.0f}%", dots=[(100 * v, True, "main")], link=(0.0, 100 * v), tone="")  # noqa: E731
+    if not r.get("reasons"):
+        return [line("All decks", r["events"], r["played"])]
+    c = r["reasons"][0]["curve"]
+    return [line(f"{b['lo']} or more" if b is c[-1] and b["hi"] > b["lo"] else str(b["lo"]) if b["lo"] == b["hi"] else f"{b['lo']} to {b['hi']}", b["n"], b["played"]) for b in c]
+
+
+class WhenHoverCard(CardHoverCard):
+    """Hover card of a "When to play it" row: the card's image, its reasons and how often it is played by how many the deck has."""
+
+    def __init__(self, info: dict, store: ImageStore, parent: QWidget | None = None):
+        rs = info.get("reasons")
+        foot = "Small number: decks. "
+        if rs:
+            what = ("copies of " if rs[0]["kind"] == "card" else "") + rs[0]["label"].removeprefix("few other ")
+            foot = (f"First column: {what} in the deck" + (", counted by name, basic lands included. " if rs[0]["trait"] == "kinds of land" else
+                    ". " if rs[0]["kind"] == "card" else
+                    ", without the card itself (scaled to a deck of 23 spells). ") + foot)
+        super().__init__(info, when_lines(info), dict(lo=0.0, hi=100.0, step=25.0, fmt=lambda v: f"{v:.0f}%", zero=False, title="how often it is played"),
+                         when_summary(info), foot + "From all Draft and Sealed events of the set.", store, parent=parent)
+
+
 # ------------------------------------------------------------------------------------------------------------------ Sealed vs Draft
 COMPARE_FOOT = ("Separate Sealed and Draft games; values are adjusted for skill, play/draw and mulligans, in points against the same "
                 "colors' average. Whiskers: ±1.96 standard errors. Certainty allows for hundreds of cards being compared.")

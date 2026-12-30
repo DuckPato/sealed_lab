@@ -131,7 +131,7 @@ def kind_label(cls: str) -> str:
              "spacecraft": "Spacecraft"}
     if cls in fixed:
         return fixed[cls]
-    if cls in ("Borg", "Merfolk", "Kithkin", "Eldrazi", "Samurai", "Ninja"):
+    if cls in ("Borg", "Merfolk", "Kithkin", "Eldrazi", "Samurai", "Ninja", "Treefolk", "Food"):
         return cls
     for a, b in (("f", "ves"), ("fe", "ves"), ("man", "men")):
         if cls.endswith(a) and cls != "Human":

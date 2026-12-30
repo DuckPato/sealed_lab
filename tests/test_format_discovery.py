@@ -157,11 +157,13 @@ def test_format_discovery_tab_default_meta_map_and_navigation(win):
 
     t.page_buttons["cards"].click()
     assert t.current_page() == "cards"
-    assert list(t.card_relations_host.sub_buttons) == ["relations", "pairs", "specialists", "themes"]
+    assert list(t.card_relations_host.sub_buttons) == ["relations", "pairs", "specialists", "when", "themes"]
     t.card_relations_host.sub_buttons["pairs"].click()
     assert t.current_page() == "pairs"
     t.card_relations_host.sub_buttons["specialists"].click()
     assert t.current_page() == "specialists"
+    t.card_relations_host.sub_buttons["when"].click()
+    assert t.current_page() == "when"
     t.card_relations_host.sub_buttons["relations"].click()
     assert t.current_page() == "cards"
 

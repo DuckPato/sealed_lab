@@ -3,6 +3,26 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 1.5.0 (2026-12-30)
+
+The Deck Builder leaves cards out of decks that do not suit them, and a new page shows which decks play a card and which do not.
+
+- **When to play it** (Format Discovery > Card relations): which decks play a card and which leave it in the sideboard, worked out from every Draft and
+  Sealed event of the set. The strongest reasons are on top as pictures (*Assault Drone* is played by 2% of the decks with hardly any artifact creatures and by
+  98% of the decks full of them), and any card can be looked up. Rest the mouse on one to see how often it is played by the exact number: *Cloak and Phaser* by 16%
+  of the blue decks with 2 different lands and by 97% with 7 or 8. Tested with a rule written first on seven sets: the cards also won more when drawn in the decks that
+  suited them, in every set. The five
+  ready-made sets come with it; a set you calculate yourself needs a minute or two the first time.
+- **The Deck Builder no longer suggests a card in a deck that does not suit it.** *Cloak and Phaser* was suggested in two-color decks with only basic lands. Where most
+  players leave a card out, the builder now does too, in every deck and swap it suggests, Sealed and Draft: *Cloak and Phaser* needs at least 4 different lands, *Assault Drone*
+  6 other artifact creatures. A line says what was left out and why, and a locked card is always played. Tested with a rule written first: in such decks these cards did
+  1.9 points worse when drawn than the deck's three weakest cards, in the five newest sets. Card values and Live pick work as before.
+  A text that names a few cards is counted by those: *H.M.S. Bounty* needs 1 Whale, *Dragonstorm Forecaster* 2 copies of *Dragonstorm Globe* or *Boulderborn Dragon*. A limit goes when a card's
+  own win rates clearly contradict it. When the text does not plainly give the reason, there is a limit only if the win rates prove it: *Support Mission* needs 3 Doctors, *Class-F Shuttlecraft* has no limit.
+- **The app finds cards that belong together by itself.** In **When to play it**, **Show** has two new lists. *Specific cards*: cards that players play when they have certain other
+  cards, found from the decks without reading any text, such as *Rules of Acquisition* (11% without *Kobayashi Maru Scenario*, 98% with it). *To check*: what the app is not sure it understands, because it sees no reason in the
+  text or because players and win rates disagree. Tested with a rule written first on 12 sets: none was found by chance, and the cards gained 1.0 point more when drawn next to their partners.
+
 ## 1.4.0 (2026-12-28)
 
 Build for Arena Direct and Qualifier Play-In, and new Reality Fracture (FRA) and Star Trek (TRK) sets from 17Lands' newest files.

@@ -1,7 +1,8 @@
 # Format Discovery: how the numbers are made
 
 Everything on the Format Discovery pages comes from the set's own 17Lands games, one format at a time: **Premier Draft** (Best of 1),
-**Sealed Best of 1** or **Sealed Best of 3**. Numbers of one format are never shown for another. The code is `sealed_lab/discovery.py`;
+**Sealed Best of 1** or **Sealed Best of 3**. Numbers of one format are never shown for another; only
+**When to play it** and **Theme cards** put Draft and Sealed together, for enough games. The code is `sealed_lab/discovery.py`;
 it reuses the Report's calculations, so the same archetype has the same number on the Report and here.
 
 ## Archetypes
@@ -49,6 +50,28 @@ it reuses the Report's calculations, so the same archetype has the same number o
   moves the estimate, it does not make it more certain. The note above the list says how
   many pairs differ by more than chance would give. In the five newest sets almost none do: pairs mostly don't add value beyond the
   two cards in this data, or the effect is too small to see.
+
+## When to play it
+- **Which decks**: for every card, the first deck of each event (Draft and Sealed together) whose player had the card in the deck's colors, split into
+  decks that played it and decks that did not. A card needs 400 such decks, with at least 100 on each side.
+- **What is compared**: the other cards of the deck, counted per 22 other nonland cards: card types, creature types, keywords, mana values, power, a few
+  things texts do (fill the graveyard, make tokens, find lands), and the number and kinds of land (by name, basic lands included). Comparisons are
+  made between decks of the same colors and the same kind of event, with the average value of the other cards held fixed.
+- **A reason**: a difference of at least 15 points in how often the card is played between the fifth of the decks with the fewest and the fifth with
+  the most, far beyond chance in one half of the events and found again in the other half. Shown when the card's text counts on it, or when the
+  card is one of that kind itself and is left out when there are many. Of two kinds that are nearly the same cards (Borg and artifact creatures), the
+  one with the wider difference stays.
+- **When drawn**: in games of decks that play the card, how much more often it wins when drawn, for every so many more of what it goes with, against
+  the usual result of players of the same skill, event and colors, minus the average of the set's other cards for the same change. The step is
+  the typical difference between two decks that play the card.
+- **The small chart**: plain shares of decks that play the card, by the exact number. Neighbouring numbers that differ least are joined.
+- **The Deck Builder's minimum**: for a card whose text counts on something, the number from which on every step of the chart is at least 1/2, when the first step is
+  at most 1/3 and the last at least 3/4. It is dropped when the card, below it, is with at least 90% certainty better when drawn than the three weakest cards of the deck. A minimum that the text does not name (partner cards, kinds without a reason in the text, conclusions such as mana of any color and different lands) needs at
+  least 90% certainty that the card is worse there, starting from a prior around zero. One per card, a named one first.
+- **Specific cards**: other nonland cards in 3% to 97% of the decks, tried one by one on top of the reasons already kept: far beyond chance in one half of the events (z of 5) and again in the other (z of 3), with at least 15 points more
+  plays in both. At most three per card; none that is of a kind already shown. **When drawn** is what drawing the card adds in decks with a partner minus in decks without, each against the other cards of the same decks.
+- **To check**: minimums without a reason named in the text, and named ones that the win rates make doubtful (50% or more). "Wins agree" is the 90% above; "wins disagree": better there by more than the standard error.
+- **Narrow groups**: cards that a text calls by name, and kinds with fewer than 5 cards in the set, are counted for the cards whose text asks for them, and for no others.
 
 ## Theme cards
 - **Which cards**: a card whose rules text counts on a kind of card (a creature type, artifacts, noncreature spells, cards that gain life...),

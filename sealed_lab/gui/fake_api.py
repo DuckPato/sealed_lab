@@ -739,6 +739,48 @@ def deck_themes(set_code: str, refresh: bool = False) -> dict:
                 headline=DT.headline(sc, rows))
 
 
+def when_to_play(set_code: str, refresh: bool = False) -> dict:
+    """Synthetic 'When to play it' data: a few cards with one or two reasons (one of them "few other ..."), the rest without."""
+    from sealed_lab import play_limits as PL
+    from sealed_lab import when_to_play as WP
+
+    sc = set_code.upper()
+    _guard(sc)
+    if _is_pick_set(sc):
+        return WP._unavailable(sc, "This set has no 17Lands game data on this computer.")
+    rng = random.Random(f"when_to_play_{sc}")
+    kinds = [("artifact creature", 1, 11, 0.03, 0.97), ("kinds of land", 3, 9, 0.18, 0.91), ("Dwarf", 1, 8, 0.31, 0.88), ("mana value 0-2", 5, 11, 0.66, 0.41)]
+    rows, others = [], []
+    for j, (cid, d) in enumerate((c, d) for c, d in sorted(_CARDS.items()) if not d["is_land"]):
+        base = dict(card_id=cid, name=d["name"], colors="".join(c for c in _COLORS if c in d["colors"]), rarity=d.get("rarity", ""), events=int(rng.uniform(900, 9000)),
+                    played=round(rng.uniform(0.3, 0.8), 3))
+        if j % 3:
+            why = ("none", "one_sided", "few")[j % 5 % 3]
+            others.append(dict(base, why=why, played=None if why == "few" else 0.97 if why == "one_sided" else base["played"], events=120 if why == "few" else base["events"]))
+            continue
+        rs = []
+        for t, few, many, a, b in [kinds[j // 3 % 4]] + ([kinds[3]] if j // 3 % 4 == 0 else []):
+            a, b = (round(v + rng.uniform(-0.02, 0.02), 3) for v in (a, b))
+            up = b > a
+            rs.append(dict(trait=t, kind="text" if up else "enough", more=up, label=WP.trait_label(t) if up else f"few other {WP.trait_label(t)}", few=float(few), many=float(many),
+                           played_few=a, played_many=b, lock=min(a, b) <= WP.LOCK[0] and max(a, b) >= WP.LOCK[1], per=3, gain=None if j == 6 else round(rng.uniform(-0.4, 2.5), 2),
+                           gain_se=None if j == 6 else round(rng.uniform(0.3, 0.9), 2),
+                           curve=[dict(lo=few + k, hi=few + k if k < 5 else many + 4, n=base["events"] // 6, played=round(a + (b - a) * k / 5, 3)) for k in range(6)]))
+        if j % 4 == 1 or j % 5 == 0:
+            mates = [d2["name"] for c2, d2 in sorted(_CARDS.items()) if not d2["is_land"] and c2 != cid][j % 7:j % 7 + 1 + j % 3]
+            rs.append(dict(trait="partners", kind="card", more=True, label=", ".join(mates[:-1]) + " or " + mates[-1] if len(mates) > 1 else mates[0], cards=mates,
+                           each=[[0.2, 0.8, 700]] * len(mates), few=0.0, many=1.1, played_few=0.18, played_many=0.82, lock=True, per=1, gain=1.4, gain_se=0.8, below=[-2.4, 0.8],
+                           curve=[dict(lo=0, hi=0, n=base["events"] // 2, played=0.18), dict(lo=1, hi=3, n=base["events"] // 2, played=0.82)]))
+        rows.append(dict(base, lock=any(r["lock"] for r in rs), reasons=rs))
+    for k, r in enumerate([r for r in others if r["why"] == "none"][:3]):                      # (nobody knows why; the wins: agree, disagree, too few games)
+        r["hints"] = [dict(trait="Dwarf", kind="none", more=True, label="Dwarves", few=1.0, many=8.0, played_few=0.2 + k / 50, played_many=0.85, lock=False, per=1, gain=None, gain_se=None,
+                           curve=[dict(lo=0, hi=2, n=400, played=0.2 + k / 50), dict(lo=3, hi=9, n=400, played=0.85)], **([dict(below=[-3.0, 0.8]), dict(below=[2.0, 0.9]), {}][k]))]
+    check = PL.to_check(rows + others)
+    rows.sort(key=lambda r: (-abs(r["reasons"][0]["played_many"] - r["reasons"][0]["played_few"]), r["name"]))
+    n = len(rows) + sum(r["why"] == "none" for r in others)
+    return dict(version=WP.VERSION, available=True, reason="", set_code=sc, note=WP.NOTE, n_events=42000, n_cards=n, rows=rows, others=others, check=check, headline=WP.headline(sc, rows, n))
+
+
 _ask_words: dict[str, tuple] = {}
 
 

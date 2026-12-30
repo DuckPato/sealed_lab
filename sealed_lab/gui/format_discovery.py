@@ -3416,15 +3416,16 @@ class CardRelationsPage(QWidget):
 
 
 class CardRelationsHost(QWidget):
-    """Wraps Card relations alongside the Cards by color pair, Pair specialists and Theme cards pages."""
+    """Wraps Card relations alongside the Cards by color pair, Pair specialists, Theme cards and When to play it pages."""
 
     def __init__(self, relations_page: CardRelationsPage, pair_page: QWidget, specialists_page: QWidget,
-                 themes_page: QWidget, parent: QWidget | None = None):
+                 themes_page: QWidget, when_page: QWidget, parent: QWidget | None = None):
         super().__init__(parent)
         self.relations_page = relations_page
         self.pair_page = pair_page
         self.specialists_page = specialists_page
         self.themes_page = themes_page
+        self.when_page = when_page
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 4, 0, 0)
@@ -3444,6 +3445,7 @@ class CardRelationsHost(QWidget):
             ("relations", "Card relations", "How a single card performs by color pair, co-play habits, and pair estimates"),
             ("pairs", "Cards by color pair", H.PAIR_CARDS_TIP),
             ("specialists", "Pair specialists", "Single-color and colorless cards that do clearly better in some pairs than others"),
+            ("when", "When to play it", H.WHEN_TO_PLAY_TIP),
             ("themes", "Theme cards", H.THEME_CARDS_TIP),
         ):
             b = QPushButton(label)
@@ -3463,6 +3465,7 @@ class CardRelationsHost(QWidget):
         self.stack.addWidget(self.pair_page)
         self.stack.addWidget(self.specialists_page)
         self.stack.addWidget(self.themes_page)
+        self.stack.addWidget(self.when_page)
         root.addWidget(self.stack, 1)
 
     def show_view(self, key: str) -> None:
@@ -3471,6 +3474,7 @@ class CardRelationsHost(QWidget):
             "pairs": self.pair_page,
             "specialists": self.specialists_page,
             "themes": self.themes_page,
+            "when": self.when_page,
         }.get(key, self.relations_page)
         self.stack.setCurrentWidget(target)
         if key in self.sub_buttons:
@@ -3484,6 +3488,8 @@ class CardRelationsHost(QWidget):
             return "specialists"
         if cur is self.themes_page:
             return "themes"
+        if cur is self.when_page:
+            return "when"
         return "relations"
 
 

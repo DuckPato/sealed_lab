@@ -23,7 +23,7 @@ from sealed_lab.types import Cancelled, SetBusy
 
 log = logging.getLogger(__name__)
 
-VERSION = 1
+VERSION = 2                             # raise it when a page is added: sets prepared before then get the new one (the others are cached)
 STAMP = "prepared.json"
 
 
@@ -79,6 +79,7 @@ def steps(set_code: str) -> list[tuple[str, Callable[[], object]]]:
                 (f"pick statistics, {name}", lambda f=f: api.draft_stats(sc, f))]
     out += [(f"cards by color pair, {f}", lambda f=f: api.pair_cards(sc, f)) for f in ["draft"] + sealed]
     out.append(("theme cards", lambda: api.deck_themes(sc)))
+    out.append(("when to play it", lambda: api.when_to_play(sc)))
     return out
 
 

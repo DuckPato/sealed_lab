@@ -1726,6 +1726,7 @@ class PairSpecialistsPage(QWidget):
     CLEAR_ONLY, CLEAR_TIP = True, "Show only the cards marked clear (95% certainty or more)"
     SORT, BOLD, GOOD = 5, (0, 3, 5), 5                                    # sorted by, bold when clear, green when clear
     WHAT = "pair specialists"
+    WIDTHS: dict[str, Any] = dict(flex=0)                                 # of `resizable_columns`
 
     def __init__(self, api: Any, source: PairCardsPage, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1778,7 +1779,7 @@ class PairSpecialistsPage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.setSortingEnabled(True)
-        resizable_columns(self.table, self.STATE, flex=0)
+        resizable_columns(self.table, self.STATE, **self.WIDTHS)
         self.table.sortByColumn(self.SORT, Qt.SortOrder.DescendingOrder)
         self.store = ImageStore.for_api(api)
         self.hover = RowHover(self.table, self._hover_card)
@@ -2038,11 +2039,12 @@ class ThemeCardsPage(PairSpecialistsPage):
 
 class FormatExplorerTab(QWidget):
     """The Format Discovery tab: Meta map (first), Archetypes, Card relations (which also reaches Cards by color pair, Pair
-    specialists and Theme cards), Over time, Sealed vs Draft, Deck Search, and Ask (a question in plain English)."""
+    specialists, Theme cards and When to play it), Over time, Sealed vs Draft, Deck Search, and Ask (a question in plain English)."""
 
     def __init__(self, api: Any, deck_search: QWidget, parent: QWidget | None = None):
         super().__init__(parent)
         from .ask_page import AskPage
+        from .when_to_play_page import WhenToPlayPage
         from .format_discovery import (
             ArchetypeProfilePage,
             CardRelationsHost,
@@ -2058,12 +2060,14 @@ class FormatExplorerTab(QWidget):
         self.compare_page = FormatComparePage(api, self.pair_page)
         self.specialists_page = PairSpecialistsPage(api, self.pair_page)
         self.themes_page = ThemeCardsPage(api, self.pair_page)
+        self.when_page = WhenToPlayPage(api, self.pair_page)
 
         self.discovery_ctrl = DiscoveryController(api, self)
         self.meta_page = MetaMapPage(self.discovery_ctrl)
         self.archetypes_page = ArchetypeProfilePage(self.discovery_ctrl, self.pair_page.store)
         self.card_relations_page = CardRelationsPage(self.discovery_ctrl, self.pair_page.store)
-        self.card_relations_host = CardRelationsHost(self.card_relations_page, self.pair_page, self.specialists_page, self.themes_page)
+        self.card_relations_host = CardRelationsHost(self.card_relations_page, self.pair_page, self.specialists_page, self.themes_page,
+                                                     self.when_page)
         self.over_time_page = OverTimePage(self.discovery_ctrl, self.pair_page.store)
         self.ask_page = AskPage(api)
         self._syncing_sets = False
@@ -2139,6 +2143,7 @@ class FormatExplorerTab(QWidget):
         self.compare_page.sync()
         self.specialists_page.sync()
         self.themes_page.sync()
+        self.when_page.sync()
         if self._syncing_sets:
             return
         sc = self.pair_page.set_code()
@@ -2168,6 +2173,7 @@ class FormatExplorerTab(QWidget):
             self.compare_page.sync()
             self.specialists_page.sync()
             self.themes_page.sync()
+            self.when_page.sync()
         finally:
             self._syncing_sets = False
         self._sync_ask()
@@ -2183,6 +2189,7 @@ class FormatExplorerTab(QWidget):
             self.compare_page.set_shared_bo(bo)
             self.specialists_page.sync()
             self.themes_page.sync()
+            self.when_page.sync()
         finally:
             self._syncing_sets = False
         self._sync_ask()
@@ -2242,6 +2249,12 @@ class FormatExplorerTab(QWidget):
         self._pick("cards")
         self.card_relations_host.show_view("themes")
 
+    def show_when_to_play(self, name: str = "") -> None:
+        self._pick("cards")
+        self.card_relations_host.show_view("when")
+        if name:
+            self.when_page.search.setText(name)
+
     def show_pair_cards(self) -> None:
         self._pick("cards")
         self.card_relations_host.show_view("pairs")
@@ -2286,5 +2299,6 @@ class FormatExplorerTab(QWidget):
         self.compare_page.wait(ms)
         self.specialists_page.wait(ms)
         self.themes_page.wait(ms)
+        self.when_page.wait(ms)
         self.ask_page.wait(ms)
         self.deck_search.wait(ms)                                    # type: ignore[attr-defined]

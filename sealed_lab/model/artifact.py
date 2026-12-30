@@ -11,7 +11,7 @@ import numpy as np
 import polars as pl
 from scipy.special import expit, logit
 
-from sealed_lab import CODE_VERSION, config
+from sealed_lab import CODE_VERSION, config, play_limits
 from sealed_lab.model import castability, structure
 from sealed_lab.model import manasim
 from sealed_lab.model.manasim import CardArrays, SimRegime
@@ -643,6 +643,7 @@ class SetModel:
         support, sup_err = self._support(deck, fmt)
         if sup_err:
             warnings.append(sup_err)
+        warnings += play_limits.notes(self, deck)
         warnings += self.load_warnings
         return DeckEval(cards=lines, colors=colors, splash=splash, game_wr=q0, game_wr_lo=lo, game_wr_hi=hi,
                         match_wr=match_win_prob(q0) if config.is_bo3_format(fmt) else None, score=score, score_lo=s_lo, score_hi=s_hi,

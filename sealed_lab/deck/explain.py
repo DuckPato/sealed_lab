@@ -38,7 +38,7 @@ from typing import Callable
 import numpy as np
 from scipy.special import expit
 
-from sealed_lab import config
+from sealed_lab import config, play_limits
 
 log = logging.getLogger(__name__)
 
@@ -622,6 +622,7 @@ def swap_analysis(model, deck: dict[int, int], pool: dict[int, int], fmt: str, l
     excluded = {int(c) for c in (excluded or ())}
     with _CTX_LOCK:
         ctx = _ctx_for(model, fmt)
+        ctx.limits = play_limits.for_model(model)                  # (worked out since the context was made?)
         ca = ctx.ca
         deck = {int(k): int(v) for k, v in deck.items() if v > 0}
         side = {int(c): int(n) - deck.get(int(c), 0) for c, n in pool.items()
@@ -716,6 +717,7 @@ def swap_analysis(model, deck: dict[int, int], pool: dict[int, int], fmt: str, l
             pairs_todo += [(int(lo_ids[a]), int(li_ids[b])) for a, b in sel]
 
         results: dict[tuple[int, int], tuple[float, float | None]] = {}
+        misfits0 = set(ctx.misfits(deck))
         unsafe: set[tuple[int, int]] = set()                       # swaps that are no better at the low end: never suggested
         n_eval = 0
         last_emit = time.monotonic()
@@ -728,6 +730,8 @@ def swap_analysis(model, deck: dict[int, int], pool: dict[int, int], fmt: str, l
             if nd[o] <= 0:
                 del nd[o]
             nd[i] = nd.get(i, 0) + 1
+            if ctx.limits is not None and set(ctx.misfits(nd)) - misfits0:       # a card most players leave out of such a deck
+                continue
             z1 = (ctx.phi(nd) - mu) / sd
             if cast_on:                                            # every card's castability changes with the swap
                 w1i, w1 = ctx.weights(nd)

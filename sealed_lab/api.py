@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from sealed_lab import config
+from sealed_lab import config, play_limits
 from sealed_lab.ingest import registry
 from sealed_lab.ingest.detect import detect_file, expand_paths
 from sealed_lab.types import BuildResult, Cancelled, DeckEval, FileInfo, ScoreResult, SetBusy, SetStatus
@@ -873,6 +873,7 @@ def build_pool(set_code: str, text: str, fmt: str = "bo3", n_decks: int = 3, min
         from sealed_lab.deck import builder
     except ImportError as e:
         raise NotImplementedError("deck builder is not implemented yet") from e
+    play_limits.ensure(set_code.upper(), progress, cancel)
     return builder.build_pool(set_code.upper(), text, fmt, n_decks=n_decks, min_diff=min_diff, progress=progress,
                               cancel=cancel, locked=locked, excluded=excluded, name_overrides=name_overrides)
 
@@ -888,6 +889,8 @@ def score_deck(set_code: str, text: str, fmt: str = "bo3", name_overrides: dict[
         from sealed_lab.deck import score
     except ImportError as e:
         raise NotImplementedError("deck scorer is not implemented yet") from e
+    if search:
+        play_limits.ensure(set_code.upper())
     return score.score_deck(set_code.upper(), text, fmt, name_overrides=name_overrides, search=search)
 
 
@@ -1073,6 +1076,15 @@ def deck_themes(set_code: str, refresh: bool = False) -> dict:
     except Exception:  # noqa: BLE001 - no model yet: the list stands without the line about the Deck Builder
         return d
     return dict(d, note=f"{d['note']} {DT.use_text(sc, comp)}") if d.get("available") else d
+
+
+def when_to_play(set_code: str, refresh: bool = False) -> dict:
+    """What sets the decks that play a card apart from the decks that leave it in the sideboard ("When to play it" view of the Format Discovery
+    tab; see `sealed_lab.when_to_play`), from all Draft and Sealed events of the set.  `available=False` with a plain `reason` without them."""
+    from sealed_lab import when_to_play as WP
+
+    _guard(set_code)
+    return WP.when_to_play(set_code.upper(), refresh=refresh)
 
 
 _ASK_CACHE: dict[str, tuple[int, tuple]] = {}
@@ -1344,6 +1356,7 @@ def build_from_pool(set_code: str, pool: dict[int, int], fmt: str = "bo3", n_dec
     from sealed_lab.deck import builder
 
     _guard(set_code)
+    play_limits.ensure(set_code.upper(), progress, cancel)
     return builder.build_ids(set_code.upper(), {int(k): int(v) for k, v in pool.items()}, fmt, n_decks=n_decks,
                              min_diff=min_diff, progress=progress, cancel=cancel, locked=locked, excluded=excluded,
                              families=True)

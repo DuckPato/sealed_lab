@@ -567,6 +567,8 @@ def build_families(model: SetModel, pool: dict[int, int], fmt: str, max_families
                 if k in starts or builder.arch_ok(ctx, st.prep, by_cfg.get(r[1]), dict(k))}
         if kept:
             rows = kept
+    if ctx.limits is not None:
+        rows = {k: r for k, r in rows.items() if not ctx.misfits(dict(k))} or rows
     keys = list(rows)
     decks = [dict(k) for k in keys]
     L = np.stack([rows[k][2] for k in keys])
@@ -597,6 +599,7 @@ def build_families(model: SetModel, pool: dict[int, int], fmt: str, max_families
     if ctx.locked:
         locked_n = sum(ctx.locked.values())
         warnings.append(f"{locked_n} locked card cop{'y' if locked_n == 1 else 'ies'} in every deck")
+    warnings += builder.left_out(ctx, st.prep.pool, top_deck)
     meta = dict(n_draws=B, n_candidates=len(keys), n_families=len(fams), n_shown=len(shown), n_hidden=len(fams) - len(shown),
                 n_capped=sum(1 for f in fams if f.why) - len(shown),
                 cut=CLUSTER_CUT, show_p_best=SHOW_P_BEST, show_gap_pp=SHOW_GAP_PP, max_families=max_families, jobs=n_workers,

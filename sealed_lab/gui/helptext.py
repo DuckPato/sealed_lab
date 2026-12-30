@@ -712,13 +712,21 @@ ARCHETYPES_TIP = tip(
 CARD_RELATIONS_TIP = tip(
     "Card relations",
     "<b>What:</b> how one card performs in each archetype (skill-adjusted, with 95% intervals), cards it is most often played "
-    "with (co-play habit, not strength), and shrunk pair estimates.  Also reaches Cards by color pair, Pair specialists and Theme cards.")
+    "with (co-play habit, not strength), and shrunk pair estimates.  Also reaches Cards by color pair, Pair specialists, When to play it and Theme cards.")
 
 THEME_CARDS_TIP = tip(
     "Theme cards",
     "<b>What:</b> cards that count on a kind of card, such as a lord that helps artifact creatures, and how much better or worse they make a deck "
     "with few or many of that kind.",
     "<b>Use:</b> look at it before you take or play such a card.  For drafted decks the Deck Builder counts it by itself in the sets where it holds; the text under the list says whether it does for this set.")
+
+WHEN_TO_PLAY_TIP = tip(
+    "When to play it",
+    "<b>What:</b> what the decks that play a card have that the decks leaving it in the sideboard do not: artifact creatures, different lands, fewer "
+    "other cheap cards&hellip;",
+    "<b>Show:</b> <i>Specific cards</i> lists cards that players play when they have certain other cards; <i>To check</i> lists what the app is not sure it "
+    "understands, because it sees no reason in the text or because players and win rates disagree.",
+    "<b>Use:</b> look a card up before you put it in your deck or leave it out.  It shows what players did.  The Deck Builder never suggests a card in a deck that most players leave it out of, unless the card's own games say otherwise (rest the mouse on the card to see from how many on it does); Live pick does not use it.")
 
 OVER_TIME_TIP = tip(
     "Over time",
@@ -743,6 +751,6 @@ ASK_HELP_TIP = tip(
 FORMAT_DISCOVERY_TIP = tip(
     "Format Discovery",
     "Explore a set's meta across Draft, Sealed Bo1 and Sealed Bo3: <b>Meta map</b>, <b>Archetypes</b>, <b>Card relations</b> "
-    "(including Cards by color pair, Pair specialists and Theme cards), <b>Over time</b>, <b>Sealed vs Draft</b>, <b>Deck Search</b>, and <b>Ask</b> (a question in plain English).")
+    "(including Cards by color pair, Pair specialists, When to play it and Theme cards), <b>Over time</b>, <b>Sealed vs Draft</b>, <b>Deck Search</b>, and <b>Ask</b> (a question in plain English).")
 
 FORMAT_EXPLORER_TIP = FORMAT_DISCOVERY_TIP

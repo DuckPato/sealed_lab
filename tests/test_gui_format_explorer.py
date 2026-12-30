@@ -595,6 +595,150 @@ def test_theme_cards_page_lists_every_case_whatever_the_format(win):
     s.table.sortByColumn(6, Qt.SortOrder.DescendingOrder)
 
 
+# ------------------------------------------------------------------------------------------------------ When to play it page
+
+def _open_when(win):
+    tab = win.format_explorer_tab
+    s = tab.when_page
+    s.cache.clear()
+    s.data = None
+    tab.show_when_to_play()
+    s.sync()
+    wait_until(lambda: tab.current_page() == "when" and s.data is not None and not s.task.running, what="when to play it loaded")
+    return tab, s
+
+
+def test_when_to_play_page_shows_the_strongest_reasons_and_finds_any_card(win):
+    win.resize(1280, 860)
+    tab, s = _open_when(win)
+    assert [b.text() for b in tab.card_relations_host.sub_buttons.values()] == ["Card relations", "Cards by color pair", "Pair specialists", "When to play it", "Theme cards"]
+    assert [s.table.horizontalHeaderItem(i).text() for i in range(s.table.columnCount())] == [
+        "Card", "Goes with", "With few", "With many", "Difference", "When drawn (±)", "Played", "Decks"]
+    rows = s.data["rows"]
+    assert s.table.rowCount() == len(rows) > 5 and s.row_names()[0] == rows[0]["name"]                        # the widest difference first
+    gaps = [abs(_num(s.table.item(i, 4).text())) for i in range(len(rows))]
+    assert gaps == sorted(gaps, reverse=True) and any(s.table.item(i, 4).text().startswith("−") for i in range(len(rows)))
+    assert all(s.table.item(i, 0).font().bold() == s.table.item(i, 0).data(ROW_ROLE)["lock"] for i in range(len(rows)))
+    goes = [s.table.item(i, 1).text() for i in range(len(rows))]
+    assert "artifact creatures; also few other cheap cards (up to 2 mana)" in goes and "different lands" in goes
+    drawn = [s.table.item(i, 5).text() for i in range(len(rows))]
+    assert "too few games" in drawn and any(t.endswith("for 3 fewer") for t in drawn)
+    data = s.data                                                                                           # one answer for every format
+    win.set_shared_choice(mode="sealed", bo="bo3")
+    s.sync()
+    assert s.data is data
+    s.clear_only.setChecked(True)
+    assert 0 < s.table.rowCount() == sum(r["lock"] for r in rows) < len(rows)
+    s.clear_only.setChecked(False)
+    s.search.setText("different lands")
+    assert 0 < s.table.rowCount() < len(rows)
+    for why, text in (("none", "no clear reason"), ("one_sided", "nearly always played"), ("few", "too few decks to tell")):
+        r = next(x for x in s.data["others"] if x["why"] == why)
+        s.search.setText(r["name"])
+        i = s.row_names().index(r["name"])
+        assert s.table.item(i, 1).text() == text and s.table.item(i, 2).text() == ""
+        card = s._hover_card(i)
+        assert (card is None) == (why == "few")
+        if card is not None:
+            assert card.chart.line_labels() == ["All decks"] and "of the decks in its colors" in card.summary.text()
+            card.deleteLater()
+    s.search.setText("")
+
+
+def test_when_to_play_pictures_fit_one_row_and_make_way(win):
+    win.resize(1280, 860)
+    win.show()
+    tab, s = _open_when(win)
+    QApplication.processEvents()
+    shown = lambda: [t for t in s.strip.tiles if t.isVisibleTo(s.strip)]
+    wait_until(lambda: 3 < len(shown()) <= len(s.strip.tiles), what="pictures")
+    assert s.strip.names() == [r["name"] for r in s.data["rows"][:len(s.strip.tiles)]]
+    assert len({t.y() for t in shown()}) == 1 and max(t.x() + t.width() for t in shown()) <= s.strip.viewport().width()
+    from PySide6.QtGui import QFontMetricsF
+
+    from sealed_lab.gui.when_to_play_page import two_lines
+    for t, r in zip(shown(), s.data["rows"]):                                          # the whole reason under every picture
+        assert " ".join(x for x, _ in t.lines[:-1]).strip() == r["reasons"][0]["label"] and "→" in t.lines[-1][0]
+    assert len({len(t.lines) for t in shown()}) == 1
+    fm = QFontMetricsF(s.font())                                                      # one too long: all of them on two lines
+    assert two_lines(["Elves", "artifacts"], fm, 112) == [["Elves"], ["artifacts"]]
+    assert two_lines(["Elves", "few other noncreature spells"], fm, 112) == [["Elves", ""], ["few other", "noncreature spells"]]
+    s.search.setText("a")
+    assert not s.strip_box.isVisible()
+    s.search.setText("")
+    assert s.strip_box.isVisible()
+    win.resize(1000, 560)
+    wait_until(lambda: not s.strip_box.isVisible(), what="a low window gives the table the room")
+    win.resize(1280, 860)
+    wait_until(lambda: s.strip_box.isVisible(), what="pictures back")
+    s.strip_box.set_expanded(False)
+    assert new_settings().value("whentoplay/strip") == "0"
+    s.strip_box.set_expanded(True)
+
+
+def test_when_to_play_hover_card_counts_the_decks_by_number(win):
+    from sealed_lab.gui.when_to_play_page import _TileHover
+
+    tab, s = _open_when(win)
+    i = next(i for i in range(s.table.rowCount()) if s.table.item(i, 0).data(ROW_ROLE)["reasons"][0]["trait"] == "kinds of land")
+    card = s._hover_card(i)
+    assert card.chart.line_labels() == ["3", "4", "5", "6", "7", "8 or more"]
+    assert "Its text counts on them." in card.summary.text() and "counted by name" in card.foot.text() and not card.grab_image().isNull()
+    card.deleteLater()
+    i = next(i for i in range(s.table.rowCount()) if not s.table.item(i, 0).data(ROW_ROLE)["reasons"][0]["more"])
+    card = s._hover_card(i)
+    assert "is left out when the deck already has many" in card.summary.text() and "few other" not in card.foot.text()
+    card.deleteLater()
+    h = s.strip.tiles[0].findChildren(_TileHover)[0]
+    h._show()
+    assert h.popup.title.text() == s.data["rows"][0]["name"]
+    h.hide()
+    assert h.popup is None
+
+
+def test_when_to_play_lists_specific_cards_and_what_to_check(win):
+    win.resize(1280, 860)
+    win.show()
+    tab, s = _open_when(win)
+    show = lambda key: s.view.setCurrentIndex(s.view.findData(key))
+    goes = lambda: [s.table.item(i, 1).text() for i in range(s.table.rowCount())]
+    assert [s.view.itemText(i) for i in range(s.view.count())] == ["Every reason", "Specific cards", "To check"] and s.which() == "all"
+    show("cards")
+    n = sum(any(q["kind"] == "card" for q in r["reasons"]) for r in s.data["rows"])
+    assert s.table.rowCount() == n > 1 and all(t.startswith("with ") for t in goes()) and s.headline.text().startswith(f"{n} ")
+    assert s.strip_box.toggle.text().startswith("The strongest pairs") and [x for x, _ in s.strip.tiles[0].lines][0].startswith("with")
+    card = s._hover_card(0)
+    assert "Found from the decks alone" in card.summary.text() and card.chart.line_labels() == ["0", "1 or more"] and card.foot.text().startswith("First column: copies of ")
+    card.deleteLater()
+    show("check")
+    assert s.table.rowCount() == len(s.data["check"]) >= 3 and not s.clear_only.isEnabled()
+    text = " ".join(goes())
+    assert "(no reason seen in the text; wins agree)" in text and "wins disagree" in text and "wins unclear" in text
+    drawn = {s.table.item(i, 5).text() for i in range(s.table.rowCount())}
+    assert "−3.0 ± 0.8  with fewer than 3" in drawn and "too few games" in drawn
+    i = next(i for i in range(s.table.rowCount()) if "wins agree" in goes()[i])
+    card = s._hover_card(i)
+    assert "The app sees no reason for it in the text." in card.summary.text() and "The Deck Builder suggests it only with 3 or more." in card.summary.text()
+    card.deleteLater()
+    s.search.setText("dwarves")
+    assert s.table.rowCount() >= 3
+    s.search.setText("")
+    show("all")
+    assert s.clear_only.isEnabled() and s.table.rowCount() == len(s.data["rows"]) and s.headline.text() == s.data["headline"]
+    s._adopt(dict(s.data, check=[]))
+    show("check")
+    assert s.headline.text().startswith("Nothing to check") and s.strip_box.isHidden()
+    show("all")
+
+
+def test_when_to_play_says_why_a_set_has_none(win):
+    from sealed_lab import when_to_play as WP
+
+    tab, s = _open_when(win)
+    s._adopt(dict(WP._unavailable("SOS", "This set has no 17Lands game data on this computer."), fmt="all"))
+    assert s.message.text().startswith("This set has no 17Lands") and s.strip_box.isHidden()
+
+
 # ------------------------------------------------------------------------------------------------------------------ hover cards
 
 def _hover_over_row(table, row):

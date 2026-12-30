@@ -22,12 +22,12 @@ import logging
 import os
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 import numpy as np
 
-from sealed_lab import config
+from sealed_lab import config, play_limits
 from sealed_lab.deck import arena as arena_mod
 from sealed_lab.deck import names as names_mod
 from sealed_lab.deck.milp import MilpSolution, MilpSpec, solve_milp
@@ -67,6 +67,7 @@ DEFICIT_BOTH = False       # `_deficit` with its documented sign, and deficit-dr
 # of the archetype group it is assigned to (`group_creature_support`; the global `creature_support` window for a group without
 # one).  False = the shipped builder, byte for byte, until that test passes.
 ARCH_WINDOW = False
+MISFIT = 5.0               # logit taken off a deck in the search for every card below its minimum (`play_limits`): no card is worth that much
 ARCH_MIN_GAMES = 400       # a group with fewer games in the format has no window of its own
 # Deck shape closer to players' (audit 1129, finding 6; docs/deck_shape/RULE.md).  False = the shipped builder until that test passes.
 LAND_FLOOR = False         # no land count below the format's most played one
@@ -129,6 +130,7 @@ class Ctx:
         self.theme_q = self.theme_b = None
         if self.theme is not None:
             self.theme_q, self.theme_b = self.theme.quadratic(dr["theme"][draw])
+        self.limits = play_limits.for_model(model)       # cards most players leave out of a deck like this (docs/play_limits), None without any
         self.mull_c = np.asarray(dr["mull"][draw], dtype=float) if "mull" in dr else None     # (coef of 1 mulligan, of 2+)
         self.has_arch = "arch" in dr and model.archcols is not None and model.archetypes is not None
         self._cf = np.zeros(self.n_cards)
@@ -217,11 +219,16 @@ class Ctx:
         if self.theme_q is not None:
             out += float(cnt @ (0.5 * self.theme_q[np.ix_(ids, ids)] @ cnt - self.theme_b[ids]))
         out += self.mull_term(deck)
+        out -= MISFIT * len(self.misfits(deck))
         if len(self._logit_cache) > 200000:
             self._logit_cache.clear()
         self._logit_cache[key] = out
         self.n_eval += 1
         return out
+
+    def misfits(self, deck: dict[int, int]) -> list[int]:
+        """The deck's cards below their minimum (`play_limits`); a card the user locked is never one."""
+        return [c for c, _, _ in self.limits.broken(deck, self.locked)] if self.limits is not None else []
 
     def for_draw(self, draw: int) -> "Ctx":
         """The same context under another draw: shares the (draw independent) mana-simulation cache, locks and exclusions."""
@@ -467,6 +474,25 @@ def make_spec(ctx: Ctx, cfg: Config, pool: dict[int, int], n_lands: int, linear:
     return spec, ids
 
 
+def solve_fitting(ctx: Ctx, cfg: Config, spec: MilpSpec, ids: np.ndarray, n_lands: int, k: int = 1,
+                  apart: list[tuple[np.ndarray, int]] | None = None) -> list[MilpSolution]:
+    """`solve_milp` without decks that hold a card below its minimum (`play_limits`): such a card is taken out and the deck solved again."""
+    sols = solve_milp(spec, k=k, apart=apart)
+    if ctx.limits is None:
+        return sols
+    misfits = lambda s: ctx.misfits(deck_from_solution(ctx, cfg, ids, s, n_lands))  # noqa: E731
+    for _ in range(len(ctx.limits)):
+        bad = misfits(sols[0]) if sols else []
+        if not bad:
+            break
+        spec = replace(spec, copies=np.where(np.isin(ids, bad), 0, spec.copies))
+        again = solve_milp(spec, k=k, apart=apart)
+        if not again:                                    # (too few other cards: the search goes on from here)
+            return sols[:1]
+        sols = again
+    return sols[:1] + [s for s in sols[1:] if not misfits(s)]
+
+
 # =============================================================================================
 # diversity
 # =============================================================================================
@@ -588,6 +614,13 @@ class Searcher:
         remaining = np.array([self.pool.get(int(i), 0) - deck.get(int(i), 0) for i in self.spell_ids], dtype=int)
         cand_in = self.spell_ids[remaining > 0]
         cf = ctx.copies_vector(deck) if ctx.has_partners else None
+        bad_in = np.zeros(len(cand_in))
+        if ctx.limits is not None:                     # a card below its minimum goes first, one that would be comes last
+            out_first = set(ctx.misfits(deck))
+            bad_out = MISFIT * np.array([int(i) in out_first for i in in_deck], dtype=float)
+            bad_in = MISFIT * np.array([int(i) in ctx.limits.at and int(i) in ctx.misfits({**deck, int(i): deck.get(int(i), 0) + 1}) for i in cand_in], dtype=float)
+        else:
+            bad_out = np.zeros(len(in_deck))
         if len(in_deck) and len(cand_in):
             lin_out = ctx.lin_spell(in_deck, nl)
             lin_in = ctx.lin_spell(cand_in, nl)
@@ -597,6 +630,7 @@ class Searcher:
             if cfg.splash:
                 lin_out = lin_out + np.where(cfg.cls[in_deck] == 2, ctx.splash_term(in_deck, cfg.sc), 0.0)
                 lin_in = lin_in + np.where(cfg.cls[cand_in] == 2, ctx.splash_term(cand_in, cfg.sc), 0.0)
+            lin_out, lin_in = lin_out - bad_out, lin_in - bad_in
             D = lin_in[:, None] - lin_out[None, :]
             D[cand_in[:, None] == in_deck[None, :]] = -np.inf
             flat = np.argsort(-D, axis=None)[:SWAP_K_DRAW0 if ctx.draw == 0 else SWAP_K]
@@ -610,7 +644,7 @@ class Searcher:
             lin_out = ctx.lin_spell(in_deck, nl)
             if ctx.theme_q is not None:
                 lin_out = lin_out - ctx.partner_delta(in_deck, cf, -1)
-            worst = in_deck[np.argsort(lin_out)[:2]]
+            worst = in_deck[np.argsort(lin_out - bad_out)[:2]]
             order = self._by_deficit(deck, self.cols, largest=True)
             for o in worst:
                 for c in order:
@@ -619,7 +653,7 @@ class Searcher:
             lin_in = ctx.lin_spell(cand_in, nl - 1)
             if ctx.theme_q is not None:
                 lin_in = lin_in + ctx.partner_delta(cand_in, cf, +1)
-            best_in = cand_in[np.argsort(-lin_in)[:2]]
+            best_in = cand_in[np.argsort(-(lin_in - bad_in))[:2]]
             order = self._by_deficit(deck, [c for c in self.cols if basics[c] > 0], largest=False)
             for i in best_in:
                 for c in order:
@@ -1227,7 +1261,7 @@ def _run_search(ctx: Ctx, prep: Prepared, n_decks: int = 1, time_budget: float |
         if mid_nl > nls[-1]:
             continue
         spec, ids = make_spec(ctx, cfg, pool, mid_nl, cre_bounds=prep.cre_bounds)
-        sols = solve_milp(spec, k=1)
+        sols = solve_fitting(ctx, cfg, spec, ids, mid_nl)
         if sols:
             stage1.append((sols[0].obj, cfg, sols[0], ids, mid_nl))
     if not stage1:
@@ -1251,7 +1285,7 @@ def _run_search(ctx: Ctx, prep: Prepared, n_decks: int = 1, time_budget: float |
             _check(cancel)
             prog(0.2 + 0.2 * (k * len(nls) + nls.index(nl)) / (len(top_cfgs) * len(nls)), f"Optimising {cfg.key}, {nl} lands")
             spec, ids = make_spec(ctx, cfg, pool, nl, cre_bounds=prep.cre_bounds)
-            for j, sol in enumerate(solve_milp(spec, k=3 if n_decks > 1 else 1)):
+            for j, sol in enumerate(solve_fitting(ctx, cfg, spec, ids, nl, k=3 if n_decks > 1 else 1)):
                 deck = deck_from_solution(ctx, cfg, ids, sol, nl)
                 if j == 0:
                     cands.append(Cand(deck, ctx.logit(deck), cfg))
@@ -1293,6 +1327,7 @@ def _run_search(ctx: Ctx, prep: Prepared, n_decks: int = 1, time_budget: float |
     for c in finals + cands:
         allc.setdefault(c.key, c)
     ranked = sorted(allc.values(), key=lambda c: -c.logit)
+    ranked = [c for c in ranked if not ctx.misfits(c.deck)] or ranked       # (never leave a pool without a deck)
     return ranked, spare, top_cfgs
 
 
@@ -1311,7 +1346,8 @@ def build(model: SetModel, pool: dict[int, int], fmt: str, n_decks: int = 3, min
     Otherwise (`n_decks` = 1, or a model without draws): the single best deck, plus - for n_decks > 1 - up to `n_decks - 1`
     more that are >= `min_diff` nonland cards apart.
 
-    `start_decks`: decks (e.g. the user's own) that are always considered; the result is never worse than them.
+    `start_decks`: decks (e.g. the user's own) that are always considered; the result is never worse than them, except for one with a
+    card below its minimum (`play_limits`: no deck is proposed with a card most players leave out of such a deck, unless it is locked).
     `locked`: {card_id: copies} every returned deck must contain (clipped to the copies in the pool);
     `excluded`: card ids no returned deck may contain.  Both are honoured by the MILP (lower bounds / removal from the
     pool), the local search (locked copies are never removed) and the diversity selection.
@@ -1370,6 +1406,7 @@ def build(model: SetModel, pool: dict[int, int], fmt: str, n_decks: int = 3, min
     if ctx.locked:
         locked_n = sum(ctx.locked.values())
         warnings.append(f"{locked_n} locked card cop{'y' if locked_n == 1 else 'ies'} in every deck")
+    warnings += left_out(ctx, pool, chosen[0].deck)
     prog(0.96, "Evaluating decks")
     evals = [model.evaluate(c.deck, fmt) for c in chosen]
     if ARCH_WINDOW:
@@ -1380,6 +1417,24 @@ def build(model: SetModel, pool: dict[int, int], fmt: str, n_decks: int = 3, min
     prog(1.0, "Done")
     return BuildResult(set_code=model.set_code, fmt=fmt, decks=evals, p_best=p_best, diffs=diffs, pool_unmatched=[],
                        warnings=warnings)
+
+
+def left_out(ctx: Ctx, pool: dict[int, int], deck: dict[int, int]) -> list[str]:
+    """What the limits kept out of the best deck: cards of its colors worth more than its weakest spell."""
+    if ctx.limits is None:
+        return []
+    main, splash, _ = structure.deck_colors(deck, ctx.ca)
+    ids = np.array([c for c in ctx.limits.at if pool.get(c, 0) and not deck.get(c, 0)], dtype=np.int64)
+    if not len(ids):
+        return []
+    floor = min(ctx.beta[i] for i in deck if not ctx.is_land[i])
+    ids = ids[(_classify(ctx.ca, ids, main, splash) > 0) & (ctx.beta[ids] > floor)]
+    out = []
+    for c in ids[np.argsort(-ctx.beta[ids])].tolist():
+        n = next((n for i, n, _ in ctx.limits.broken({**deck, c: 1}) if i == c), None)
+        if n is not None:
+            out.append("Not suggested: " + ctx.limits.text(c, n))
+    return out[:3]
 
 
 def apply_constraints(ctx: Ctx, pool: dict[int, int], locked: dict[int, int] | None, excluded: set[int] | None
@@ -1482,7 +1537,7 @@ def _diverse_candidate(ctx: Ctx, pool: dict[int, int], cfgs: list[Config], nls: 
             for o in chosen:
                 other = np.array([o.deck.get(int(i), 0) if not ctx.is_land[i] else 0 for i in ids], dtype=int)
                 apart.append((other, min_diff))
-            sols = solve_milp(spec, k=1, apart=apart)
+            sols = solve_fitting(ctx, cfg, spec, ids, nl, apart=apart)
             if sols:
                 deck = deck_from_solution(ctx, cfg, ids, sols[0], nl)
                 pool_cands.append(Cand(deck, ctx.logit(deck), cfg))

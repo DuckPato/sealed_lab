@@ -217,6 +217,11 @@ The builder returns the **deck families** the model cannot tell apart: 1 to 5, o
 - **Little-known cards count for less (Sealed):** decks are compared with every nonland card at the low end of its 95% range, so a card with few
   games gets in only when it is clearly better. The values and win rates you see are still the plain estimates, so #2 can show a slightly
   higher win rate than #1; a line above the tabs then says why. [How it was tested](HOW_IT_WORKS.md#little-known-cards-count-for-less-sealed).
+- **Cards left out of decks that do not suit them:** some cards are only played in one kind of deck. The builder never suggests such a card, in a deck or as a swap,
+  where most players leave it out: *Cloak and Phaser* needs at least 4 different lands, *Assault Drone* 6 other artifact creatures, *H.M.S. Bounty* 1 Whale. A line above the tabs says which
+  cards were left out and why. **Lock** a card to play it anyway; your own deck gets a note instead. The numbers come from
+  [When to play it](#when-to-play-it); a limit that a card's own win rates clearly contradict is dropped, and one that the card's text does not plainly explain is used only when the win rates prove it (*Support Mission*: 3 Doctors). The first build of a set may take a minute or two longer while they are worked out.
+  [How it was tested](HOW_IT_WORKS.md#cards-left-out-of-decks-that-do-not-suit-them).
 
 ### The visual deck builder
 
@@ -369,9 +374,9 @@ All three are under the **More** button at the top right of the tab (Sealed mode
 ## 5. Format Discovery tab
 
 Seven pages, switched at the top: **Meta map**, **Archetypes**, **Card relations** (with **Cards by color pair**, **Pair
-specialists** and **Theme cards** inside it), **Over time**, **Sealed vs Draft**, **Deck Search** and [**Ask**](#ask), where you type a question. All pages except Deck Search's own filters follow
+specialists**, **When to play it** and **Theme cards** inside it), **Over time**, **Sealed vs Draft**, **Deck Search** and [**Ask**](#ask), where you type a question. All pages except Deck Search's own filters follow
 the shared **set** and **Bo1 | Bo3** switches and the tab's **Sealed / Draft** dropdown, left of the pages (Draft means Premier Draft, and numbers of one format are
-never mixed with another's). How every number is made: [format_discovery/METHODS.md](format_discovery/METHODS.md).
+never mixed with another's; only **When to play it** and **Theme cards** use Draft and Sealed together). How every number is made: [format_discovery/METHODS.md](format_discovery/METHODS.md).
 
 ### Meta map
 
@@ -477,6 +482,40 @@ Traditional Sealed with Traditional Draft. Skill, play or draw and mulligans are
 
 Pair results need many games, so Draft comes first. It has not been checked whether a pair difference seen in Draft holds in Sealed.
 
+### When to play it
+
+(**Card relations > When to play it**.) What the decks that play a card have, and the decks that leave it in the sideboard do not. It uses every Draft and
+Sealed event of the set in which a player had the card in their deck's colors, whatever format you have chosen.
+
+The pictures on top are the strongest reasons: *Assault Drone* is played by 2% of the decks with hardly any artifact creatures and by 98% of the decks
+full of them. The table lists every card with a clear reason. **Search for any card** to look it up: one without a reason says so (*no clear reason*,
+*nearly always played*, *hardly ever played* or *too few decks to tell*). You can also search for a kind of card, such as *different lands*.
+
+**Show** chooses the list:
+
+- **Every reason**: all cards with a clear reason.
+- **Specific cards**: cards that players play when they have certain other cards. The app finds them from the decks alone, without reading any text: *Rules of Acquisition* is played by 11% of the decks without
+  *Kobayashi Maru Scenario* and by 98% of those with it.
+- **To check**: a short list of what the app is not sure it understands, widest difference first. Either it sees no reason in the text (sometimes there is one it cannot read, sometimes the card just sits in the same decks), or
+  it only concludes one, or the win rates do not back the players. Each line says which, and whether the wins agree. Here **When drawn** says how the card does in decks with too few, against the three weakest other cards of the same
+  decks: well below zero, players are right to leave it out; around zero or above, probably not.
+
+| Column | Meaning |
+|---|---|
+| **Goes with** | what the card's text counts on (*artifact creatures*, *different lands*, or the very cards it names, such as *copies of Boulderborn Dragon or Dragonstorm Globe*), or *few other ...*: the card is one itself and is left out when the deck already has many, or *with ...*: specific cards that make players play it |
+| **With few**, **With many** | how often the card is played by the fifth of the decks with the fewest and the most of that kind. The first number is how many they have, without the card itself and scaled to a deck of 23 spells |
+| **Difference** | with many minus with few; the bold cards (**Strongest only**) are played by at most 25% of the decks at one end and by at least 75% at the other |
+| **When drawn (±)** | how much more win rate drawing the card adds for every so many more (or fewer) of that kind, against what the same change does for the set's other cards, in points with the error. One card alone is uncertain |
+| **Played**, **Decks** | how often all decks in its colors that have it play it, and how many decks that is |
+
+Rest the mouse on a row or a picture to see how often the card is played by the exact number. *Cloak and Phaser*, for example, is played by 16% of the blue
+decks with 2 different lands, 60% with 4 and 97% with 7 or 8. For lands this works both ways: players also add different lands because they have such a card.
+
+It shows what players did, and in a test on seven other sets those cards also won more when drawn in the decks that suited them
+([How it works](HOW_IT_WORKS.md#5-what-the-app-does-not-claim)). The Deck Builder
+never suggests a card in a deck that most players leave it out of ([Cards left out of decks that do not suit them](#deck-families)); the pop-up says from how many on it does. Card values and
+Live pick do not use it.
+
 ### Theme cards
 
 (**Card relations > Theme cards**.) Cards that count on a kind of card (*Locutus, the One Who Speaks* on artifact creatures), and how their worth changes with the deck.
@@ -491,7 +530,7 @@ Pair results need many games, so Draft comes first. It has not been checked whet
 
 It uses all Draft and Sealed games of the set. The Deck Builder counts it for drafted decks in the sets where it also holds in that set's own later games (the text under the list says whether it does), never for Sealed.
 
-On Sealed vs Draft, Pair specialists and Theme cards, rest the mouse on a row to see the card with a small chart of its numbers.
+On Sealed vs Draft, Pair specialists, When to play it and Theme cards, rest the mouse on a row to see the card with a small chart of its numbers.
 
 ### Ask
 

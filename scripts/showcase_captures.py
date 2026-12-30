@@ -1131,6 +1131,8 @@ def main() -> None:
                 chosen_pts = by_eff[:2]
 
             def item_win_pt(it: PointItem) -> tuple[float, float]:
+                name = it.info["card"]["name"]                       # (a redrawn chart has new points: the one of this card now)
+                it = next(x for x in pp.chart.scene().items() if isinstance(x, PointItem) and x.info["card"]["name"] == name)
                 vp = pp.chart.mapFromScene(it.pos())
                 wp = pp.chart.viewport().mapTo(win, vp)
                 return float(wp.x()), float(wp.y())
@@ -1186,10 +1188,10 @@ def main() -> None:
             grab_checked(win).save(str(out_dir / "deck_search.png"))
 
         # ------------------------------------------------------------------
-        # Stills: Meta map and Theme cards (Premier Draft: the format with the most games)
+        # Stills: Meta map, When to play it and Theme cards (Premier Draft: the format with the most games)
         # ------------------------------------------------------------------
         if want("discovery"):
-            print("\n[Stills] Capturing meta_map.png and theme_cards.png at 1280x800...")
+            print("\n[Stills] Capturing meta_map.png, when_to_play.png and theme_cards.png at 1280x800...")
             fe = win.format_explorer_tab
             win.tabs.setCurrentWidget(fe)
             win.set_shared_choice("TRK", "draft", "bo1")
@@ -1197,6 +1199,11 @@ def main() -> None:
             until(lambda: fe.pair_page.set_code() == "TRK" and not fe.discovery_ctrl.task.running and fe.meta_page.stack.currentIndex() == 0, 90.0, "TRK Meta map")
             pump(0.6)
             grab_checked(win).save(str(out_dir / "meta_map.png"))
+            fe.show_when_to_play()
+            wp = fe.when_page
+            until(lambda: not wp.task.running and len(wp.visible_rows()) >= 10, 90.0, "TRK when to play it")
+            pump(0.6)
+            grab_checked(win).save(str(out_dir / "when_to_play.png"))
             fe.show_theme_cards()
             tp = fe.themes_page
             until(lambda: not tp.task.running and len(tp.visible_rows()) >= 10, 90.0, "TRK theme cards")

@@ -16,7 +16,7 @@ Haven't installed it yet? Follow the 3 steps in [README.md](../README.md#get-sta
 | **Report** | Read a plain-English breakdown of what wins in the set, for Sealed or Draft. |
 | **Deck Builder** | Paste or import a pool, build the top decks, edit cards live, and test opening hands. |
 | **Draft Assistant** | Rank live draft packs (**Live pick**) and track your **Colors so far**. |
-| **Format Discovery** | See which archetypes are strong and popular, how each one is built and how it changes week by week, how a card does in each pair and which cards need the right deck, search real 17Lands decks, compare Sealed vs Draft, and **Ask** a question in plain English to get a chart. |
+| **Format Discovery** | See which archetypes are strong and popular, how each one is built and how it changes week by week, how a card does in each pair, which decks play a card and which leave it out, search real 17Lands decks, compare Sealed vs Draft, and **Ask** a question in plain English to get a chart. |
 | **My Events** | Keep a private local journal of your Arena runs with a pick-by-pick draft review. |
 
 **Handy shortcuts:** hover any number for a plain-English tooltip. Drag the divider between panels to resize them, and click the half-filled circle in the top-right corner to switch between light and dark colors.
@@ -122,6 +122,10 @@ Hover any card to read its numbers, click to pin it, or **Ctrl+click** up to fou
 ---
 
 ## Step 10: Find the cards that need the right deck
+
+**Card relations > When to play it** shows what the decks that play a card have in common. Look a card up before you put it in your deck: *Assault Drone* is played by 2% of the decks with hardly any artifact creatures and by 98% of the decks full of them. Rest the mouse on a card to see how often it is played by the exact number. The Deck Builder leaves such a card out of decks that do not suit it.
+
+![Format Discovery When to play it showing the Star Trek (TRK) cards with the strongest reasons, what each goes with, and how often it is played with few and with many](showcase/when_to_play.png)
 
 **Card relations > Theme cards** lists the cards whose text counts on a kind of card, such as *Locutus, the One Who Speaks* on artifact creatures. **Worth it from** says how many of that kind your deck needs before the card beats an average one; **With few** and **With many** say what it gains or loses at each end. For drafted decks the Deck Builder takes this into account, in the sets where it proved right on later games.
 
