@@ -548,6 +548,86 @@ def test_build_honours_locks_and_exclusions(model, name2id, held):
         assert da != db
 
 
+def test_build_with_only_the_chosen_colors(calc, model, name2id, names, held):
+    pool = pool_ids(held[3], name2id)
+    hybrid = name2id["Ember-Lit Lancer"]                               # red-or-white mana
+    pool[hybrid] = 1
+    ca = model.card_arrays
+    n = {"".join(c): builder.count_playables(model, pool, "".join(c)) for c in itertools.combinations("WUBRG", 2)}
+    pair = max((c for c in n if "R" in c and "W" not in c), key=n.get)
+    assert n[pair] >= builder.MIN_CASTABLE
+    for families in (False, True):
+        res = builder.build(model, pool, "bo3", n_decks=1, colors=pair[::-1].lower(), families=families, n_jobs=1)
+        d = {c.card_id: c.count for c in res.decks[0].cards}
+        assert sum(d.values()) == 40
+        for c in d:
+            if ca.is_land[c]:
+                assert not ca.produces[c].any() or any(ca.produces[c]["WUBRG".index(x)] for x in pair)
+                assert not ca.is_basic[c] or names[c] in {BASICS["WUBRG".index(x)] for x in pair}
+            else:
+                assert ca.hybrid[c] or not any(ca.pips[c][i] for i, x in enumerate("WUBRG") if x not in pair)
+    # a hybrid card counts for each of its colors, and a locked one is played in either; colorless cards are always playable
+    assert builder.playable_with(model, [hybrid], "R")[0] and builder.playable_with(model, [hybrid], "UW")[0]
+    assert not builder.playable_with(model, [hybrid], "UBG")[0]
+    res = builder.build(model, pool, "bo3", n_decks=1, colors=pair, locked={hybrid: 1})
+    assert any(c.card_id == hybrid for c in res.decks[0].cards)
+    free = [i for i in pool if not ca.is_land[i] and not ca.pips[i].any()]
+    assert builder.playable_with(model, free, "G").all()
+    # clear errors: too few cards, a locked card outside the colors, unknown letters
+    few = {i: 1 for i in list(pool)[:12]}
+    with pytest.raises(ValueError, match="add a color"):
+        builder.build(model, few, "bo3", n_decks=1, colors=pair)
+    off = next(i for i in pool if not ca.is_land[i] and ca.pips[i].any() and not builder.playable_with(model, [i], pair)[0])
+    with pytest.raises(ValueError, match="unlock it"):
+        builder.build(model, pool, "bo3", n_decks=1, colors=pair, locked={off: 1})
+    with pytest.raises(ValueError, match="unknown colors"):
+        builder.normal_colors("BX")
+    assert builder.normal_colors("gwubr") == "" and builder.normal_colors(None) == ""
+    # the program interface gives the same count
+    assert api.playable_count("TST", pool, pair) == builder.count_playables(model, pool, pair)
+
+
+def test_compare_all_color_pairs(calc, model, name2id, held):
+    from sealed_lab.deck import pairs
+
+    pool = pool_ids(held[3], name2id)
+    seen, msgs = [], []
+    counts = {p: builder.count_playables(model, pool, p) for p in pairs.PAIRS}
+    strong = sorted(counts, key=counts.get)[-2:]
+    # a card of one strong pair is locked: the pairs that cannot play it say so, and only the others are built
+    ca = model.card_arrays
+    lock = next(i for i in sorted(pool) if not ca.is_land[i] and not ca.hybrid[i] and builder.playable_with(model, [i], strong[0])[0]
+                and sum(bool(x) for x in ca.pips[i]) == 2)
+    rows = pairs.compare("TST", pool, "bo3", progress=lambda f, m: msgs.append((f, m)), locked={lock: 1}, on_row=seen.append, n_jobs=1)
+    assert sorted(r.colors for r in rows) == sorted(pairs.PAIRS) and len(pairs.PAIRS) == 10
+    assert [r.colors for r in seen] == sorted(pairs.PAIRS, key=lambda p: -counts[p])                # most playable cards first
+    built = [r for r in rows if r.deck is not None]
+    assert [r.colors for r in built] == [strong[0]] and rows[0] is built[0]
+    assert {r.note for r in rows[1:]} <= {"cannot play a locked card", "too few cards"} and all(r.playable == counts[r.colors] for r in rows)
+    # the same deck as the Build button's with those colors
+    same = builder.build_ids("TST", pool, "bo3", n_decks=1, locked={lock: 1}, families=True, colors=strong[0], n_jobs=1)
+    assert pairs.deck_ids(built[0].deck) == pairs.deck_ids(same.decks[0]) and built[0].p_best == 1.0
+    assert all(0 <= f <= 1 for f, _ in msgs) and any("of 10" in m for _, m in msgs)
+    stop = threading.Event()
+    stop.set()
+    with pytest.raises(Cancelled):
+        pairs.compare("TST", pool, "bo3", cancel=stop, n_jobs=1)
+
+
+def test_hybrid_cards_need_every_symbol_paid(model, name2id):
+    """{B}{B/G}{G} needs both colors although its symbols are hybrid; {B/R}{B/R} needs one."""
+    import types
+
+    import polars as pl
+
+    c = name2id["Ember-Lit Lancer"]
+    def with_cost(groups: str):
+        col = ["" if i != c else groups for i in model.cards["card_id"]]
+        return types.SimpleNamespace(card_arrays=model.card_arrays, cards=model.cards.with_columns(pl.Series("cost_groups", col)))
+    assert [bool(builder.playable_with(with_cost("WR WR"), [c], x)[0]) for x in ("W", "R", "RG", "UB")] == [True, True, True, False]
+    assert [bool(builder.playable_with(with_cost("W WR R"), [c], x)[0]) for x in ("W", "R", "WR")] == [False, False, True]
+
+
 def test_locked_cards_never_removed_by_local_search(model, name2id, held):
     pool = pool_ids(held[4], name2id)
     base = builder.build(model, pool, "bo3", n_decks=1)

@@ -60,6 +60,7 @@ N_CONFIG_FULL_DRAW0 = 20
 SWAP_K_DRAW0 = 48
 MAX_LS_ITER_DRAW0 = 60
 COLORS = "WUBRG"
+COLOR_WORDS = {"W": "white", "U": "blue", "B": "black", "R": "red", "G": "green"}
 # Candidate 1 of the Session 12 audit (docs/builder_wide/RULE.md); both off = the shipped builder until that test passes.
 WIDE_CONFIGS = False       # also three main colors + a splash, and two main colors + two splash colors
 DEFICIT_BOTH = False       # `_deficit` with its documented sign, and deficit-driven land moves proposed in both directions
@@ -129,7 +130,8 @@ class Ctx:
         self.theme = model.theme if "theme" in dr and getattr(model, "theme", None) is not None else None
         self.theme_q = self.theme_b = None
         if self.theme is not None:
-            self.theme_q, self.theme_b = self.theme.quadratic(dr["theme"][draw])
+            self.theme_q, self.theme_b = self.theme.quadratic(model.theme_slopes(fmt, True)[draw])
+        self.fit = model.fit(fmt)                        # how the cards of a drafted deck go together (deck_fit.py), None without it
         self.limits = play_limits.for_model(model)       # cards most players leave out of a deck like this (docs/play_limits), None without any
         self.mull_c = np.asarray(dr["mull"][draw], dtype=float) if "mull" in dr else None     # (coef of 1 mulligan, of 2+)
         self.has_arch = "arch" in dr and model.archcols is not None and model.archetypes is not None
@@ -149,6 +151,7 @@ class Ctx:
             self.cast_trials = model.cast_trials
         self.locked: dict[int, int] = {}        # card_id -> copies every deck must contain (set by `build`)
         self.excluded: set[int] = set()         # cards no deck may contain (already removed from the pool)
+        self.colors = ""                        # the only colors a deck may use ("": any), set by `prepare`
         self._logit_cache: dict[tuple, float] = {}
         self._sim_cache: dict[bytes, np.ndarray] = {}
         self.n_eval = 0
@@ -218,6 +221,8 @@ class Ctx:
             out += float(self.model._extra_terms(deck, self.fmt, self.draw > 0)[1][self.draw])
         if self.theme_q is not None:
             out += float(cnt @ (0.5 * self.theme_q[np.ix_(ids, ids)] @ cnt - self.theme_b[ids]))
+        if self.fit is not None:
+            out += self.fit.term(self.copies_vector(deck), self.draw)
         out += self.mull_term(deck)
         out -= MISFIT * len(self.misfits(deck))
         if len(self._logit_cache) > 200000:
@@ -255,6 +260,8 @@ class Ctx:
             out = out + self.model._extra_terms(deck, self.fmt, True)[1]
         if self.theme is not None:
             out = out + self.model.theme_term(deck, self.fmt, True)
+        if self.fit is not None:
+            out = out + self.fit.terms(self.copies_vector(deck), len(out))
         return out + self.model.mull_cost(deck, self.fmt, True)
 
     def copies_vector(self, deck: dict[int, int]) -> np.ndarray:
@@ -274,14 +281,16 @@ class Ctx:
 
     @property
     def has_partners(self) -> bool:
-        """A card's worth depends on the rest of the deck (card pairs or deck themes)."""
-        return self.P is not None or self.theme_q is not None
+        """A card's worth depends on the rest of the deck (card pairs, deck themes, how the cards fit)."""
+        return self.P is not None or self.theme_q is not None or self.fit is not None
 
     def partner_delta(self, cand: np.ndarray, cf: np.ndarray, sign: int) -> np.ndarray:
-        """`pair_delta` plus the same change of the deck-theme term."""
+        """`pair_delta` plus the same change of the deck-theme term and of the fit."""
         out = self.pair_delta(cand, cf, sign)
         if self.theme_q is not None and len(cand):
             out = out + sign * (self.theme_q[cand] @ cf - self.theme_b[cand])
+        if self.fit is not None and len(cand):
+            out = out + self.fit.delta(cand, cf, sign)
         return out
 
     # --------------------------------------------------------------------- linear part
@@ -341,6 +350,54 @@ def _classify(ca, pool_ids: np.ndarray, main: str, splash: str) -> np.ndarray:
         s_ok = np.where(hyb, in_s & ~in_main.any(1), only_s & (off_main & sm[None, :]).any(1) & one_pip) & spell & ~main_ok
         cls[s_ok] = 2
     return cls
+
+
+def normal_colors(colors: str | None) -> str:
+    """`colors` as distinct letters in WUBRG order; "" (any colors) for none or all five. ValueError for anything else."""
+    cs = {c for c in (colors or "").upper() if not c.isspace()}
+    if cs - set(COLORS):
+        raise ValueError(f"unknown colors {colors!r}: use the letters W U B R G")
+    return "" if len(cs) == len(COLORS) else "".join(c for c in COLORS if c in cs)
+
+
+def playable_with(model: SetModel, ids, colors: str) -> np.ndarray:
+    """Which of the cards `ids` a deck of only `colors` can play: bool per card.
+
+    Spells: every colored mana symbol can be paid with one of the colors, so a {B/R}{B/R} card counts for black as much as for red, while
+    {B}{B/G}{G} needs both; colorless cards always.  Lands: the ones that make one of the colors, or no colored mana at all."""
+    ca = model.card_arrays
+    ids = np.asarray(list(ids), dtype=np.int64)
+    if not len(ids):
+        return np.zeros(0, dtype=bool)
+    land = ca.is_land[ids]
+    mask = np.array([c in colors for c in COLORS])
+    spell_ok = _classify(ca, ids, colors, "") == 1
+    if "cost_groups" in model.cards.columns:             # the exact cost: a hybrid symbol does not pay for the card's other symbols
+        cg = dict(model.cards.select("card_id", "cost_groups").iter_rows())
+        spell_ok &= np.array([all(set(t) & set(colors) for t in (cg.get(int(i)) or "").split() if t != "-") for i in ids])
+    land_ok = ca.produces[ids][:, mask].any(1) | ~ca.produces[ids].any(1)
+    return np.where(land, land_ok, spell_ok).astype(bool)
+
+
+def count_playables(model: SetModel, pool: dict[int, int], colors: str) -> int:
+    """Nonland copies of `pool` that a deck of only `colors` can play."""
+    ca = model.card_arrays
+    ids = [i for i, n in pool.items() if n > 0 and 0 <= i < ca.n and not ca.is_land[i]]
+    return int(sum(pool[i] for i, ok in zip(ids, playable_with(model, ids, colors)) if ok))
+
+
+def _only_colors(ctx: Ctx, pool: dict[int, int], colors: str) -> dict[int, int]:
+    """The part of `pool` a deck of only `colors` can play. ValueError when it is too small or a locked card is not in it."""
+    ids = sorted(pool)
+    ok = {i for i, k in zip(ids, playable_with(ctx.model, ids, colors)) if k}
+    words = " and ".join(COLOR_WORDS[c] for c in colors)
+    bad = [ctx.names[i] for i in ctx.locked if i not in ok]
+    if bad:
+        raise ValueError(f"{', '.join(bad)} cannot be played with only {words}: unlock it or add its color")
+    n = count_playables(ctx.model, pool, colors)
+    if n < MIN_CASTABLE:
+        raise ValueError(f"only {n} cards of this pool can be played with {words}; a deck needs about 22: add a color")
+    return {i: n for i, n in pool.items() if i in ok}
 
 
 def enumerate_configs(ctx: Ctx, pool: dict[int, int]) -> list[Config]:
@@ -642,7 +699,7 @@ class Searcher:
         # +-1 land
         if len(in_deck):
             lin_out = ctx.lin_spell(in_deck, nl)
-            if ctx.theme_q is not None:
+            if ctx.theme_q is not None or ctx.fit is not None:
                 lin_out = lin_out - ctx.partner_delta(in_deck, cf, -1)
             worst = in_deck[np.argsort(lin_out - bad_out)[:2]]
             order = self._by_deficit(deck, self.cols, largest=True)
@@ -651,7 +708,7 @@ class Searcher:
                     out.append({int(o): -1, ctx.basic_id[c]: 1})
         if len(cand_in):
             lin_in = ctx.lin_spell(cand_in, nl - 1)
-            if ctx.theme_q is not None:
+            if ctx.theme_q is not None or ctx.fit is not None:
                 lin_in = lin_in + ctx.partner_delta(cand_in, cf, +1)
             best_in = cand_in[np.argsort(-(lin_in - bad_in))[:2]]
             order = self._by_deficit(deck, [c for c in self.cols if basics[c] > 0], largest=False)
@@ -1075,8 +1132,8 @@ class Prepared:
 
 
 def prepare(ctx: Ctx, pool: dict[int, int], locked: dict[int, int] | None, excluded: set[int] | None,
-            start_decks: list[dict[int, int]] | None = None) -> Prepared:
-    """Validate the pool / locks / exclusions (they are stored on `ctx`) and enumerate configurations and land counts."""
+            start_decks: list[dict[int, int]] | None = None, colors: str | None = None) -> Prepared:
+    """Validate the pool / locks / exclusions / colors (they are stored on `ctx`) and enumerate configurations and land counts."""
     model, fmt = ctx.model, ctx.fmt
     pool = {int(i): int(n) for i, n in pool.items() if n > 0 and 0 <= i < ctx.n_cards and not ctx.is_basic[i]}
     if not pool:
@@ -1084,6 +1141,11 @@ def prepare(ctx: Ctx, pool: dict[int, int], locked: dict[int, int] | None, exclu
     warnings: list[str] = []
     pool, ctx.locked, ctx.excluded, lw = apply_constraints(ctx, pool, locked, excluded)
     warnings += lw
+    ctx.colors = normal_colors(colors)
+    if ctx.colors:
+        pool = _only_colors(ctx, pool, ctx.colors)
+        start_decks = [sd for sd in start_decks or () if all(i in pool or (ctx.is_basic[i] and (
+            set(COLORS[j] for j in np.flatnonzero(ctx.ca.produces[i])) <= set(ctx.colors))) for i, k in sd.items() if k > 0)]
     if start_decks:
         keep = [sd for sd in start_decks if all(sd.get(i, 0) >= k for i, k in ctx.locked.items())
                 and not any(sd.get(i, 0) > 0 for i in ctx.excluded)]
@@ -1091,6 +1153,8 @@ def prepare(ctx: Ctx, pool: dict[int, int], locked: dict[int, int] | None, exclu
             warnings.append("start decks that break the locks / exclusions were ignored")
         start_decks = keep
     configs = [c for c in enumerate_configs(ctx, pool) if c is not None]
+    if ctx.colors:
+        configs = [c for c in configs if set(c.main + c.splash) <= set(ctx.colors)]
     if ctx.locked:
         configs = [c for c in configs if config_allows_locked(ctx, c)]
         if not configs:
@@ -1336,7 +1400,7 @@ def build(model: SetModel, pool: dict[int, int], fmt: str, n_decks: int = 3, min
           start_decks: list[dict[int, int]] | None = None, time_budget: float | None = None,
           locked: dict[int, int] | None = None, excluded: set[int] | None = None,
           families: bool | None = None, n_jobs: int | None = None,
-          draw_subset: tuple[int, ...] | None = None) -> BuildResult:
+          draw_subset: tuple[int, ...] | None = None, colors: str | None = None) -> BuildResult:
     """Best decks from `pool` ({card_id: copies}, basics ignored).
 
     `families` (default: True when `n_decks` > 1 and the model has bootstrap draws): deck FAMILIES derived from the model's
@@ -1351,6 +1415,8 @@ def build(model: SetModel, pool: dict[int, int], fmt: str, n_decks: int = 3, min
     `locked`: {card_id: copies} every returned deck must contain (clipped to the copies in the pool);
     `excluded`: card ids no returned deck may contain.  Both are honoured by the MILP (lower bounds / removal from the
     pool), the local search (locked copies are never removed) and the diversity selection.
+    `colors` ("BR"): the only colors a deck may use, basics included; colorless cards always may be played, and a hybrid card when the
+    colors pay for it (`playable_with`).  None or "": any colors.
     `seed` is accepted for API symmetry: the search is deterministic.
     """
     if families is None:
@@ -1362,7 +1428,7 @@ def build(model: SetModel, pool: dict[int, int], fmt: str, n_decks: int = 3, min
 
         return fam_mod.build_families(model, pool, fmt, max_families=max(1, n_decks), progress=progress, cancel=cancel,
                                       start_decks=start_decks, locked=locked, excluded=excluded, n_jobs=n_jobs,
-                                      draw_subset=draw_subset)
+                                      draw_subset=draw_subset, colors=colors)
 
     def prog(f: float, msg: str) -> None:
         if progress:
@@ -1370,7 +1436,7 @@ def build(model: SetModel, pool: dict[int, int], fmt: str, n_decks: int = 3, min
 
     ctx = Ctx(model, fmt)
     prog(0.0, "Enumerating color configurations")
-    prep = prepare(ctx, pool, locked, excluded, start_decks)
+    prep = prepare(ctx, pool, locked, excluded, start_decks, colors)
     pool, nls, nl_bounds, warnings = prep.pool, prep.nls, prep.nl_bounds, list(prep.warnings)
     ranked, spare, top_cfgs = run_search(ctx, prep, n_decks, time_budget, cancel, prog)
 
@@ -1589,9 +1655,9 @@ def model_stamp(set_code: str) -> int | None:
 
 
 def _field_stamp(set_code: str) -> tuple[int, ...]:
-    """Modification times of the files worked out after the model (`sealed_lab.best_decks`, `sealed_lab.deck_speed`), 0 for a missing one."""
+    """Modification times of the files worked out after the model (`sealed_lab.best_decks`, `sealed_lab.deck_speed`, `sealed_lab.deck_fit`), 0 for a missing one."""
     out = []
-    for name in ("best_decks.json", "deck_speed.json"):
+    for name in ("best_decks.json", "deck_speed.json", "deck_fit.npz"):
         try:
             out.append((config.model_dir(set_code) / name).stat().st_mtime_ns)
         except OSError:
@@ -1686,7 +1752,7 @@ def build_ids(set_code: str, pool: dict[int, int], fmt: str = "bo3", n_decks: in
               progress: Progress | None = None, cancel: threading.Event | None = None,
               locked: dict | list | set | None = None, excluded: dict | list | set | None = None,
               families: bool | None = None, n_jobs: int | None = None,
-              draw_subset: tuple[int, ...] | None = None) -> BuildResult:
+              draw_subset: tuple[int, ...] | None = None, colors: str | None = None) -> BuildResult:
     """Like `build_pool` for a pool already resolved to {card_id: copies} (used by the visual builder's rebuild)."""
     model = load_model(set_code)
     if fmt not in model.formats:
@@ -1696,7 +1762,7 @@ def build_ids(set_code: str, pool: dict[int, int], fmt: str = "bo3", n_decks: in
     ex, w2 = _resolve_cards(index, excluded, "excluded")
     out = build(model, pool, fmt, n_decks=n_decks, min_diff=min_diff, progress=progress, cancel=cancel,
                 locked=lk or None, excluded=set(ex) or None, families=families, n_jobs=n_jobs,
-                draw_subset=draw_subset)
+                draw_subset=draw_subset, colors=colors)
     out.pool = {int(k): int(v) for k, v in pool.items() if v > 0 and not index.is_basic.get(int(k), False)}
     out.warnings = w1 + w2 + out.warnings
     return out

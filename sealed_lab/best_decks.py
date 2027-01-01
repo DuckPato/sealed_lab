@@ -80,11 +80,11 @@ def pick(ids: Sequence[str], n: int = N_POOLS) -> list[str]:
 # ---------------------------------------------------------------- stamp and file
 def stamp(set_code: str) -> str | None:
     """Model + builder settings; None when the set has no model with games."""
-    from sealed_lab import deck_help
+    from sealed_lab import deck_fit, deck_help
     from sealed_lab.model import artifact
 
     ms = deck_help._model_stamp(set_code)
-    return None if ms is None else f"{VERSION}|{N_POOLS}|{artifact.CAUTION}|{ms[0]}"
+    return None if ms is None else f"{VERSION}|{N_POOLS}|{artifact.CAUTION}|{ms[0]}{deck_fit.tag(set_code)}"
 
 
 def read(model_dir: Path, set_code: str) -> dict:

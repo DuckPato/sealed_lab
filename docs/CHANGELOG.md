@@ -3,6 +3,23 @@
 What each release changed, newest first. The app offers a new release at start and every 3 hours while it is open
 (from 0.1.5 on); this page is also the text of each release on GitHub.
 
+## 1.6.0 (2027-01-01)
+
+The Deck Builder judges a drafted deck as a whole, and you can choose its colors or compare all ten color pairs.
+
+- **Drafted decks are judged as a whole.** Until now a card had the same value in every deck, apart from themes, curve and mana. The Deck Builder now also knows which cards go together, learned from
+  what players with the same cards played and left in the sideboard, and which cards suit a fast or a slow deck. The games decide how much it counts. Tested with a rule written first at every step: on 600 real drafted pools of the five newest sets, the new decks are about half a point of win rate better (95% range 0.40 to 0.59), with 2 or 3 cards changed.
+  **Why this deck** shows it as *Cards that go together*. Sealed decks are valued as before: there are too few Sealed games to show that it helps.
+- **How the cards fit together**, a new section in the Deck Builder's side panel, for drafted and Sealed decks: cards that go well with the rest, cards most players leave out of such a deck, sideboard cards most
+  players would play, and the five nearest real decks with their records.
+- **Build a deck in the colors you choose.** In the Deck Builder, press the color buttons above the deck and then **Build**: the best deck of the pool with only those colors. Colorless cards are always considered, and
+  a hybrid card counts for each of its colors (*The Duras Sisters* is black in a black-green deck and red in a white-red one). The number of cards the colors can play is beside the button. It replaces
+  *Rebuild around locks*; locking and excluding cards with a right-click still works.
+- **All color pairs**, a new button beside it: the best deck of your pool in each of the ten color pairs, in one table with its win rate, the difference to the deck on the screen and how likely it is the best of
+  the ten. **Open** puts a deck on the screen. It takes about one or two minutes, and the pairs appear as they are ready.
+- **Fixed:** closing the app right after a build could leave an error in the log, because card pictures were still arriving.
+- The five ready-made sets come with everything these need. For a set you calculated yourself, the first drafted deck you build takes about a minute longer, once, and the score's comparison decks follow in the background.
+
 ## 1.5.0 (2026-12-30)
 
 The Deck Builder leaves cards out of decks that do not suit them, and a new page shows which decks play a card and which do not.

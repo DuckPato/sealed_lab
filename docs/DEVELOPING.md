@@ -82,7 +82,7 @@ Bring it here instead (friends' instructions are in `CONTRIBUTING.md`):
 
 ## Pictures in README.md and GETTING_STARTED.md
 `uv run python scripts/showcase_captures.py` retakes the GIFs and pictures in `docs/showcase/` with real cards, from a byte copy of the
-app folder (never My Events or Player.log). `--only sets builder draft report explorer discovery ask` takes some of its parts, which can also run
+app folder (never My Events or Player.log). `--only sets builder event draft report explorer discovery ask` takes some of its parts, which can also run
 side by side; `SEALED_LAB_HOME` points it at another app folder, such as the one a release's sets were built in. Rerun it when a tab changes
 and look at every frame before committing. Each file in
 `docs/showcase/` must be used in README.md or docs/GETTING_STARTED.md (`tests/test_export_public.py` checks it).

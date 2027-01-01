@@ -138,7 +138,7 @@ def fill_sizes(man: dict, files) -> dict:
 
 
 def _copy_set(code: str, out: Path, with_written: bool) -> dict:
-    from sealed_lab import archetype_wins, best_decks, bundled, deck_speed, discovery, color_commitment, config, deck_help, deck_search, draft_insights, draft_provisional, draft_rank_picks, draft_stats, mulligan_summary, play_rates, pool_luck, provisional, splash_economics, written_report
+    from sealed_lab import archetype_wins, best_decks, bundled, deck_fit, deck_speed, discovery, color_commitment, config, deck_help, deck_search, draft_insights, draft_provisional, draft_rank_picks, draft_stats, mulligan_summary, play_rates, pool_luck, provisional, splash_economics, written_report
     from sealed_lab.ingest import registry
 
     dest = out / code
@@ -200,6 +200,9 @@ def _copy_set(code: str, out: Path, with_written: bool) -> dict:
             play_rates.play_rates_df(code, refresh=True, write_dir=dest / "model")
         if (model / "reference.npz").exists() and (cd / "games.parquet").exists() and (cd / "deck_cards.parquet").exists():
             deck_help.ensure_deck_help(code, write_dir=dest / "model")
+            deck_fit.ensure(code)                                    # the best decks are built with it
+            if deck_fit.ready(code):
+                shutil.copy2(deck_fit.path(code), dest / "model" / deck_fit.FILE)
             best_decks.ensure(code, write_dir=dest / "model")
             deck_speed.ensure(code, write_dir=dest / "model")
         if has_local_picks:

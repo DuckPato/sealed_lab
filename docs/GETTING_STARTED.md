@@ -45,6 +45,14 @@ You get one tab for each top deck family the data cannot clearly separate. Drag 
 
 ![Deck Builder with a Reality Fracture (FRA) Arena Direct pool: Event is set to Arena Direct / Qualifier, and the run ends at 7 wins or 2 losses](showcase/event_choice.png)
 
+**Choosing your colors:** above the deck, press the colors you want and then **Build** for the best deck with only those, or press **All color pairs** to see the best deck of all ten pairs side by side. **Open** puts one on the screen, and **Undo** brings the last deck back.
+
+![The best deck of each of the ten color pairs of a Star Trek (TRK) Sealed pool, with win rates](showcase/color_pairs.png)
+
+**How the cards fit together**, also in the panel on the right, compares your deck with what other players do: cards that go well with the rest, cards most players leave out of such a deck, sideboard cards they would play, and the nearest real decks with their records. In a drafted deck the win rate counts how well the cards fit; in Sealed it is information only.
+
+![How the cards fit together for a drafted Star Trek (TRK) White-Blue deck, with the nearest real decks](showcase/deck_fit.png)
+
 *Tip: pick **Draft** in the Deck Builder's **Sealed / Draft** dropdown to build from a drafted pool (the button then reads **Open my latest draft from Arena**), use **More > Import MTGO deck…** for a Magic Online deck, or open **More > Pool trainer** to practice building blind on real 17Lands Sealed pools.*
 
 ---

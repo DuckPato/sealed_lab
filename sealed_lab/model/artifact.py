@@ -11,7 +11,7 @@ import numpy as np
 import polars as pl
 from scipy.special import expit, logit
 
-from sealed_lab import CODE_VERSION, config, play_limits
+from sealed_lab import CODE_VERSION, config, deck_fit, play_limits
 from sealed_lab.model import castability, structure
 from sealed_lab.model import manasim
 from sealed_lab.model.manasim import CardArrays, SimRegime
@@ -204,6 +204,9 @@ class SetModel:
     def theme_slopes(self, fmt: str, draws: bool = False) -> np.ndarray:
         """Slope of every link of `theme` (logit per `decktheme.UNIT` more cards of its kind): (B, K), or (K,) for draw 0."""
         g = np.asarray(self._draws[fmt]["theme"], dtype=float)
+        ft = self.fit(fmt)
+        if ft is not None:                               # part of what the themes measured is how well the cards fit
+            g = g * ft.theme
         return g if draws else g[0]
 
     def theme_term(self, deck: dict[int, int], fmt: str, draws: bool = False) -> np.ndarray:
@@ -218,6 +221,24 @@ class SetModel:
                 cf[c] = v
         g = self.theme_slopes(fmt, True)
         return (g if draws else g[:1]) @ self.theme.values(cf)
+
+    # ----------------------------------------------------------------- how the cards fit together
+    def fit(self, fmt: str) -> "deck_fit.DeckFit | None":
+        """What the rest of a deck does to each card's worth (deck_fit.py; draft formats only), None without it."""
+        return deck_fit.for_model(self, fmt)
+
+    def copies(self, deck: dict[int, int]) -> np.ndarray:
+        """Copies per card id of a deck."""
+        cf = np.zeros(len(self._names))
+        for c, v in deck.items():
+            if v > 0 and 0 <= c < len(cf):
+                cf[c] = v
+        return cf
+
+    def fit_term(self, deck: dict[int, int], fmt: str, draws: bool = False) -> np.ndarray:
+        """Logit of the fit and the speed of a deck's cards, (B,) or (1,); zeros without that layer."""
+        ft, B = self.fit(fmt), self._draws[fmt]["beta"].shape[0] if draws else 1
+        return np.zeros(B) if ft is None else ft.terms(self.copies(deck), B)
 
     # ----------------------------------------------------------------- mulligans
     def has_mull(self, fmt: str) -> bool:
@@ -451,6 +472,7 @@ class SetModel:
             L = L + pt + at
         if self.has_theme(fmt):
             L = L + self.theme_term(deck, fmt, draws)
+        L = L + self.fit_term(deck, fmt, draws)
         L = L + self.mull_cost(deck, fmt, draws)
         return L if draws else float(L[0])
 
@@ -560,6 +582,11 @@ class SetModel:
             cf[ids] = cnt
             Q, b_ = self.theme.quadratic(self.theme_slopes(fmt))
             copy_theme = Q @ cf - b_                     # what one copy of each card adds to the deck-theme term of this deck
+        ft, fit_parts = self.fit(fmt), None
+        if ft is not None:
+            L = L + self.fit_term(deck, fmt, True)
+            fit_parts, copy_fit = ft.parts(self.copies(deck)), sum(ft.cards(self.copies(deck)))
+            copy_theme = copy_fit if copy_theme is None else copy_theme + copy_fit
         mull = self.mull_cost(deck, fmt, True)
         L = L + mull
         q = expit(L)
@@ -638,6 +665,8 @@ class SetModel:
                 breakdown["archetype"] = float(at[0])
         if theme is not None:
             breakdown["themes"] = float(theme[0])
+        if fit_parts is not None:
+            breakdown["fit"], breakdown["speed"] = fit_parts
         quality, q_rank = self.quality(deck, fmt)
         shares = self.score_parts(float(safe[0]), q0, fmt)
         support, sup_err = self._support(deck, fmt)

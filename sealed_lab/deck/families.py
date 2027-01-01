@@ -89,12 +89,13 @@ class _State:
     """One pool's search problem: base context, prepared configurations, one `Ctx` per draw (shared mana-simulation cache)."""
 
     def __init__(self, model: SetModel, fmt: str, pool: dict[int, int], locked: dict[int, int] | None,
-                 excluded: set[int] | None, start_decks: list[dict[int, int]] | None, sim_cache: dict | None = None):
+                 excluded: set[int] | None, start_decks: list[dict[int, int]] | None, sim_cache: dict | None = None,
+                 colors: str | None = None):
         self.model, self.fmt = model, fmt
         self.ctx0 = Ctx(model, fmt)
         if sim_cache is not None:
             self.ctx0._sim_cache = sim_cache
-        self.prep = builder.prepare(self.ctx0, pool, locked, excluded, start_decks)
+        self.prep = builder.prepare(self.ctx0, pool, locked, excluded, start_decks, colors)
         self._ctx: dict[int, Ctx] = {0: self.ctx0}
 
     def ctx(self, draw: int) -> Ctx:
@@ -182,7 +183,7 @@ def _worker_state(job: dict) -> _State:
         if sub is not None:
             model = _slice_model_draws(model, job["fmt"], tuple(int(i) for i in sub))
         st = _W["states"][job["id"]] = _State(model, job["fmt"], job["pool"], job["locked"], set(job["excluded"]),
-                                              job["start_decks"], _W["sim"].setdefault(job["fmt"], {}))
+                                              job["start_decks"], _W["sim"].setdefault(job["fmt"], {}), job.get("colors"))
     return st
 
 
@@ -300,7 +301,7 @@ class _Runner:
                 self._held = True
                 self.n_workers = n
                 self.job = dict(id=uuid.uuid4().hex, set_code=model.set_code, stamp=stamp, fmt=st.fmt, pool=st.prep.pool,
-                                locked=dict(st.ctx0.locked), excluded=sorted(st.ctx0.excluded),
+                                locked=dict(st.ctx0.locked), excluded=sorted(st.ctx0.excluded), colors=st.ctx0.colors,
                                 start_decks=[dict(d) for d in st.prep.start_decks],
                                 draw_subset=draw_subset)
                 with helper_env():
@@ -529,7 +530,7 @@ def core_flex(rep: dict[int, int], decks: list[dict[int, int]], names: list[str]
 def build_families(model: SetModel, pool: dict[int, int], fmt: str, max_families: int = MAX_FAMILIES,
                    progress=None, cancel: threading.Event | None = None, start_decks: list[dict[int, int]] | None = None,
                    locked: dict[int, int] | None = None, excluded: set[int] | None = None, n_jobs: int | None = None,
-                   draw_subset: tuple[int, ...] | None = None) -> BuildResult:
+                   draw_subset: tuple[int, ...] | None = None, colors: str | None = None) -> BuildResult:
     """Deck families for `pool` (see the module docstring).  `BuildResult.decks` = the shown families' representatives (best first),
     `p_best` their P(best), `diffs` their nonland-copy difference to #1, `families` the details."""
     t0 = time.monotonic()
@@ -541,7 +542,7 @@ def build_families(model: SetModel, pool: dict[int, int], fmt: str, max_families
     prog(0.0, "Enumerating color configurations")
     subset = tuple(int(i) for i in draw_subset) if draw_subset is not None else None
     work_model = _slice_model_draws(model, fmt, subset) if subset is not None else model
-    st = _State(work_model, fmt, pool, locked, excluded, start_decks)
+    st = _State(work_model, fmt, pool, locked, excluded, start_decks, colors=colors)
     ctx = st.ctx0
     n_draws = work_model.n_draws(fmt)
     B = n_draws - 1

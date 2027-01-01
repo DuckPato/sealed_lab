@@ -231,6 +231,17 @@ Every tab opens in the visual deck builder (MTGO style): card images in columns,
   type / rarity) and **Then by** (the order inside a column), and a **Split creatures** box beside it (ticked: creatures in their
   own row; unticked: one group): for example the deck by mana value and the sideboard by color. Above the piles:
   resize the cards and toggle the value badge (pp of game win rate; yellow = little data).
+- **Build with your colors:** press the color buttons (W U B R G) above the deck and then **Build**: the best deck of the pool with only those colors,
+  without a splash of another one. None pressed: the best deck in any colors. Colorless cards are always considered, and a card with hybrid mana counts for
+  each of its colors: *The Duras Sisters* (two black-or-red symbols) is a black card in black-green and a red card in white-red. Beside the button is the number
+  of nonland cards the colors can play; with fewer than 21 there is nothing to build, so add a color. The result replaces the deck, and **Undo** brings the last one back.
+  Right-click a card to **lock** it (always played) or **exclude** it (never played).
+- **All color pairs:** the best deck of the pool in each of the ten color pairs, in a table at the top of the side panel: win rate, difference to the deck on
+  the screen, and **Chance best**, how often the pair comes out on top of the ten when the model is fitted again on resampled games. Pairs that share it are too close to call.
+  **Open** puts that deck on the screen, **Undo** brings the last one back. Two colors only, without a splash, so *Build best deck* may still find a better three-color deck.
+  It takes about one or two minutes; the pairs appear as they are ready, and **Stop** keeps the ones that are done.
+
+  ![All color pairs of a pool](showcase/color_pairs.png)
 - **Moving cards:** double-click, drag and drop, or right-click. **Undo** / **Reset**. Drag a card to any column of its own pile,
   or to the empty space at the right for a new column; a card dragged from the other pile lands where you drop it. Cards you
   place stay there; a card that comes in some other way (double-click, Undo) joins the column of its group. **Sort** puts the
@@ -279,14 +290,25 @@ game and match win rate, expected run wins, P(max wins), the run rule, efficienc
 - **Hover any number** for a plain-language explanation: what it is, how it is computed, how to read it.
 - **Why this deck** goes step by step from the average real deck of the format to yours: the biggest cards, lands, curve, colors and mana, each
   as points of win rate. The steps add up exactly to the gap. A drafted deck is compared with the average deck of its own queue, and shows a
-  **Deck themes** step when its cards support each other more (or less) than usual.
+  **Deck themes** step when its cards support each other more (or less) than usual, and a **Cards that go together** step for how well they fit.
+- **How the cards fit together** compares your deck with what players do:
+  - *Go well with the rest*: cards that gain most from the other cards of the deck, and which ones.
+  - *Most players leave these out of such a deck* and *Most players would play these from your sideboard*: worth a second look, not errors.
+  - *Nearest real decks*: the five decks of other players that share most spells with yours, and how they did.
+
+  Each line says how often players with such a deck play the card and how often they play it in these colors in general. Rest the mouse on any card for the same. In a
+  drafted deck the win rate counts it, and the builder looks for decks whose cards fit; in Sealed it is information only, because it could not be shown to help there.
+  [How it works](HOW_IT_WORKS.md#why-a-cards-value-depends-on-the-deck-it-is-in).
+
+  ![How the cards fit together for a drafted Star Trek (TRK) White-Blue deck: cards that go well with the rest, two most players leave out, one from the sideboard, and the nearest real decks](showcase/deck_fit.png)
+
 - **Fast or slow deck:** one line says how long games with these cards last and what playing first is worth, for example *"Slow deck: games last about 9.6 turns
-  (average 9.1). Playing first is worth about +6 points."* It follows your changes, and it is information only: it changes no score and no built deck.
+  (average 9.1). Playing first is worth about +6 points."* It follows your changes.
   Playing first is worth more to a fast deck, but in the five newest sets even the slowest decks gained from it.
   [How it is measured](HOW_IT_WORKS.md#5-what-the-app-does-not-claim).
-- **Once per set you calculated before version 1.2.1:** when you open it here, the app works out the score's comparison decks and the deck speed
-  in the background, about 3 minutes. Until then the score compares with players' decks only (its line says so) and the speed line is missing.
-  Ready-made sets bring both along.
+- **Once per set you calculated before version 1.6.0:** the first time you build a drafted deck of it, the app first works out how its cards go together, about a minute.
+  Afterwards it works out the score's comparison decks again in the background, about 5 minutes; until then the score compares with players' decks only (its line says so).
+  A set calculated before version 1.2.1 gets those and its deck speed when you open it here. Ready-made sets bring all of it along.
 - A list that is not 40 cards is not compared with the best build; the panel says how many cards it has.
 - A card whose mana struggles to cast it (castable on time < 80%) carries a "⚠ 62%" chip.
 - A deck unlike real decks (odd land count, …) gets a "less reliable" caution next to the win rate.

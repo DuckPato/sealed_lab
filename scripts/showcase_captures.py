@@ -39,11 +39,12 @@ SHOWN_DATA_DIR = r"C:\Users\you\Documents\17lands"
 
 # Public anonymous 17Lands TRK events (verified to have 100% real cached art and rich showcase states)
 HERO_POOL_DRAFT_ID = "0014ec34633a45a7ac063cb230e31475"
+EVENT_SET, EVENT_POOL_DRAFT_ID = "FRA", "00109c564279434a80c7b982d477eaa2"          # an Arena Direct pool
 LIVE_DRAFT_ID = "d8b62a947cc54cae80a0d9366d10a0b0"
 EXPLORER_PAIR = "WR"
 ASK_QUESTION = "graph win rate of Conquest Mission against number of artifacts in deck"
 ASK_STILL = "win rate with and without Locutus by number of artifacts"
-PARTS = ("sets", "builder", "draft", "report", "explorer", "discovery", "ask")
+PARTS = ("sets", "builder", "event", "draft", "report", "explorer", "discovery", "ask")
 SETS = ("TRK", "FRA", "HOB", "MSH", "SOS")          # the newest five, as a release ships them: TRK whole, the others for the Sets tab only
 
 # Standalone Pillow GIF encoder invoked via `uv run --with pillow python ...` (zero app dependency)
@@ -202,7 +203,7 @@ def _extract_public_draft(pick_csv: Path, draft_id: str) -> list[dict[str, Any]]
     return [recs[(1, k)] for k in range(1, 15)] + [recs[(2, 1)]]
 
 
-def _build_scratch_home(real_home: Path, scratch_home: Path, set_codes: tuple[str, ...]) -> None:
+def _build_scratch_home(real_home: Path, scratch_home: Path, set_codes: tuple[str, ...], whole: tuple[str, ...] = ()) -> None:
     """Create an isolated byte copy of the requested sets, card art, icons, and sanitized metadata."""
     scratch_home.mkdir(parents=True, exist_ok=True)
     # Copy top-level non-personal JSON caches (NEVER my_events, NEVER set_folders with personal paths)
@@ -223,7 +224,7 @@ def _build_scratch_home(real_home: Path, scratch_home: Path, set_codes: tuple[st
         dst_set.mkdir(parents=True, exist_ok=True)
         _copy_dir_bytes(src_set / "model", dst_set / "model")
         _copy_dir_bytes(src_set / "cache", dst_set / "cache")
-        if sc == "TRK":
+        if sc == "TRK" or sc in whole:
             # Full TRK corpus so Deck Builder, Report (Pool luck), and Deck Search all run natively
             _copy_dir_bytes(src_set / "corpus", dst_set / "corpus")
             _copy_dir_bytes(Path(os.environ.get("SEALED_LAB_SHOWCASE_IMAGES") or real_home / "images") / sc, scratch_home / "images" / sc)
@@ -383,7 +384,7 @@ def main() -> None:
 
     try:
         print("Building pure byte copy of TRK (+ the other sets' status) in scratch temp home...")
-        _build_scratch_home(real_home, scratch_home, SETS)
+        _build_scratch_home(real_home, scratch_home, SETS, (EVENT_SET,) if want("event") else ())
 
         # Configure completely isolated environment BEFORE importing sealed_lab
         os.environ["SEALED_LAB_HOME"] = str(scratch_home)
@@ -826,6 +827,31 @@ def main() -> None:
             grab_checked(win).save(str(out_dir / "builder_details.png"))
             pt.tabs.widget(0).setCurrentIndex(0)
             pump(0.3)
+
+        if want("event"):
+            print("\n[Still] Capturing event_choice.png...")
+            corpus = scratch_home / "sets" / EVENT_SET / "corpus"
+            ev_names = dict(pl.read_parquet(corpus / "cards.parquet").select("card_id", "name").iter_rows())
+            ev_pool = pl.read_parquet(corpus / "pools.parquet").filter(pl.col("draft_id") == EVENT_POOL_DRAFT_ID).sort("card_id")
+            win.resize(*WIN_SIZE)
+            win.set_shared_choice(EVENT_SET, "sealed", "bo1")
+            win.tabs.setCurrentWidget(win.pool_tab)
+            pt = win.pool_tab
+            pt.show_input()
+            text = "Deck\n" + "".join(f"{n} {ev_names[c]}\n" for c, n in ev_pool.select("card_id", "n").iter_rows())
+            pt.text.setPlainText(text)
+            until(lambda: pt.set_code == EVENT_SET and pt._check_snapshot == (EVENT_SET, text) and not pt.check_task.running, 30.0, "pool detected")
+            pt.fmt_bo1.click()
+            pump(0.35)
+            pt.event_choice.setCurrentIndex(1)
+            pt._on_format_clicked(str(pt.event_choice.currentData()))
+            pump(0.35)
+            pt.build_btn.click()
+            until(lambda: pt.result is not None and not pt.task.running and len(pt.builders) >= 1, 120.0, "Arena Direct deck built")
+            pt.builders[0].wait_idle(15000, swaps=True)
+            pt.show_input()
+            pump(0.6)
+            grab_checked(win).save(str(out_dir / "event_choice.png"))
 
         if want("draft"):
             # ------------------------------------------------------------------

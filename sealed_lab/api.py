@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from sealed_lab import config, play_limits
+from sealed_lab import config, deck_fit, play_limits
 from sealed_lab.ingest import registry
 from sealed_lab.ingest.detect import detect_file, expand_paths
 from sealed_lab.types import BuildResult, Cancelled, DeckEval, FileInfo, ScoreResult, SetBusy, SetStatus
@@ -526,6 +526,7 @@ def _precompute_analysis(set_code: str, *, progress: Progress | None = None, can
         _dh.ensure_deck_help(set_code, refresh=True, n_jobs=n_jobs, progress=progress, cancel=cancel)
     except Exception:  # noqa: BLE001 - computed lazily on first Live pick / My Events open instead
         logging.getLogger(__name__).warning("could not precompute deck help of %s", set_code, exc_info=True)
+    deck_fit.ensure(set_code, progress, cancel)                      # (the best decks are built with it)
     try:
         from sealed_lab import best_decks as _bd
 
@@ -874,6 +875,8 @@ def build_pool(set_code: str, text: str, fmt: str = "bo3", n_decks: int = 3, min
     except ImportError as e:
         raise NotImplementedError("deck builder is not implemented yet") from e
     play_limits.ensure(set_code.upper(), progress, cancel)
+    if config.is_draft_format(fmt):
+        deck_fit.ensure(set_code, progress, cancel)
     return builder.build_pool(set_code.upper(), text, fmt, n_decks=n_decks, min_diff=min_diff, progress=progress,
                               cancel=cancel, locked=locked, excluded=excluded, name_overrides=name_overrides)
 
@@ -891,6 +894,8 @@ def score_deck(set_code: str, text: str, fmt: str = "bo3", name_overrides: dict[
         raise NotImplementedError("deck scorer is not implemented yet") from e
     if search:
         play_limits.ensure(set_code.upper())
+    if config.is_draft_format(fmt):
+        deck_fit.ensure(set_code)
     return score.score_deck(set_code.upper(), text, fmt, name_overrides=name_overrides, search=search)
 
 
@@ -1347,8 +1352,10 @@ def prefetch_images(set_code: str, names: list[str]) -> int:
 
 def build_from_pool(set_code: str, pool: dict[int, int], fmt: str = "bo3", n_decks: int = 1, min_diff: int = 10,
                     progress: Progress | None = None, cancel: threading.Event | None = None,
-                    locked: dict | list | set | None = None, excluded: dict | list | set | None = None) -> BuildResult:
-    """`build_pool` for a pool already given as {card_id: copies} (the visual builder's "Rebuild around locks").
+                    locked: dict | list | set | None = None, excluded: dict | list | set | None = None,
+                    colors: str | None = None) -> BuildResult:
+    """`build_pool` for a pool already given as {card_id: copies} (the visual builder's "Build" button).  `colors` ("BR"): the
+    only colors the deck may use, None or "" for any (colorless cards always; a hybrid card when the colors pay for it).
 
     Always the same search as the Pool tab (deck families over the bootstrap draws), also for n_decks=1: the classic
     single search is on average 0.5-0.8 pp worse, so a rebuild without locks could otherwise return a weaker deck than
@@ -1357,9 +1364,34 @@ def build_from_pool(set_code: str, pool: dict[int, int], fmt: str = "bo3", n_dec
 
     _guard(set_code)
     play_limits.ensure(set_code.upper(), progress, cancel)
+    if config.is_draft_format(fmt):
+        deck_fit.ensure(set_code, progress, cancel)
     return builder.build_ids(set_code.upper(), {int(k): int(v) for k, v in pool.items()}, fmt, n_decks=n_decks,
                              min_diff=min_diff, progress=progress, cancel=cancel, locked=locked, excluded=excluded,
-                             families=True)
+                             families=True, colors=colors)
+
+
+def compare_color_pairs(set_code: str, pool: dict[int, int], fmt: str = "bo3", progress: Progress | None = None,
+                        cancel: threading.Event | None = None, locked: dict[int, int] | None = None,
+                        excluded: set[int] | list[int] | None = None, on_row: Callable | None = None) -> list:
+    """The best deck of each of the ten color pairs (`deck.pairs.PairRow`), highest win rate first; `on_row` gets each one when it is done."""
+    from sealed_lab.deck import pairs
+
+    _guard(set_code)
+    play_limits.ensure(set_code.upper(), progress, cancel)
+    if config.is_draft_format(fmt):
+        deck_fit.ensure(set_code, progress, cancel)
+    return pairs.compare(set_code.upper(), {int(k): int(v) for k, v in pool.items()}, fmt, progress, cancel, locked=locked or None,
+                         excluded=set(excluded or ()) or None, on_row=on_row)
+
+
+def playable_count(set_code: str, pool: dict[int, int], colors: str) -> int:
+    """How many nonland cards of the pool a deck of only `colors` can play (colorless and hybrid cards as in `build_from_pool`)."""
+    from sealed_lab.deck import builder
+
+    _guard(set_code)
+    return builder.count_playables(builder.load_model(set_code.upper()), {int(k): int(v) for k, v in pool.items()},
+                                   builder.normal_colors(colors) or builder.COLORS)
 
 
 def explain_deck(set_code: str, deck: dict[int, int], fmt: str = "bo3"):
@@ -1420,6 +1452,15 @@ def synergies(set_code: str, deck: dict[int, int], pool: dict[int, int] | None =
     model = builder.load_model(set_code.upper())
     return insight.synergy_view(model, {int(k): int(v) for k, v in deck.items() if v > 0},
                                 {int(k): int(v) for k, v in (pool or {}).items() if v > 0}, fmt)
+
+
+def deck_fit_view(set_code: str, deck: dict[int, int], pool: dict[int, int] | None = None, fmt: str = "bo3"):
+    """`fitview.FitView`: how often players with such a deck play each card, what it goes with, and the nearest real decks with their records."""
+    from sealed_lab.deck import builder, fitview
+
+    _guard(set_code)
+    return fitview.view(builder.load_model(set_code.upper()), {int(k): int(v) for k, v in deck.items() if v > 0},
+                        {int(k): int(v) for k, v in (pool or {}).items() if v > 0}, fmt)
 
 
 def archetype_of(set_code: str, deck: dict[int, int], fmt: str = "bo3"):
@@ -1571,7 +1612,7 @@ def needs_best_decks(set_code: str) -> bool:
     """True when the score of the set's decks still lacks its second half (`best_decks`), or the panel the deck's speed, and it can be computed."""
     from sealed_lab import best_decks, deck_speed
 
-    return best_decks.needs_compute(set_code) or deck_speed.needs_compute(set_code)
+    return best_decks.needs_compute(set_code) or deck_speed.needs_compute(set_code) or deck_fit.needs_compute(set_code)
 
 
 def ensure_best_decks(set_code: str, progress: Progress | None = None, cancel: threading.Event | None = None, n_jobs: int | None = None) -> bool:
@@ -1583,6 +1624,7 @@ def ensure_best_decks(set_code: str, progress: Progress | None = None, cancel: t
     _guard(set_code)
     speed = False
     if set_code.upper() not in calculating_sets():
+        deck_fit.ensure(set_code, cancel=cancel)                     # (first: the best decks are built with it)
         try:
             speed = deck_speed.ensure(set_code, cancel=cancel)
         except (OSError, ValueError, ArithmeticError, pl.exceptions.PolarsError):

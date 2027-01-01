@@ -39,6 +39,7 @@ from .widgets import (
     MTG_COLORS,
     BreakdownBars,
     Collapsible,
+    ColorPips,
     ElidedCombo,
     ElidedLabel,
     FlowLayout,
@@ -65,6 +66,7 @@ from .workers import TaskController, is_cancelled_exc, record_error
 log = logging.getLogger(__name__)
 
 MIME = "application/x-sealedlab-card"
+MIN_PLAYABLES = 21                       # fewer playable cards than this in the pressed colors: no build (builder.MIN_CASTABLE)
 CARD_RATIO = 680 / 488          # Scryfall "normal" images
 PEEK = 0.155                     # visible share of a card covered by the next one (its title bar)
 HEADER_H = 22
@@ -153,6 +155,15 @@ def value_pp(beta: float, game_wr: float, in_deck: bool) -> float:
 
 # --------------------------------------------------------------------------- images
 
+def _emit_open(sig, *args) -> bool:
+    """Emit from a background thread; False when the window was closed in the meantime (its objects are gone, nobody is listening)."""
+    try:
+        sig.emit(*args)
+    except RuntimeError:
+        return False
+    return True
+
+
 MAX_IMAGES = 400                   # full-size card images kept in memory (least recently used go first)
 
 
@@ -240,7 +251,8 @@ class ImageStore(QObject):
                     img = QImage(str(path))
             except Exception:  # noqa: BLE001 - images are cosmetic
                 log.debug("card image failed for %s", name, exc_info=True)
-            self._loaded.emit(set_code, name, img)
+            if not _emit_open(self._loaded, set_code, name, img):
+                return
 
     def _on_loaded(self, set_code: str, name: str, img: QImage) -> None:
         ck = (set_code, name)
@@ -280,6 +292,7 @@ class PileView(QWidget):
         self.excluded: set[int] = set()         # dimmed with a cross
         self.marks: dict[int, str] = {}         # card_id -> "+" / "-": difference to the compared deck
         self.chips: dict[int, str] = {}         # card_id -> text of a pill ("SB vs UB"): premium sideboard card
+        self.fit_tips: dict[int, str] = {}      # card_id -> how often players with such a deck play it
         self.tips: dict[int, str] = {}          # card_id -> tooltip shown while the mouse is over the card
         self.rarely_played: dict[int, str] = {}  # card_id -> factual play-rate note ("Played in X% of the N Sealed pools...")
         self.values: dict[int, tuple[float, bool]] = {}
@@ -851,6 +864,8 @@ class PileView(QWidget):
             parts.append(H.castable_tip(cp))
         if cid in self.tips:
             parts.append(self.tips[cid])
+        if cid in self.fit_tips:
+            parts.append(self.fit_tips[cid])
         if cid in self.rarely_played and not self._d(cid).get("is_land") and not self._d(cid).get("is_basic"):
             parts.append(escape(self.rarely_played[cid]))
         if not parts:
@@ -894,7 +909,7 @@ class PileView(QWidget):
             m.addSeparator()
             n_in = self.ids.count(cid) if self.zone == "deck" else 0
             lk = QAction("Lock in deck" + (f" (all {n_in} copies)" if n_in > 1 else ""), m)
-            lk.setToolTip("Every deck built by 'Rebuild around locks' contains the locked copies")
+            lk.setToolTip("The Build button always plays the locked copies")
             lk.triggered.connect(lambda: self.lockRequested.emit(cid, "lock"))
             m.addAction(lk)
             if n_in > 1:
@@ -902,7 +917,7 @@ class PileView(QWidget):
                 lk1.triggered.connect(lambda: self.lockRequested.emit(cid, "lock1"))
                 m.addAction(lk1)
             ex = QAction("Exclude from builds", m)
-            ex.setToolTip("'Rebuild around locks' never uses this card; it also leaves the deck now")
+            ex.setToolTip("The Build button never uses this card; it also leaves the deck now")
             ex.triggered.connect(lambda: self.lockRequested.emit(cid, "exclude"))
             m.addAction(ex)
             if cid in self.locks or cid in self.excluded:
@@ -1273,6 +1288,47 @@ class BasicLandStrip(QFrame):
             self.dropRemove.emit(cid)
 
 
+class ColorPicks(QWidget):
+    """Five round color buttons, W U B R G: the colors the next build may use (none pressed: any)."""
+
+    changed = Signal()
+    NAMES = {"W": "white", "U": "blue", "B": "black", "R": "red", "G": "green"}
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(3)
+        d = max(22, round(self.fontMetrics().height() * 1.4))
+        self.buttons: dict[str, QToolButton] = {}
+        for col in "WUBRG":
+            b = QToolButton()
+            b.setText(col)
+            b.setCheckable(True)
+            b.setFixedSize(d, d)
+            b.setAccessibleName(f"Build with {self.NAMES[col]}")
+            b.setToolTip(H.BUILD_COLORS_TIP)
+            ink = "#222" if col == "W" else "#fff"
+            b.setStyleSheet(
+                f"QToolButton {{ border-radius: {d // 2}px; border: 2px solid {MTG_COLORS[col]}; background: transparent; font-weight: bold; padding: 0; }}"
+                f"QToolButton:checked {{ background: {MTG_COLORS[col]}; color: {ink}; }}"
+                f"QToolButton:hover, QToolButton:focus {{ border-color: palette(highlight); }}"
+                "QToolButton:disabled { border-color: palette(mid); color: palette(mid); }")
+            b.toggled.connect(lambda _on: self.changed.emit())
+            lay.addWidget(b)
+            self.buttons[col] = b
+
+    def colors(self) -> str:
+        return "".join(c for c, b in self.buttons.items() if b.isChecked())
+
+    def set_colors(self, colors: str) -> None:
+        for c, b in self.buttons.items():
+            b.blockSignals(True)
+            b.setChecked(c in colors)
+            b.blockSignals(False)
+        self.changed.emit()
+
+
 class BasicSteppers(QWidget):
     """Compact − / + per basic land next to the deck title (the quick way to change the mana base)."""
 
@@ -1429,17 +1485,10 @@ class _Evaluator(QObject):
                     return
                 if not isinstance(exc, SetBusy):
                     record_error(self._label(), traceback.format_exc())
-                self._emit(self.failed, seq, f"{type(exc).__name__}: {exc}")
+                _emit_open(self.failed, seq, f"{type(exc).__name__}: {exc}")
             else:
                 if not self._closed:
-                    self._emit(self.done, seq, res)
-
-    @staticmethod
-    def _emit(sig, *args) -> None:
-        try:
-            sig.emit(*args)
-        except RuntimeError:             # the window was closed while the evaluation ran
-            pass
+                    _emit_open(self.done, seq, res)
 
 
 class _SwapWorker(QObject):
@@ -1485,18 +1534,78 @@ class _SwapWorker(QObject):
                 self._next = None
                 ev = self._cancel = threading.Event()
             try:
-                res = self._fn(payload, ev, lambda r, s=seq: self.partial.emit(s, r))
+                res = self._fn(payload, ev, lambda r, s=seq: _emit_open(self.partial, s, r))
             except Exception as exc:  # noqa: BLE001
                 if not is_cancelled_exc(exc):
                     if not isinstance(exc, SetBusy):
                         record_error(self._label(), traceback.format_exc())
-                    self.failed.emit(seq, f"{type(exc).__name__}: {exc}")
+                    _emit_open(self.failed, seq, f"{type(exc).__name__}: {exc}")
             else:
                 if not ev.is_set():
-                    self.done.emit(seq, res)
+                    _emit_open(self.done, seq, res)
 
 
 # --------------------------------------------------------------------------- the builder
+
+class PairTable(QWidget):
+    """The ten color pairs of a pool: win rate, difference to the deck on the screen, how often it is the best, and an Open button."""
+
+    openRequested = Signal(str)
+    HEADS = ("Colors", "Win rate", "vs this deck", "Chance best", "")
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(10)
+        self._grid.setVerticalSpacing(3)
+        self._grid.setColumnStretch(4, 1)
+        self.open_btns: dict[str, QPushButton] = {}
+        self.cells: dict[str, tuple[str, ...]] = {}              # what each row says (win rate, difference, best, note)
+
+    def _put(self, w: QWidget, *at) -> None:
+        self._grid.addWidget(w, *at)
+        w.show()                                                 # at once: a row added while the panel is open must not wait for the next event
+
+    def set_rows(self, rows: list, deck: dict[int, int], game_wr: float | None) -> None:
+        from sealed_lab.deck.pairs import deck_ids
+
+        while self._grid.count():
+            w = self._grid.takeAt(0).widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+        self.open_btns, self.cells = {}, {}
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        for c, t in enumerate(self.HEADS):
+            self._put(muted(QLabel(t)), 0, c, right if 1 <= c <= 3 else Qt.AlignmentFlag.AlignLeft)
+        for i, r in enumerate(rows, start=1):
+            pips = ColorPips()
+            pips.set_colors(r.colors, "")
+            pips.setToolTip(f"{COLOR_NAMES[r.colors[0]]}-{COLOR_NAMES[r.colors[1]].lower()}: {r.playable} playable cards in the pool")
+            self._put(pips, i, 0)
+            if r.deck is None:
+                self._put(muted(QLabel(r.note)), i, 1, 1, 4)
+                self.cells[r.colors] = (r.note,)
+                continue
+            shown = deck_ids(r.deck) == deck
+            diff = "" if game_wr is None or shown else f"{100 * (r.deck.game_wr - game_wr):+.1f} pp"
+            texts = (pct(r.deck.game_wr), diff, "" if r.p_best is None else f"{100 * r.p_best:.0f}%")
+            for c, t in enumerate(texts, start=1):
+                lab = QLabel(t)
+                if c == 1:
+                    lab.setFont(sized_font(self.font(), 0, bold=True))
+                self._put(lab, i, c, right)
+            if shown:
+                self._put(muted(QLabel("on the screen")), i, 4)
+            else:
+                b = QPushButton("Open")
+                b.setAccessibleName(f"Open the {r.colors} deck")
+                b.clicked.connect(lambda _=False, p=r.colors: self.openRequested.emit(p))
+                self._put(b, i, 4, Qt.AlignmentFlag.AlignLeft)
+                self.open_btns[r.colors] = b
+            self.cells[r.colors] = (*texts, "on the screen" if shown else "")
+
 
 class DeckBuilder(QWidget):
     """Interactive visual builder for one deck drawn from a pool."""
@@ -1507,6 +1616,7 @@ class DeckBuilder(QWidget):
     evaluated = Signal(object)         # DeckEval of the current deck
     previewChanged = Signal(str, str, str, str)   # set code, card name, caption (HTML), tooltip: the Pool tab shows it in its docked preview
     previewCleared = Signal()          # the pointer left the cards (the Pool tab hides its floating preview)
+    _pairRow = Signal(int, object)     # run number, `deck.pairs.PairRow`: one color pair is built (from the worker's thread)
 
     def __init__(self, api: Any, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1530,10 +1640,11 @@ class DeckBuilder(QWidget):
         self._seq = 0
         self._shown_seq = 0
         self._basic_ids: dict[str, int] = {}
-        self.locked: dict[int, int] = {}          # card_id -> copies "Rebuild around locks" must keep
-        self.excluded: set[int] = set()           # cards "Rebuild around locks" must not use
+        self.locked: dict[int, int] = {}          # card_id -> copies the Build button must keep
+        self.excluded: set[int] = set()           # cards the Build button must not use
         self.expl: Any | None = None              # DeckExplanation of the current deck
         self.swaps: Any | None = None             # SwapAnalysis of the current deck (None while being computed)
+        self.fit: Any | None = None               # fitview.FitView of the current deck
         self.syn: Any | None = None               # insight.SynergyView of the current deck
         self.arch: Any | None = None              # insight.ArchetypeMatch of the current deck
         self.plan: Any | None = None              # matchups.SideboardPlan of the current deck (None while being computed)
@@ -1568,11 +1679,21 @@ class DeckBuilder(QWidget):
         self._plan_worker.failed.connect(self._on_plan_failed)
         self._plan_seq = 0
         self._rebuild = TaskController(self)
-        self._rebuild.progress.connect(lambda f, m: self.status.setText(f"Rebuilding… {m}"))
+        self._rebuild.progress.connect(lambda f, m: self.status.setText(f"Building… {m}"))
         self._rebuild.result.connect(self._on_rebuilt)
         self._rebuild.error.connect(self._on_rebuild_error)
         self._rebuild.cancelled.connect(self._on_rebuild_cancelled)
         self._rebuild.ended.connect(self._update_buttons)
+        self.pair_rows: list = []                                 # `deck.pairs.PairRow`s of this pool, as far as they are done
+        self._pairs_for: tuple | None = None                     # the locks / exclusions they were built with
+        self._pairs_run = 0
+        self._pairs_task = TaskController(self)
+        self._pairs_task.progress.connect(lambda f, m: self._pairs_say(f"Building… {m}"))
+        self._pairs_task.result.connect(self._on_pairs_done)
+        self._pairs_task.error.connect(self._on_pairs_error)
+        self._pairs_task.cancelled.connect(lambda: self._pairs_say("Stopped."))
+        self._pairs_task.ended.connect(self._update_buttons)
+        self._pairRow.connect(self._on_pair_row)
         self._build_ui()
 
     # ------------------------------------------------------------------ UI
@@ -1611,14 +1732,17 @@ class DeckBuilder(QWidget):
         self.undo_btn = QPushButton("Undo")
         self.undo_btn.setToolTip("Undo the last change to the deck (Ctrl+Z)")
         self.reset_btn = QPushButton("Reset to build")
-        self.rebuild_btn = QPushButton("Rebuild around locks")
-        self.rebuild_btn.setToolTip("Run the builder again for this pool: locked cards are always in the deck, excluded "
-                                    "cards never.  Right-click a card to lock / exclude it.  The result replaces the deck "
-                                    "(Undo brings the previous one back).")
+        self.color_picks = ColorPicks()
+        self.rebuild_btn = QPushButton()
+        self.color_count = muted(QLabel(""))
+        self.pairs_btn = QPushButton("All color pairs")
+        self.pairs_btn.setToolTip(H.PAIRS_TIP)
+        self._playable = None                                       # cards the pressed colors can play, None: not known or no color pressed
         self.copy_btn = QPushButton("Copy Arena export")
         self.copy_btn.setToolTip("Deck and sideboard (the rest of the pool) in Arena import format (Ctrl+Shift+C)")
         self.copy_msg = muted(QLabel(""))
-        bar.addWidget(self._tool_group(self.undo_btn, self.reset_btn, self.rebuild_btn, self.copy_btn, self.copy_msg))
+        bar.addWidget(self._tool_group(self.color_picks, self.rebuild_btn, self.color_count, self.pairs_btn))
+        bar.addWidget(self._tool_group(self.undo_btn, self.reset_btn, self.copy_btn, self.copy_msg))
         root.addLayout(bar)
 
         self.hsplit = Splitter(Qt.Orientation.Horizontal)
@@ -1704,6 +1828,8 @@ class DeckBuilder(QWidget):
         self.sample_shortcut = self._shortcut("Ctrl+H", self.open_sample_hand)
         self.reset_btn.clicked.connect(self.reset)
         self.rebuild_btn.clicked.connect(self.rebuild)
+        self.color_picks.changed.connect(self._colors_changed)
+        self.pairs_btn.clicked.connect(self.compare_pairs)
         self.copy_btn.clicked.connect(self.copy_export)
         self._update_buttons()
 
@@ -1812,6 +1938,16 @@ class DeckBuilder(QWidget):
         self.preview_caption.setVisible(False)
 
         # ---- sections
+        sec, xl = self._section("pairs", "All color pairs", H.PAIRS_TIP, True)
+        self.pair_table = PairTable()
+        self.pair_table.openRequested.connect(self.open_pair)
+        self.pair_note = muted(QLabel(""))
+        self.pair_note.setWordWrap(True)
+        xl.addWidget(self.pair_table)
+        xl.addWidget(self.pair_note)
+        lay.addWidget(sec)
+        self.pairs_box = sec
+        sec.setVisible(False)
         sec, fl = self._section("family", "Deck family", H.FAMILY_HELP["head"], True)
         self.family_label = TipLabel("")
         fl.addWidget(self.family_label)
@@ -1923,6 +2059,15 @@ class DeckBuilder(QWidget):
         bl.addWidget(self.bars_note)
         lay.addWidget(sec)
 
+        sec, tl = self._section("fit", "How the cards fit together", H.FIT_TIP, True)
+        self.fit_label = QLabel("")
+        self.fit_label.setWordWrap(True)
+        self.fit_label.setTextFormat(Qt.TextFormat.RichText)
+        tl.addWidget(self.fit_label)
+        lay.addWidget(sec)
+        self.fit_box = sec
+        sec.setVisible(False)
+
         sec, yl = self._section("synergies", "Synergies", H.SYNERGY_TIP)
         self.syn_label = QLabel("")
         self.syn_label.setWordWrap(True)
@@ -2005,6 +2150,7 @@ class DeckBuilder(QWidget):
         was = bool(self.frozen)
         self.frozen = note or ""
         if self.frozen:
+            self._pairs_task.cancel()
             self._swap_worker.cancel()
             self._plan_worker.cancel()
             self._swap_timer.stop()
@@ -2083,11 +2229,12 @@ class DeckBuilder(QWidget):
             m.setVisible(not blind)
         self.rule_label.setVisible(not blind)
         if blind:
+            self.pairs_box.setVisible(False)
             self.eff_label.setVisible(False)
             self.speed_label.setVisible(False)
             self.support_box.set_lines([])
             self.arch_label.setVisible(False)
-        for k in ("why", "swaps", "mana", "breakdown", "synergies", "plan", "compare", "family"):
+        for k in ("why", "swaps", "mana", "breakdown", "synergies", "fit", "plan", "compare", "family"):
             if k in self.sections:
                 self.sections[k].setVisible(not blind)
         if blind:
@@ -2122,7 +2269,7 @@ class DeckBuilder(QWidget):
         self._history = []
         self._future = []
         self.locked, self.excluded = {}, set()
-        self.expl = self.swaps = self.syn = self.arch = self.plan = None
+        self.expl = self.swaps = self.syn = self.arch = self.plan = self.fit = None
         self.family, self.fam_meta = None, {}
         self.best_ref = None
         self._plan_worker.cancel()
@@ -2131,6 +2278,7 @@ class DeckBuilder(QWidget):
         self._swap_timer.stop()
         self.deck_pile.castable, self.side_pile.castable = {}, {}
         self.deck_pile.chips, self.deck_pile.tips = {}, {}
+        self.deck_pile.fit_tips, self.side_pile.fit_tips = {}, {}
         self.side_pile.chips, self.side_pile.tips = {}, {}
         self.deck_pile.rarely_played, self.side_pile.rarely_played = {}, {}
         self.status.setText("Blind practice mode: model values and win rates stay hidden until you click Reveal & grade.")
@@ -2205,12 +2353,17 @@ class DeckBuilder(QWidget):
         self.current = deck
         self.locked, self.excluded = {}, set()
         self.expl = self.swaps = None
-        self.syn = self.arch = self.plan = None
+        self.syn = self.arch = self.plan = self.fit = None
         self.family, self.fam_meta = None, {}
         self.best_ref = None
         self._refresh_family()
         self._plan_worker.cancel()
         self._pre_rebuild = None
+        self.color_picks.set_colors("")
+        self._pairs_task.cancel()
+        self._pairs_run += 1
+        self.pair_rows, self._pairs_for = [], None
+        self._refresh_pairs()
         self._show_eval(deck)
         self.store.prefetch(set_code, [self.info[c]["name"] for c in list(self.pool) + list(self.deck) + list(self._basic_ids.values())
                                        if c in self.info])
@@ -2343,6 +2496,7 @@ class DeckBuilder(QWidget):
             else:
                 self.locked[cid] = n
         self.excluded -= {c for c in self.excluded if self.deck.get(c, 0) > 0}
+        self._colors_changed()
 
     def lock_action(self, cid: int, action: str) -> None:
         if self._is_basic(cid):
@@ -2399,11 +2553,28 @@ class DeckBuilder(QWidget):
             self._lock_state_changed()
 
     def _lock_state_changed(self) -> None:
+        self._colors_changed()
+        self._refresh_pairs()
         self._refresh()
         self._request_swaps()
 
+    def _colors_changed(self) -> None:
+        """A color button was pressed: count what those colors can play, and say so when it is too little for a deck."""
+        cols, fn = self.color_picks.colors(), getattr(self.api, "playable_count", None)
+        self._playable = None
+        if cols and fn is not None and self.pool and self.set_code:
+            try:
+                self._playable = int(fn(self.set_code, self._build_pool(), cols))
+            except Exception:  # noqa: BLE001 - only a hint: the build itself reports what is wrong
+                log.debug("playable_count failed", exc_info=True)
+        self._update_buttons()
+
+    def _build_pool(self) -> dict[int, int]:
+        return {c: n for c, n in self.pool.items() if c not in self.excluded}
+
     def rebuild(self) -> None:
-        """Run the builder for this pool with the current locks / exclusions in a worker (button toggles to Cancel)."""
+        """Build the best deck of this pool in a worker: only the pressed colors, and the current locks / exclusions (the button
+        becomes Cancel)."""
         if self._rebuild.running:
             self._rebuild.cancel()
             self.rebuild_btn.setEnabled(False)
@@ -2413,26 +2584,31 @@ class DeckBuilder(QWidget):
             return
         api, sc, fmt = self.api, self.set_code, self.fmt
         pool, locked, excluded = dict(self.pool), dict(self.locked), sorted(self.excluded)
+        colors = self.color_picks.colors()
 
         def job(progress, cancel):
             return api.build_from_pool(sc, pool, fmt, n_decks=1, progress=progress, cancel=cancel,
-                                       locked=locked or None, excluded=excluded or None)
-        self.status.setText("Rebuilding…")
+                                       locked=locked or None, excluded=excluded or None, **({"colors": colors} if colors else {}))
+        self.status.setText("Building…")
         self._rebuild.run(job, label=f"rebuild deck {sc} {fmt}")
         self._update_buttons()
 
     def _on_rebuilt(self, res: object) -> None:
         decks = getattr(res, "decks", None) or []
         if not decks:
-            self.status.setText("The rebuild found no legal deck.")
+            self.status.setText("The build found no legal deck.")
             return
-        ev: DeckEval = decks[0]
+        notes = [w for w in getattr(res, "warnings", []) if "locked" in w or "lock" in w]
+        self._use_build(decks[0], notes)
+
+    def _use_build(self, ev: DeckEval, notes: list[str] = ()) -> None:
+        """Put a built deck on the screen (one undo step) and compare it with the one it replaces."""
         new = {c.card_id: c.count for c in ev.cards if c.card_id is not None}
         before = self.current
         self._pre_rebuild = (dict(self.deck), before)
         if new == self.deck:
             self.status.setText("")
-            temp_flash(self.copy_msg, "Already the best deck that respects the locks", 6000)
+            temp_flash(self.copy_msg, "This is already the best deck" + (" in these colors" if self.color_picks.colors() else ""), 6000)
             self._rebuild_compare_items()
             return
         self._push()
@@ -2442,18 +2618,85 @@ class DeckBuilder(QWidget):
                 self.info[c.card_id] = unknown_info(c.name)
         self._changed()
         self._rebuild_compare_items(select_pre=True)
-        notes = [w for w in getattr(res, "warnings", []) if "locked" in w or "lock" in w]
         gain = 100 * (ev.game_wr - before.game_wr) if before is not None else 0.0
-        temp_flash(self.copy_msg, f"Rebuilt: {gain:+.1f} pp vs the previous deck" + (" · " + " ".join(notes) if notes else ""), 8000)
+        temp_flash(self.copy_msg, f"Built: {gain:+.1f} pp vs the previous deck" + (" · " + " ".join(notes) if notes else ""), 8000)
+
+    # ---- all color pairs
+    PAIRS_NOTE = "Two colors only: no splash, no third color."
+
+    def compare_pairs(self) -> None:
+        """Build the best deck of every color pair in a worker; the table fills as they are ready (the button becomes Stop)."""
+        if self._pairs_task.running:
+            self._pairs_task.cancel()
+            self.pairs_btn.setEnabled(False)
+            return
+        fn = getattr(self.api, "compare_color_pairs", None)
+        if fn is None or not self.pool or self.frozen or self.blind or self._rebuild.running:
+            return
+        sc, fmt, pool, locked, excluded = self.set_code, self.fmt, dict(self.pool), dict(self.locked), sorted(self.excluded)
+        self._pairs_run += 1
+        run = self._pairs_run
+        self.pair_rows, self._pairs_for = [], (locked, excluded)
+
+        def job(progress, cancel):
+            return run, fn(sc, pool, fmt, progress=progress, cancel=cancel, locked=locked or None, excluded=excluded or None,
+                           on_row=lambda r: self._pairRow.emit(run, r))
+        self._pairs_task.run(job, label=f"color pairs {sc} {fmt}")
+        self.pairs_box.set_expanded(True)
+        self._refresh_pairs()
+        self._pairs_say("Building…")
+        self._update_buttons()
+        QTimer.singleShot(0, lambda: self._panel_scroll.ensureWidgetVisible(self.pairs_box))
+
+    def _pairs_say(self, text: str) -> None:
+        self.pair_note.setText(text)
+        self.pair_note.setVisible(bool(text))
+
+    def _on_pair_row(self, run: int, row: object) -> None:
+        from sealed_lab.deck.pairs import ordered
+
+        if run == self._pairs_run:
+            self.pair_rows = ordered([*self.pair_rows, row])
+            self._refresh_pairs()
+
+    def _on_pairs_done(self, res: object) -> None:
+        run, rows = res
+        if run == self._pairs_run:
+            self.pair_rows = list(rows)
+            self._refresh_pairs()
+            self._pairs_say(self.PAIRS_NOTE)
+
+    def _on_pairs_error(self, tb: str) -> None:
+        from .widgets import short_error
+
+        self._pairs_say("The comparison failed.")
+        self.errorOccurred.emit(short_error(tb), tb)
+
+    def _refresh_pairs(self, game_wr: float | None = None) -> None:
+        """Show the finished pairs against the deck on the screen; `game_wr`: its win rate (default: the one last evaluated)."""
+        on = bool(self.pair_rows) or self._pairs_task.running
+        self.pairs_box.setVisible(on and not self.blind and self._pairs_for is not None)
+        if game_wr is None and self.current is not None:
+            game_wr = self.current.game_wr
+        self.pair_table.set_rows(self.pair_rows, self.deck, game_wr)
+        if self.pair_rows and not self._pairs_task.running:
+            same = self._pairs_for == (self.locked, sorted(self.excluded))
+            self._pairs_say(self.PAIRS_NOTE if same else "The locked or excluded cards have changed: press All color pairs again.")
+
+    def open_pair(self, colors: str) -> None:
+        """Put the best deck of the color pair `colors` on the screen (one undo step)."""
+        row = next((r for r in self.pair_rows if r.colors == colors and r.deck is not None), None)
+        if row is not None and not self.frozen:
+            self._use_build(row.deck)
 
     def _on_rebuild_error(self, tb: str) -> None:
         from .widgets import short_error
 
-        self.status.setText("Rebuild failed.")
+        self.status.setText("Build failed.")
         self.errorOccurred.emit(short_error(tb), tb)
 
     def _on_rebuild_cancelled(self) -> None:
-        self.status.setText("Rebuild cancelled.")
+        self.status.setText("Build cancelled.")
 
     # ------------------------------------------------------------------ evaluation
     def _evaluate(self, deck: dict[int, int]) -> tuple[DeckEval, Any]:
@@ -2461,7 +2704,7 @@ class DeckBuilder(QWidget):
         if fn is None:
             raise RuntimeError("this backend cannot evaluate decks")
         ev = fn(self.set_code, deck, self.fmt)
-        expl = syn = arch = None
+        expl = syn = arch = fit = None
         side_vals = None
         cvf = getattr(self.api, "card_values", None)
         if cvf is not None and self.pool:
@@ -2488,7 +2731,13 @@ class DeckBuilder(QWidget):
                 arch = af(self.set_code, deck, self.fmt)
             except Exception:  # noqa: BLE001 - optional
                 log.debug("archetype_of failed", exc_info=True)
-        return ev, expl, syn, arch, side_vals
+        vf = getattr(self.api, "deck_fit_view", None)
+        if vf is not None:
+            try:
+                fit = vf(self.set_code, deck, dict(self.pool), self.fmt)
+            except Exception:  # noqa: BLE001 - optional
+                log.debug("deck_fit_view failed", exc_info=True)
+        return ev, expl, syn, arch, side_vals, fit
 
     def _submit(self) -> None:
         if self.blind:
@@ -2505,11 +2754,12 @@ class DeckBuilder(QWidget):
         if seq < self._shown_seq:
             return
         self._shown_seq = seq
-        res, self.expl, self.syn, self.arch, self.side_vals = res  # type: ignore[misc]
+        res, self.expl, self.syn, self.arch, self.side_vals, self.fit = res  # type: ignore[misc]
         self.current = res  # type: ignore[assignment]
         self._show_eval(res)  # type: ignore[arg-type]
         self._refresh_explain()
         self._refresh_insight()
+        self._refresh_fit()
         self._refresh_values()
         self._update_compare()
         if seq == self._seq:
@@ -2537,6 +2787,7 @@ class DeckBuilder(QWidget):
         for w in (self._swap_worker, self._plan_worker):
             w.cancel()
         self._evaluator.shutdown(3000)      # the deck-evaluation thread must not outlive its page either
+        self._pairs_task.shutdown(3000)
         self._rebuild.shutdown(3000)        # a running rebuild thread must not be destroyed with the page (detached if stuck)
         line = getattr(self, "archetype_line", None)
         if line is not None:
@@ -2703,6 +2954,42 @@ class DeckBuilder(QWidget):
             self.syn_label.setText("<br>".join(lines))
             self.syn_box.set_title(f"Synergies  ·  {len(v.present)} in this deck, {len(v.candidates)} to add")
 
+    def _refresh_fit(self) -> None:
+        """What goes together in this deck, what players with such a deck leave out or would add, and the nearest real decks."""
+        v = self.fit
+        self.fit_box.setVisible(v is not None and not self.blind)
+        self.deck_pile.fit_tips, self.side_pile.fit_tips = {}, {}
+        if v is None:
+            return
+        if v.status != "ok":
+            self.fit_label.setText(muted_html(v.message))
+            self.fit_box.set_title("How the cards fit together")
+            return
+        name = lambda c: escape(self._card_name(c))  # noqa: E731
+        for cid, r in v.rows.items():
+            (self.deck_pile if r.in_deck else self.side_pile).fit_tips[cid] = H.fit_card_line(r, name)
+        out, add = v.doubtful(), v.missing()
+        good, warn = semantic()["good"].name(), semantic()["warn"].name()
+        lines: list[str] = []
+
+        def block(title: str, color: str, rows: list, more: int = 5) -> None:
+            if rows:
+                lines.append(f"<b style='color:{color}'>{title}</b>")
+                lines.extend(H.fit_row(r, name) for r in rows[:more])
+
+        block("Go well with the rest", good, v.best())
+        block("Most players leave these out of such a deck", warn, out)
+        block("Most players would play these from your sideboard", warn, add)
+        if not lines:
+            lines.append(muted_html("Nothing stands out: every card is about as welcome here as in any deck of these colors."))
+        if v.near:
+            lines.append("<b>Nearest real decks</b>")
+            lines.extend(H.near_row(d) for d in v.near)
+        lines.append(muted_html(H.fit_use(v.counted)))
+        self.fit_label.setText("<br>".join(lines))
+        n = len(out) + len(add)
+        self.fit_box.set_title("How the cards fit together" + (f"  ·  {n} to look at" if n else ""))
+
     def _plan_visible(self) -> bool:
         return self.fmt in ("bo3", "dbo3") and getattr(self.api, "sideboard_plan", None) is not None
 
@@ -2790,7 +3077,7 @@ class DeckBuilder(QWidget):
         for k, (label, _ev) in enumerate(self.alts):
             self.compare_combo.addItem(label, f"alt{k}")
         if self._pre_rebuild is not None:
-            self.compare_combo.addItem("Deck before the last rebuild", "pre")
+            self.compare_combo.addItem("Deck before the last build", "pre")
         self.compare_combo.addItem("(none)", "none")
         want = "pre" if select_pre and self._pre_rebuild is not None else cur
         i = self.compare_combo.findData(want)
@@ -2803,7 +3090,7 @@ class DeckBuilder(QWidget):
         if key == "orig":
             return f"the {self.origin_label}" if not self.origin_label.startswith("your") else self.origin_label, dict(self.orig), self.orig_eval
         if key == "pre" and self._pre_rebuild is not None:
-            return "the deck before the rebuild", dict(self._pre_rebuild[0]), self._pre_rebuild[1]
+            return "the deck before the build", dict(self._pre_rebuild[0]), self._pre_rebuild[1]
         if isinstance(key, str) and key.startswith("alt"):
             label, ev = self.alts[int(key[3:])]
             d: dict[int, int] = {}
@@ -3013,6 +3300,7 @@ class DeckBuilder(QWidget):
             self._tiles.addWidget(m, i // 2, i % 2, 1, 2 if last else 1)
 
     def _show_eval(self, d: DeckEval) -> None:
+        self._refresh_pairs(d.game_wr)
         ref = self.expl.start_wr if self.expl is not None else None
         sup = list(getattr(d, "support", None) or [])
         sub = pct_interval(d.game_wr_lo, d.game_wr_hi)
@@ -3149,8 +3437,18 @@ class DeckBuilder(QWidget):
         self.undo_btn.setToolTip("Undo the last change to the deck (Ctrl+Z)" + ("; Ctrl+Y redoes it" if self._future else ""))
         self.reset_btn.setEnabled(self.deck != self.orig)
         running = self._rebuild.running
-        self.rebuild_btn.setText("Cancel rebuild" if running else "Rebuild around locks")
-        self.rebuild_btn.setEnabled(not self.blind and getattr(self.api, "build_from_pool", None) is not None and bool(self.pool))
+        cols = self.color_picks.colors()
+        few = self._playable is not None and self._playable < MIN_PLAYABLES
+        can = not self.blind and getattr(self.api, "build_from_pool", None) is not None and bool(self.pool)
+        self.rebuild_btn.setText("Cancel build" if running else f"Build {cols} deck" if cols else "Build best deck")
+        self.rebuild_btn.setToolTip(H.build_tip(cols, self._playable, few))
+        pairs = self._pairs_task.running
+        self.rebuild_btn.setEnabled(can and not pairs and (running or not few))
+        self.pairs_btn.setText("Stop" if pairs else "All color pairs")
+        self.pairs_btn.setEnabled(can and not running and getattr(self.api, "compare_color_pairs", None) is not None)
+        self.color_picks.setEnabled(can and not running)
+        self.color_count.setText("" if self._playable is None else f"{self._playable} cards" + (": too few" if few else ""))
+        self.color_count.setToolTip(H.build_tip(cols, self._playable, few))
 
     # ------------------------------------------------------------------ export
     def export_text(self) -> str:

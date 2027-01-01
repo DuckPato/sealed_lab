@@ -72,7 +72,7 @@ The **Meta map** places every color pair by how often it wins and how many peopl
 
 ### Edit decks live, test opening hands, and switch to Night mode
 
-Move any card between your deck and sideboard to see win rate, mana curve, and casting odds update right away, and read **why** a deck scores as it does. Deal practice opening hands with Arena's Best-of-1 hand smoother, practice building blind in **Pool trainer**, track your own runs in **My Events**, and switch between **Day** and **Night** themes anytime.
+Move any card between your deck and sideboard to see win rate, mana curve, and casting odds update right away, and read **why** a deck scores as it does. Press the colors you want to get the best deck in them, or compare **all ten color pairs** of your pool side by side. See which of your cards go together, and which ones other players would leave out of such a deck. Deal practice opening hands with Arena's Best-of-1 hand smoother, practice building blind in **Pool trainer**, track your own runs in **My Events**, and switch between **Day** and **Night** themes anytime.
 
 <p align="center">
   <img src="docs/showcase/showcase_night.png" alt="Limited Lab Deck Builder in Night theme showing a Star Trek (TRK) Black-Green Sealed deck" width="900">

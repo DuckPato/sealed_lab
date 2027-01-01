@@ -1898,13 +1898,13 @@ def test_builder_locks_exclusions_and_rebuild(win, monkeypatch):
     # rebuild around the locks in a worker
     b.rebuild_btn.click()
     wait_until(lambda: b._rebuild.running, what="rebuild start")
-    assert b.rebuild_btn.text() == "Cancel rebuild"
+    assert b.rebuild_btn.text() == "Cancel build"
     wait_until(lambda: not b._rebuild.running, what="rebuild end")
     b.wait_idle(5000, swaps=True)
-    assert b.rebuild_btn.text() == "Rebuild around locks"
+    assert b.rebuild_btn.text() == "Build best deck"
     assert b.deck.get(lock_id, 0) >= b.locked[lock_id] and keep_id not in b.deck and sum(b.deck.values()) == 40
     assert lock_id in b.locked and keep_id in b.excluded                # locks survive the rebuild
-    assert "Rebuilt" in b.copy_msg.text() or "best deck" in b.copy_msg.text()
+    assert "Built" in b.copy_msg.text() or "best deck" in b.copy_msg.text()
     # undo restores the previous deck, locks stay
     b.undo()
     assert sum(b.deck.values()) == 40
@@ -1925,6 +1925,113 @@ def test_builder_locks_exclusions_and_rebuild(win, monkeypatch):
     wait_until(lambda: b.rebuild_btn.isEnabled(), what="button enabled again")
 
 
+def test_builder_builds_only_the_pressed_colors(win, monkeypatch):
+    b = _builder(win)
+    calls = []
+    real = fake_api.build_from_pool
+    monkeypatch.setattr(fake_api, "build_from_pool", lambda *a, **k: calls.append(k.get("colors")) or real(*a, **k))
+    counts = {"W": 12, "WR": 27}
+    monkeypatch.setattr(fake_api, "playable_count", lambda sc, pool, cols: counts[cols])
+    picks = b.color_picks.buttons
+    assert b.rebuild_btn.text() == "Build best deck" and not b.color_count.text()
+    # one color alone cannot fill a deck: said at once, and there is nothing to press
+    picks["W"].click()
+    assert b.rebuild_btn.text() == "Build W deck" and not b.rebuild_btn.isEnabled() and b.color_count.text() == "12 cards: too few"
+    picks["R"].click()
+    assert b.rebuild_btn.text() == "Build WR deck" and b.rebuild_btn.isEnabled() and b.color_count.text() == "27 cards"
+    b.rebuild_btn.click()
+    wait_until(lambda: b._rebuild.running, what="build start")
+    assert not b.color_picks.isEnabled()
+    wait_until(lambda: not b._rebuild.running, what="build end")
+    b.wait_idle(5000)
+    cols = {c for cid in b.deck for c in b.info[cid]["colors"] if not b._is_basic(cid)}
+    assert calls == ["WR"] and cols <= {"W", "R"} and sum(b.deck.values()) == 40
+    assert b.color_picks.colors() == "WR" and b.color_picks.isEnabled()                 # the colors stay pressed for the next build
+    picks["W"].click()
+    picks["R"].click()
+    assert b.rebuild_btn.text() == "Build best deck" and not b.color_count.text()
+
+
+def test_background_threads_end_quietly_when_the_window_is_gone(tmp_path, monkeypatch):
+    """Closing the app right after a build: pictures and the swap list still arrive, but their window no longer exists."""
+    import threading
+
+    import shiboken6
+
+    from sealed_lab.gui import deckbuilder as D
+
+    errors = []
+    monkeypatch.setattr(threading, "excepthook", lambda a: errors.append(a.exc_value))
+    go, started = threading.Event(), threading.Event()
+
+    class Api:
+        def card_image(self, set_code, name):
+            started.set()
+            go.wait(10)
+            return None
+
+    store = D.ImageStore(Api())
+    assert store.pixmap("TST", "A", 100) is None
+    images = store._thread
+
+    def slow(payload, cancel, partial):
+        go.wait(10)
+        partial("part")
+        return "done"
+
+    swaps = D._SwapWorker(slow)
+    swaps.submit(1, None)
+    swap_thread = swaps._thread
+    assert started.wait(10)
+    shiboken6.delete(store)
+    shiboken6.delete(swaps)
+    go.set()
+    images.join(10)
+    assert not images.is_alive()
+    swap_thread.join(0.5)                                  # (it waits up to 30 s for more work, then ends)
+    assert errors == []
+
+
+def test_builder_compares_all_color_pairs(win, monkeypatch):
+    b = _builder(win)
+    b.wait_idle(5000)
+    deck0 = dict(b.deck)
+    assert b.pairs_box.isHidden() and b.pairs_btn.text() == "All color pairs"
+    b.pairs_btn.click()
+    assert b.pairs_btn.text() == "Stop" and not b.rebuild_btn.isEnabled() and not b.pairs_box.isHidden()
+    wait_until(lambda: not b._pairs_task.running, what="pairs done", timeout=20)
+    b.wait_idle(5000)
+    assert len(b.pair_rows) == 10 and b.pairs_btn.text() == "All color pairs" and b.rebuild_btn.isEnabled() and b.deck == deck0
+    wrs = [r.deck.game_wr for r in b.pair_rows if r.deck is not None]
+    assert wrs and wrs == sorted(wrs, reverse=True) and "no splash" in b.pair_note.text()
+    top = next(iter(b.pair_table.open_btns))
+    row = next(r for r in b.pair_rows if r.colors == top)
+    assert b.pair_table.cells[top][1] == f"{100 * (row.deck.game_wr - b.current.game_wr):+.1f} pp"
+    QApplication.processEvents()
+    assert b.pair_table.open_btns[top].isVisibleTo(b)                                   # the rows are shown, not only laid out
+    # Open puts the deck on the screen; the row says so; Undo brings the old one back
+    b.pair_table.open_btns[top].click()
+    b.wait_idle(5000)
+    assert b.deck == {c.card_id: c.count for c in row.deck.cards} and b.pair_table.cells[top][-1] == "on the screen"
+    b.undo()
+    b.wait_idle(5000)
+    assert b.deck == deck0 and top in b.pair_table.open_btns
+    # the table says when it no longer fits the locks
+    b.lock_card(next(c for c in b.deck if not b._is_basic(c)))
+    assert "press All color pairs again" in b.pair_note.text()
+    b.clear_locks()
+    assert "no splash" in b.pair_note.text()
+    # Stop keeps what is done, and a new pool starts without a table
+    monkeypatch.setenv("SEALED_LAB_FAKE_DELAY", "0.08")
+    b.pairs_btn.click()
+    wait_until(lambda: len(b.pair_rows) >= 1, what="first pair", timeout=20)
+    b.pairs_btn.click()
+    wait_until(lambda: not b._pairs_task.running, what="stopped", timeout=20)
+    assert 1 <= len(b.pair_rows) < 10 and b.pair_note.text() == "Stopped."
+    b.load(b.set_code, b.fmt, b.orig_eval, b.pool, b.info, None)
+    assert not b.pair_rows and b.pairs_box.isHidden()
+
+
 def test_builder_rebuild_can_be_cancelled(win, monkeypatch):
     monkeypatch.setenv("SEALED_LAB_FAKE_DELAY", "0.08")
     b = _builder(win)
@@ -1933,7 +2040,7 @@ def test_builder_rebuild_can_be_cancelled(win, monkeypatch):
     deck0 = dict(b.deck)
     b.rebuild_btn.click()                                           # second click = cancel
     wait_until(lambda: not b._rebuild.running, what="rebuild cancelled")
-    assert b.status.text() == "Rebuild cancelled." and b.deck == deck0
+    assert b.status.text() == "Build cancelled." and b.deck == deck0
 
 
 def test_builder_compare_with_other_builds(win):
@@ -2093,6 +2200,25 @@ def test_builder_archetype_synergies_and_sideboard_chips(win):
     b.fmt = "bo1"
     b._refresh_plan_ui()
     assert b.plan_box.isHidden() and not b.side_pile.chips
+
+
+def test_builder_shows_how_the_cards_fit_together(win, monkeypatch):
+    b = _builder(win)
+    v = b.fit
+    assert v.status == "ok" and b.fit_box.isVisibleTo(b) and len(v.near) == 5
+    txt = b.fit_label.text()
+    assert "Nearest real decks" in txt and "7–1" in txt
+    assert ("counts this" in txt) is v.counted and ("For information" in txt) is not v.counted
+    for rows, head in ((v.doubtful(), "leave these out"), (v.missing(), "would play these")):
+        assert (head in txt) is bool(rows)
+        assert all(b._card_name(r.card).split(",")[0] in txt for r in rows[:1])
+    cid = next(c for c, r in v.rows.items() if r.in_deck)
+    assert "In a deck like this" in b.deck_pile.tip_for(cid)
+    monkeypatch.setattr(fake_api, "fit_mode", "off")
+    b.rescore()
+    b.wait_idle(5000)
+    wait_until(lambda: b.fit.status == "off", what="no fit numbers")
+    assert "too few drafts" in b.fit_label.text() and not b.deck_pile.fit_tips
 
 
 def test_builder_says_plainly_when_data_do_not_support_matchups(win, monkeypatch):

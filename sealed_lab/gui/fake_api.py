@@ -3182,9 +3182,11 @@ def _ids_of(spec) -> dict[int, int]:
 
 
 def build_from_pool(set_code: str, pool: dict[int, int], fmt: str = "bo3", n_decks: int = 1, min_diff: int = 10,
-                    progress=None, cancel=None, locked=None, excluded=None) -> BuildResult:
-    """Fake builder honouring locks / exclusions: locked cards first, then the best remaining spells by toy beta."""
+                    progress=None, cancel=None, locked=None, excluded=None, colors=None) -> BuildResult:
+    """Fake builder honouring locks / exclusions / colors: locked cards first, then the best remaining spells by toy beta."""
     _guard(set_code)
+    if colors:
+        pool = {i: n for i, n in pool.items() if i in _CARDS and set(_CARDS[i]["colors"]) <= set(colors)}
     lk, ex = _ids_of(locked), set(_ids_of(excluded))
     clash = [i for i in lk if i in ex]
     if clash:
@@ -3199,15 +3201,43 @@ def build_from_pool(set_code: str, pool: dict[int, int], fmt: str = "bo3", n_dec
     for i in sorted(spells, key=lambda c: -_beta(c)):
         while deck.get(i, 0) < spells[i] and sum(deck.values()) < 23:
             deck[i] = deck.get(i, 0) + 1
-    deck[_BASIC_ID["W"]] = 9
-    deck[_BASIC_ID["U"]] = 40 - sum(deck.values())
+    cols = (colors or "WU") + (colors or "WU")
+    deck[_BASIC_ID[cols[0]]] = 9
+    deck[_BASIC_ID[cols[1]]] = deck.get(_BASIC_ID[cols[1]], 0) + 40 - sum(deck.values())
     ev = evaluate_deck(set_code, deck, fmt)
-    ev.colors = "WU"
+    ev.colors = colors or "WU"
     if progress:
         progress(1.0, "Done")
     warns = [f"{sum(lk.values())} locked card copies in every deck"] if lk else []
     return BuildResult(set_code=set_code, fmt=fmt, decks=[ev], p_best=[1.0], diffs=[0], pool_unmatched=[], warnings=warns,
                        pool={int(k): int(v) for k, v in pool.items() if k in _CARDS and _CARDS[k]["name"] not in _BASICS.values()})
+
+
+def compare_color_pairs(set_code: str, pool: dict[int, int], fmt: str = "bo3", progress=None, cancel=None, locked=None, excluded=None,
+                        on_row=None) -> list:
+    """The fake builder once per color pair; a pair with fewer than 3 cards of its own has no deck."""
+    from sealed_lab.deck import pairs
+
+    rows = []
+    for k, p in enumerate(pairs.PAIRS):
+        if progress:
+            progress(k / 10, f"{p} ({k + 1} of 10)")
+        r = pairs.PairRow(p, playable_count(set_code, pool, p))
+        if sum(n for i, n in pool.items() if i in _CARDS and not _CARDS[i]["is_land"] and set(_CARDS[i]["colors"]) & set(p)) < 3:
+            r.note = "too few cards"
+        else:
+            r.deck = build_from_pool(set_code, pool, fmt, cancel=cancel, locked=locked, excluded=excluded, colors=p).decks[0]
+        rows.append(r)
+        if on_row:
+            on_row(r)
+    done = [r for r in rows if r.deck is not None]
+    for r in done:
+        r.p_best = 1.0 / len(done)
+    return pairs.ordered(rows)
+
+
+def playable_count(set_code: str, pool: dict[int, int], colors: str) -> int:
+    return sum(n for i, n in pool.items() if i in _CARDS and not _CARDS[i]["is_land"] and set(_CARDS[i]["colors"]) <= set(colors or "WUBRG"))
 
 
 def _toy_logit(deck: dict[int, int]) -> float:
@@ -3317,6 +3347,29 @@ def model_components(set_code: str) -> dict:
             "matchups": dict(mode="pooled", applied=matchups_mode == "ok", reason="fake", gain={}, applied_formats=["bo3"], source={"bo3": "pooled"}),
             "manasim": dict(mode="auto", applied=False, reason="fake", gain={}, version=1),
             "extra_draft": dict(mode="auto", available=False, applied=False, reason="fake", gain={})}
+
+
+fit_mode = "ok"            # "ok" | "off"
+
+
+def deck_fit_view(set_code: str, deck: dict[int, int], pool: dict[int, int] | None = None, fmt: str = "bo3"):
+    """Toy `fitview.FitView`: some deterministic cards fit the deck well or badly; five made-up nearest decks."""
+    _guard(set_code)
+    from sealed_lab import config
+    from sealed_lab.deck.fitview import FitRow, FitView, NearDeck
+
+    if fit_mode != "ok":
+        return FitView("off", "This set has too few drafts to say which cards go together.")
+    counted = config.is_draft_format(fmt)
+    out = FitView("ok", counted=counted)
+    spells = sorted(i for i in deck if i in _CARDS and not _CARDS[i]["is_land"])
+    for c in sorted({*spells, *(i for i in (pool or {}) if i in _CARDS and not _CARDS[i]["is_land"])}):
+        usual, gap = 0.35 + 0.05 * (c * 7 % 11), 0.04 * (c * 5 % 9 - 4)
+        others = [s for s in spells if s != c]
+        out.rows[c] = FitRow(card=c, in_deck=c in deck, chance=min(max(usual + gap, 0.02), 0.98), usual=usual, pp=6 * gap if counted else None,
+                             good=others[c % 3:c % 3 + 2], bad=others[-2:])
+    out.near = [NearDeck(shared=14 - k, spells=len(spells), colors="WU", event="PremierDraft" if counted else "Sealed", wins=7 - k, losses=min(k + 1, 3), missing=[]) for k in range(5)]
+    return out
 
 
 def synergies(set_code: str, deck: dict[int, int], pool: dict[int, int] | None = None, fmt: str = "bo3"):

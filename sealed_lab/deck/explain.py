@@ -38,7 +38,7 @@ from typing import Callable
 import numpy as np
 from scipy.special import expit
 
-from sealed_lab import config, play_limits
+from sealed_lab import config, deck_fit, play_limits
 
 log = logging.getLogger(__name__)
 
@@ -129,6 +129,7 @@ class RefStats:
     arch_mean: float = 0.0        # E[archetype-conditional term]
     mull_mean: float = 0.0        # E[expected mulligan cost of the real builds] (0 for a model without the mulligan term)
     theme_mean: float = 0.0       # E[deck-theme term] over the real builds (0 without that layer)
+    fit_mean: float = 0.0         # the same of how the cards fit together (`deck_fit`)
 
 
 def _stamp(model) -> list:
@@ -138,7 +139,7 @@ def _stamp(model) -> list:
             out.append(p.stat().st_mtime_ns)
         except OSError:
             out.append(0)
-    return out
+    return out + [deck_fit.tag(model.set_code)]
 
 
 def _cache_file(model, fmt: str):
@@ -150,7 +151,7 @@ def _from_json(d: dict, fmt: str) -> RefStats:
                     spell_beta=float(d["spell_beta"]), n_spells=float(d["n_spells"]), nbl_mean=float(d["nbl_mean"]),
                     start_logit=float(d["start_logit"]), source=str(d.get("source", "")), pair_mean=float(d.get("pair_mean", 0.0)),
                     arch_mean=float(d.get("arch_mean", 0.0)), mull_mean=float(d.get("mull_mean", 0.0)),
-                    theme_mean=float(d.get("theme_mean", 0.0)))
+                    theme_mean=float(d.get("theme_mean", 0.0)), fit_mean=float(d.get("fit_mean", 0.0)))
 
 
 def compute_ref_stats(model, fmt: str, max_sample: int = 400) -> RefStats:
@@ -247,10 +248,11 @@ def compute_ref_stats(model, fmt: str, max_sample: int = 400) -> RefStats:
     pair_mean, arch_mean = _extra_means(model, fmt, idx, cid, n, w, K)
     mull_mean = _mull_mean(model, fmt, idx, cid, n, w, K)
     theme_mean = _theme_mean(model, fmt, idx, cid, n, w, K)
-    start = ref0 + S_sp + S_nbl + float(theta @ z_mean) + pair_mean + arch_mean + mull_mean + theme_mean
+    fit_mean = _fit_mean(model, fmt, idx, cid, n, w, K)
+    start = ref0 + S_sp + S_nbl + float(theta @ z_mean) + pair_mean + arch_mean + mull_mean + theme_mean + fit_mean
     return RefStats(fmt=fmt, n_builds=int(mult.sum()), z_mean=np.asarray(z_mean, dtype=float), card_mean=S_sp + S_nbl,
                     spell_beta=b_spell, n_spells=N_sp, nbl_mean=S_nbl, start_logit=start, source=source, pair_mean=pair_mean,
-                    arch_mean=arch_mean, mull_mean=mull_mean, theme_mean=theme_mean)
+                    arch_mean=arch_mean, mull_mean=mull_mean, theme_mean=theme_mean, fit_mean=fit_mean)
 
 
 
@@ -345,10 +347,11 @@ def _compute_ref_stats_sampled(model, fmt: str, keys, idx, cid, n, w, max_sample
     theta = model._draws[fmt]["theta"][0]
     ref0 = float(model._draws[fmt]["ref"][0])
     mull_mean, theme_mean = float(np.mean(mu_s)), float(np.mean(th_s))
-    start = ref0 + S_sp + S_nbl + float(theta @ z_mean) + mull_mean + theme_mean
+    fit_mean = _fit_mean(model, fmt, idx, cid, n, w, K)
+    start = ref0 + S_sp + S_nbl + float(theta @ z_mean) + mull_mean + theme_mean + fit_mean
     return RefStats(fmt=fmt, n_builds=int(len(pick)), z_mean=np.asarray(z_mean, dtype=float), card_mean=S_sp + S_nbl,
                     spell_beta=S_sp / N_sp if N_sp > 0 else 0.0, n_spells=N_sp, nbl_mean=S_nbl, start_logit=start,
-                    source=f"sample of {len(pick)} builds (no castability cache)", mull_mean=mull_mean, theme_mean=theme_mean)
+                    source=f"sample of {len(pick)} builds (no castability cache)", mull_mean=mull_mean, theme_mean=theme_mean, fit_mean=fit_mean)
 
 
 def _mull_mean(model, fmt: str, idx: np.ndarray, cid: np.ndarray, n: np.ndarray, w: np.ndarray, K: int) -> float:
@@ -405,6 +408,24 @@ def _theme_mean(model, fmt: str, idx: np.ndarray, cid: np.ndarray, n: np.ndarray
     return float(w @ (T @ model.theme_slopes(fmt)))
 
 
+def _fit_mean(model, fmt: str, idx: np.ndarray, cid: np.ndarray, n: np.ndarray, w: np.ndarray, K: int, sample: int = 3000) -> float:
+    """Mean over the real builds (weights `w`; up to `sample` of them) of how well the cards of a deck fit together (draw 0)."""
+    ft = model.fit(fmt)
+    if ft is None:
+        return 0.0
+    pick = np.arange(K) if K <= sample else np.sort(np.random.default_rng(0).choice(K, size=sample, replace=False, p=w))
+    wt = w[pick] / w[pick].sum() if K <= sample else np.full(len(pick), 1.0 / len(pick))
+    o = np.argsort(idx, kind="stable")
+    at = np.searchsorted(idx[o], np.arange(K + 1))
+    out = 0.0
+    for k, x in zip(pick, wt):
+        cf = np.zeros(model.card_arrays.n)
+        r = o[at[k]:at[k + 1]]
+        cf[cid[r]] = n[r]
+        out += float(x) * ft.term(cf)
+    return out
+
+
 _REF_LOCK = threading.Lock()
 
 
@@ -414,25 +435,25 @@ def ref_stats(model, fmt: str) -> RefStats:
     if memo is None:
         memo = model._explain_ref = {}                   # type: ignore[attr-defined]
     with _REF_LOCK:
-        if fmt in memo:
-            return memo[fmt]
         stamp = _stamp(model)
+        if fmt in memo and memo[fmt][0] == stamp:
+            return memo[fmt][1]
         f = _cache_file(model, fmt)
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
             if d.get("stamp") == stamp and d.get("version") == 4:
-                memo[fmt] = _from_json(d, fmt)
-                return memo[fmt]
+                memo[fmt] = (stamp, _from_json(d, fmt))
+                return memo[fmt][1]
         except (OSError, ValueError, KeyError):
             pass
         st = compute_ref_stats(model, fmt)
-        memo[fmt] = st
+        memo[fmt] = (stamp, st)
         try:
             f.parent.mkdir(parents=True, exist_ok=True)
             d = dict(version=4, stamp=stamp, n_builds=st.n_builds, z_mean=st.z_mean.tolist(), card_mean=st.card_mean,
                      spell_beta=st.spell_beta, n_spells=st.n_spells, nbl_mean=st.nbl_mean, start_logit=st.start_logit,
                      source=st.source, pair_mean=st.pair_mean, arch_mean=st.arch_mean, mull_mean=st.mull_mean,
-                     theme_mean=st.theme_mean)
+                     theme_mean=st.theme_mean, fit_mean=st.fit_mean)
             tmp = f.with_suffix(".tmp")
             tmp.write_text(json.dumps(d), encoding="utf-8")
             os.replace(tmp, f)
@@ -471,6 +492,14 @@ def _theme_parts(model, fmt: str, deck: dict[int, int], n: int = 8) -> list[tupl
     return [(f"{model.card_name(int(th.cards[j]))}: {have[j]:.0f} {class_label(th.classes[j])} (usual {th.mean[j]:.0f})", float(vals[j])) for j in order]
 
 
+def _fit_parts(model, ft, deck: dict[int, int], n: int = 5) -> list[tuple[str, float]]:
+    """The cards that gain most and least from the rest of the deck (logit, one copy, its effect on the others included)."""
+    cf = model.copies(deck)
+    v = sum(ft.cards(cf))
+    ids = [c for c in np.argsort(-v) if cf[c] > 0 and ft.spell[c]]
+    return [(model.card_name(int(c)), float(v[c])) for c in (ids if len(ids) <= 2 * n else ids[:n] + ids[-n:])]
+
+
 def class_label(cls: str) -> str:
     """A theme class in words, for "9 other artifact creatures"."""
     from sealed_lab.themes import kind_label
@@ -493,7 +522,9 @@ def explain_deck(model, deck: dict[int, int], fmt: str, top_cards: int = 8) -> D
         pt, at = float(p_[0]), float(a_[0])
     mull = float(model.mull_cost(deck, fmt)[0])
     tt = float(model.theme_term(deck, fmt)[0])
-    L_deck = float(ref[0] + cards[0] + struct[0] + mana[0]) + pt + at + mull + tt
+    ft = model.fit(fmt)
+    fit_, speed_ = ft.parts(model.copies(deck)) if ft is not None else (0.0, 0.0)
+    L_deck = float(ref[0] + cards[0] + struct[0] + mana[0]) + pt + at + mull + tt + fit_ + speed_
 
     card_rows: list[tuple[int, str, int, float]] = []
     d_nbl = 0.0
@@ -531,6 +562,8 @@ def explain_deck(model, deck: dict[int, int], fmt: str, top_cards: int = 8) -> D
         raw.append(("Archetype fit", "synergy", at - st.arch_mean, None, []))
     if model.has_theme(fmt):
         raw.append(("Deck themes", "synergy", tt - st.theme_mean, None, _theme_parts(model, fmt, deck)))
+    if ft is not None:
+        raw.append(("Cards that go together", "synergy", fit_ + speed_ - st.fit_mean, None, _fit_parts(model, ft, deck)))
     for label, feats in STRUCT_GROUPS:
         parts = [(FEATURE_LABELS.get(f, f), float(contrib[fi[f]])) for f in feats if f in fi]
         d = sum(v for _, v in parts)
@@ -656,6 +689,7 @@ def swap_analysis(model, deck: dict[int, int], pool: dict[int, int], fmt: str, l
                 pairs_of[int(cc)] = np.nonzero((ctx.pair_a == cc) | (ctx.pair_b == cc))[0]
         at0 = model._extra_terms(deck, fmt, True)[1] if ctx.has_arch else None
         th0 = model.theme_term(deck, fmt, True) if ctx.theme is not None else None
+        ft0 = model.fit_term(deck, fmt, True) if ctx.fit is not None else None
         m0 = model.mull_cost(deck, fmt, True)                      # the deck's own expected mulligan cost, per draw
 
         # sources per color in the deck (every card that produces mana counts)
@@ -751,6 +785,8 @@ def swap_analysis(model, deck: dict[int, int], pool: dict[int, int], fmt: str, l
                 dL = dL + model._extra_terms(nd, fmt, True)[1] - at0
             if th0 is not None:
                 dL = dL + model.theme_term(nd, fmt, True) - th0
+            if ft0 is not None:
+                dL = dL + model.fit_term(nd, fmt, True) - ft0
             if ctx.mull_c is not None:
                 dL = dL + model.mull_cost(nd, fmt, True) - m0          # a land <-> spell swap changes the mulligan rate
             gain = 100.0 * float(expit(L0 + dL[0]) - base)

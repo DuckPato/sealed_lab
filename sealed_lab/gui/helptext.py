@@ -156,7 +156,7 @@ def speed_tip(deck) -> str:
         "of the format's games.  A turn counts once for both players.",
         "<b>Playing first:</b> the win rate on the play minus on the draw for a deck of this speed, from first games, where the starter is drawn by lot"
         + (f" (95% range {first[1]:+.1f} to {first[2]:+.1f} points)" if first else "") + ".  It is worth more to a fast deck.",
-        "<b>Read:</b> information only: it changes no score, no card value and no built deck.  A single game can last much longer or shorter: the "
+        "<b>Read:</b> information only: this line changes no score and no card value.  In drafted decks the estimate also counts that some cards suit a fast or a slow deck better.  A single game can last much longer or shorter: the "
         "deck list explains only a few percent of it.  Faster is not better, and slower is not better.")
 
 
@@ -379,7 +379,7 @@ def mana_tip(key: str, fmt: str = "bo3", smoothing_modelled: bool = False) -> st
 
 BREAKDOWN_LABELS = {"intercept": "Baseline", "cards": "Cards", "structure": "Structure", "mana": "Mana",
                     "synergy": "Synergies", "archetype": "Archetype fit", "mulligans": "Mulligans", "uncastable": "Dead cards",
-                    "themes": "Deck themes"}
+                    "themes": "Deck themes", "fit": "Cards that go together", "speed": "Cards and deck speed"}
 
 _BREAKDOWN_TIPS = {
     "intercept": ("Baseline",
@@ -402,6 +402,10 @@ _BREAKDOWN_TIPS = {
     "synergy": ("Synergies", "Effect of card pairs that win more (or less) together than their separate values predict."),
     "themes": ("Deck themes", "Some cards count on a kind of card: artifacts, a creature type, instants and sorceries...  This is what this deck "
                "wins or loses because it has more or fewer of them than the usual deck with those cards.  Draft decks only."),
+    "fit": ("Cards that go together", "Learned from what players do: who owns a card and plays it, and with which other cards.  A deck whose cards are usually "
+            "played together wins a little more than its cards alone say.  This compares the deck with the usual deck of the same cards.  Draft decks only."),
+    "speed": ("Cards and deck speed", "Some cards are better in a fast deck, others in a slow one.  This is what the deck wins or loses because its cards "
+              "suit its speed.  Draft decks only."),
     "archetype": ("Archetype fit", "Effect of cards being better or worse in this deck's archetype than on average."),
 }
 
@@ -560,6 +564,52 @@ SYNERGY_TIP = tip(
     "supported by the data (P ≥ 90% of the refits) and that are worth ≥ 0.25 pp are listed; the effect is the change of "
     "this deck's game win rate.  'P 93%' = share of refits with the same sign; 'games' = games with both cards.")
 
+FIT_TIP = tip(
+    "How the cards fit together",
+    "<b>What:</b> for every card, how often players who had it in their pool played it in a deck like this one, and how often they play it in these "
+    "colors whatever the rest of the deck.  The gap between the two is what the other cards of the deck say about it.",
+    "<b>Learned from</b> the set's drafts: what people played and what they left in the sideboard, each event counted once.",
+    "<b>Nearest real decks:</b> the decks of other players that share most different spells with this one, and how they did.  One record is a handful "
+    "of games and proves nothing on its own.",
+    "<b>Read:</b> a card most players leave out is worth a second look, not an error: you may know something the others did not.")
+
+
+def _points(pp: float) -> str:
+    return f"{pp:+.1f} point{'' if f'{abs(pp):.1f}' == '1.0' else 's'} of win rate"
+
+
+def _with(r, name) -> str:
+    """The cards of the deck that speak for the card, or against it when the deck makes it a rarer choice."""
+    up = r.chance >= r.usual
+    ids = r.good if up else r.bad
+    return (("goes with " if up else "does not go with ") + ", ".join(name(c) for c in ids)) if ids else ""
+
+
+def fit_row(r, name) -> str:
+    """One line of the panel."""
+    w = _with(r, name)
+    return f"{name(r.card)}: played by <b>{100 * r.chance:.0f}%</b> (usually {100 * r.usual:.0f}%)" + (f" <span style='color:gray'>· {w}</span>" if w else "")
+
+
+def fit_card_line(r, name) -> str:
+    """The same in the tooltip of the card."""
+    w = _with(r, name)
+    line = f"<b>In a deck like this:</b> {100 * r.chance:.0f}% of the players who have it play it ({100 * r.usual:.0f}% in these colors)."
+    if r.pp is not None and abs(r.pp) >= 0.05:
+        line += f"  The rest of the deck changes its worth by {_points(r.pp)}."
+    return line + (f"<br>It {w}." if w else "")
+
+
+def near_row(d) -> str:
+    return (f"{escape(d.colors) or 'colorless'} · <b>{d.wins}–{d.losses}</b> <span style='color:gray'>· {d.shared} of your {d.spells} different spells · "
+            f"{escape(d.event)}</span>")
+
+
+def fit_use(counted: bool) -> str:
+    return ("The win rate above counts this: tested on real drafts, it makes the estimate better." if counted else
+            "For information: in Sealed this could not be shown to make the estimate better, so the win rate does not count it.")
+
+
 PLAN_TIP = tip(
     "Sideboard plan (Bo3)",
     "Against which opponent colors would you swap cards after sideboarding?  A card is marked only if it is reliably "
@@ -571,6 +621,34 @@ COMPARE_TIP = tip(
     "Compare with",
     "Difference between this deck and another build of the same pool: win rate (pp), match win rate, score and the "
     "cards that differ.  Cards marked + (green) are only in your deck, − only in the other.")
+
+
+BUILD_COLORS_TIP = tip(
+    "Colors for the next build",
+    "Press the colors the deck may use, then <b>Build</b>.  None pressed: the best deck in any colors.",
+    "Colorless cards are always considered.  A card with hybrid mana counts for each of its colors: The Duras Sisters "
+    "(two black-or-red symbols) cost two black in a black deck and two red in a red one.")
+
+
+def build_tip(colors: str, playable: int | None, few: bool) -> str:
+    """Tooltip of the Deck Builder's Build button for the pressed colors and the number of cards they can play."""
+    if not colors:
+        what = "The best deck of this pool in any colors.  Press color buttons first to choose the colors yourself."
+    else:
+        what = f"The best deck of this pool with only {colors}: cards of those colors, colorless cards, and hybrid cards those colors can pay for."
+        if playable is not None:
+            what += f"  They can play {playable} nonland cards of the pool" + ("; a deck needs about 22, so add a color." if few else ".")
+    return tip("Build a deck", what, "It replaces the deck on the screen; Undo brings that one back.",
+               "Right-click a card to <b>lock</b> it (always played) or <b>exclude</b> it (never played).")
+
+
+PAIRS_TIP = tip(
+    "All color pairs",
+    "The best deck of this pool in each of the ten color pairs, without a splash or a third color, each built like the Build button does.  "
+    "<b>Open</b> puts that deck on the screen; Undo brings the last one back.",
+    "<b>Chance best</b>: how often the pair comes out on top of the ten when the model is fitted again on resampled games, with little-known cards "
+    "counted low in Sealed.  Pairs that share it are too close to call: play the one you like better.",
+    "It takes about a minute or two, and the pairs appear as they are ready.")
 
 
 BASIC_STRIP_TIP = tip(
